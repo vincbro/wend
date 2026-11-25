@@ -1,12 +1,14 @@
 use crate::{
+    config::{Config, Target},
     frame::Rect,
     input::{
         self,
-        action::{Action, OverlayAction},
+        action::{Action, OverlayAction, SearchKind},
         key::Key,
     },
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element, Layout, Pane},
     output::Output,
+    text_box::Result,
 };
 
 mod command_line;
@@ -17,81 +19,196 @@ pub(crate) use search::SearchOverlay;
 mod test_overlay;
 pub(crate) use test_overlay::TestOverlay;
 
-/// A window floating over the editor, which gets the keys while it is open.
-///
-/// It is drawn after everything else, so what is on top and what gets the keys are the same
-/// thing.
-#[derive(Debug)]
-pub(crate) enum Overlay {
-    Test(Box<TestOverlay>),
-    Command(Box<CommandLine>),
-    Search(Box<SearchOverlay>),
+/// Which overlay is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Test,
+    Command,
+    Search,
 }
 
-impl Overlay {
-    /// Feeds `key` to the overlay's keys and runs the actions of the overlay's own group. The
-    /// editor's are added to `requests` for it to run, which this clears first. A key the
+/// The windows that float over the editor, at most one open at a time, which gets the keys and
+/// is drawn after everything else, so what is on top and what gets the keys are the same thing.
+///
+/// Each overlay is built the first time it opens and kept when it closes, so opening it again
+/// allocates nothing and finds what was left in it. What an overlay does when it opens again, and
+/// when it has done what it was opened for, is its own to say.
+///
+/// After every public call the open overlay is one that was built, and every overlay built keeps
+/// its own invariants. `check_invariants` checks them.
+#[derive(Debug, Default)]
+pub(crate) struct Overlays {
+    shown: Option<Shown>,
+    test: Option<Box<TestOverlay>>,
+    command: Option<Box<CommandLine>>,
+    search: Option<Box<SearchOverlay>>,
+}
+
+impl Overlays {
+    /// Whether an overlay is open, which then gets every key.
+    pub(crate) fn is_open(&self) -> bool {
+        self.shown.is_some()
+    }
+
+    /// Closes the open overlay, which keeps what it holds.
+    pub(crate) fn close(&mut self) {
+        self.shown = None;
+    }
+
+    /// Opens the test overlay.
+    pub(crate) fn open_test(&mut self, config: &Config) -> Result<()> {
+        if self.test.is_none() {
+            self.test = Some(Box::new(TestOverlay::new(config)?));
+        }
+        self.shown = Some(Shown::Test);
+        Ok(())
+    }
+
+    /// Opens the command line.
+    pub(crate) fn open_command(&mut self, config: &Config) -> Result<()> {
+        match &mut self.command {
+            Some(command) => command.reopen(),
+            None => self.command = Some(Box::new(CommandLine::new(config)?)),
+        }
+        self.shown = Some(Shown::Command);
+        Ok(())
+    }
+
+    /// Opens the search for `kind`, which asks the frontend for what the query says.
+    pub(crate) fn open_search(&mut self, config: &Config, kind: SearchKind) -> Result<()> {
+        match &mut self.search {
+            Some(search) => search.reopen(kind),
+            None => self.search = Some(Box::new(SearchOverlay::new(config, kind)?)),
+        }
+        self.shown = Some(Shown::Search);
+        Ok(())
+    }
+
+    /// Feeds `key` to the open overlay's keys and runs the actions of the overlay's own group.
+    /// The editor's are added to `requests` for it to run, which this clears first. A key the
     /// overlay doesn't bind is dropped, so it never reaches the editor under it.
     ///
     /// Fails when the overlay ran something that doesn't exist, for the editor to say so.
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
-        match self {
-            Self::Test(overlay) => {
-                overlay.key_press(key, requests);
-                Ok(())
-            }
-            Self::Command(overlay) => overlay.key_press(key, requests),
-            Self::Search(overlay) => {
-                overlay.key_press(key, requests);
-                Ok(())
-            }
+        match (
+            self.shown,
+            &mut self.test,
+            &mut self.command,
+            &mut self.search,
+        ) {
+            (Some(Shown::Test), Some(overlay), ..) => overlay.key_press(key, requests),
+            (Some(Shown::Command), _, Some(overlay), _) => return overlay.key_press(key, requests),
+            (Some(Shown::Search), _, _, Some(overlay)) => overlay.key_press(key, requests),
+            _ => {}
         }
+        Ok(())
     }
 
-    /// The search the overlay wants the frontend to run, if it has one.
+    /// The search the open overlay wants the frontend to run, if it has one.
     pub(crate) fn take_ask(&mut self) -> Option<Output> {
-        match self {
-            Self::Search(overlay) => overlay.take_ask(),
-            Self::Test(_) | Self::Command(_) => None,
-        }
+        self.search.as_mut()?.take_ask()
     }
-}
 
-impl Overlay {
     /// Does an action of an overlay's own group. One of another overlay's group is dropped.
     pub(crate) fn act(&mut self, action: OverlayAction) {
         // The others need the key that ran them, so the overlay did them in `key_press`
-        if let (Self::Test(_), OverlayAction::Test(action)) = (self, action) {
+        if let (Some(Shown::Test), OverlayAction::Test(action)) = (self.shown, action) {
             match action {}
         }
     }
-}
 
-impl Overlay {
-    /// Checks the rules of what the overlay holds. Debug builds only.
+    /// Shows what the frontend found for search `id` in the search, if it is open, and picks
+    /// from it when the user already did, which leaves its actions in `requests`.
+    pub(crate) fn found(&mut self, id: u64, text: &str, requests: &mut Vec<Action>) {
+        if let (Some(Shown::Search), Some(search)) = (self.shown, &mut self.search) {
+            search.found(id, text, requests);
+        }
+    }
+
+    /// The search `id` failed, so nothing it was asked for is waited for.
+    pub(crate) fn search_failed(&mut self, id: u64) {
+        if let Some(search) = &mut self.search {
+            search.failed(id);
+        }
+    }
+
+    /// Follows `config` from now on, in the overlays that are built and in the ones built later.
+    /// A config that fails leaves them as they were.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        // Every key tree is made before any overlay changes, so one that fails changes none
+        for target in [
+            Target::TextBox,
+            Target::Overlay(input::action::OverlayKind::Test),
+            Target::Overlay(input::action::OverlayKind::Command),
+            Target::Overlay(input::action::OverlayKind::Search),
+        ] {
+            config.keys.trees(target)?;
+        }
+        if let Some(test) = &mut self.test {
+            test.set_config(config)?;
+        }
+        if let Some(command) = &mut self.command {
+            command.set_config(config)?;
+        }
+        if let Some(search) = &mut self.search {
+            search.set_config(config)?;
+        }
+        Ok(())
+    }
+
+    /// Draws the open overlay, if there is one, over the whole of `bounds`. Every overlay is in a
+    /// pane, placed where its layout says, so none draws a border of its own.
+    pub(crate) fn render(&mut self, bounds: Rect, canvas: &mut Canvas<'_>) {
+        match (self.shown, &mut self.test, &mut self.command, &mut self.search) {
+            (Some(Shown::Test), Some(overlay), ..) => framed(&mut **overlay, bounds, canvas),
+            (Some(Shown::Command), _, Some(overlay), _) => framed(&mut **overlay, bounds, canvas),
+            (Some(Shown::Search), _, _, Some(overlay)) => framed(&mut **overlay, bounds, canvas),
+            _ => {}
+        }
+    }
+
+    /// Checks the rules of what the overlays hold. Debug builds only.
     pub(crate) fn check_invariants(&self) {
-        match self {
-            Self::Test(overlay) => overlay.check_invariants(),
-            Self::Command(overlay) => overlay.check_invariants(),
-            Self::Search(overlay) => overlay.check_invariants(),
+        if !cfg!(debug_assertions) {
+            return;
+        }
+
+        assert!(
+            match self.shown {
+                None => true,
+                Some(Shown::Test) => self.test.is_some(),
+                Some(Shown::Command) => self.command.is_some(),
+                Some(Shown::Search) => self.search.is_some(),
+            },
+            "an overlay is built before it is opened, so the open one is in its slot"
+        );
+        if let Some(test) = &self.test {
+            test.check_invariants();
+        }
+        if let Some(command) = &self.command {
+            command.check_invariants();
+        }
+        if let Some(search) = &self.search {
+            search.check_invariants();
         }
     }
 }
 
-impl Element for Overlay {
+/// Draws `overlay` in a pane that sits where the overlay's layout says.
+fn framed(overlay: &mut impl Element, bounds: Rect, canvas: &mut Canvas<'_>) {
+    let mut pane = Pane::new(overlay.layout(), Filling(overlay));
+    canvas.child(&mut pane, bounds);
+}
+
+/// An overlay inside its pane, which the pane has already placed, so it fills what it is given.
+struct Filling<'a, Inner>(&'a mut Inner);
+
+impl<Inner: Element> Element for Filling<'_, Inner> {
     fn layout(&self) -> Layout {
-        match self {
-            Self::Test(overlay) => overlay.layout(),
-            Self::Command(overlay) => overlay.layout(),
-            Self::Search(overlay) => overlay.layout(),
-        }
+        Layout::FILL
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        match self {
-            Self::Test(overlay) => overlay.render(rect, canvas),
-            Self::Command(overlay) => overlay.render(rect, canvas),
-            Self::Search(overlay) => overlay.render(rect, canvas),
-        }
+        self.0.render(rect, canvas);
     }
 }

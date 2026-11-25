@@ -1,56 +1,43 @@
 use std::num::NonZeroUsize;
 
 use crate::{
+    buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Cell, CellPosition, Grapheme, Rect},
     input::{Mode, action::Action, key::Key},
-    layout::{Canvas, Element, Layout, Pane},
+    layout::{Canvas, Element, Layout},
     number,
     text_box::{Result, TextBox},
 };
 
-/// A one-line text box after a prompt, inside a border, which is what the command line and the
-/// search type in. It starts in insert mode and answers to the keys of `target`.
+/// A one-line text box after a prompt, which is what the command line and the search type in. It
+/// starts in insert mode and answers to the keys of `target`.
 ///
 /// After every public call the text is one line, and the box has the keys exactly while it is in
 /// insert mode, which is also how it starts. `check_invariants` checks the text box it holds.
 ///
-/// The pane draws the border and blanks what is under it, so nothing here counts the rows or
-/// the columns of the border. Who owns the box decides where it goes, with the layout it is
-/// given, and what its keys run.
+/// It draws no border and fills what it is given. Who owns the box puts it in a pane, or in an
+/// overlay, which has one, and decides where it goes and what its keys run.
 #[derive(Debug, Clone)]
 pub(crate) struct InputBox {
-    pane: Pane<Prompted>,
-}
-
-/// A text box after a prompt, filling what it is given.
-#[derive(Debug, Clone)]
-struct Prompted {
     prompt: &'static str,
     text_box: TextBox,
 }
 
 impl InputBox {
-    /// The rows of an input box, which is one for the line and the border around it.
-    pub(crate) const HEIGHT: u16 = 1 + 2 * Pane::<Prompted>::BORDER;
+    /// The rows of an input box, which is the one of its line.
+    pub(crate) const HEIGHT: u16 = 1;
 
     /// Fails when the keys of `config` for `target` can't make key trees.
-    pub(crate) fn new(
-        layout: Layout,
-        config: &Config,
-        target: Target,
-        prompt: &'static str,
-    ) -> Result<Self> {
+    pub(crate) fn new(config: &Config, target: Target, prompt: &'static str) -> Result<Self> {
         let mut text_box = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
         text_box.limit_lines(NonZeroUsize::MIN);
         text_box.set_mode(Mode::Insert);
-        Ok(Self {
-            pane: Pane::new(layout, Prompted { prompt, text_box }),
-        })
+        Ok(Self { prompt, text_box })
     }
 
     pub(crate) fn text_box(&self) -> &TextBox {
-        &self.pane.inner().text_box
+        &self.text_box
     }
 
     /// The mode of the box, which says whether it has the keys: it does while it is in insert
@@ -60,11 +47,22 @@ impl InputBox {
     }
 
     pub(crate) fn set_mode(&mut self, mode: Mode) {
-        self.pane.inner_mut().text_box.set_mode(mode);
+        self.text_box.set_mode(mode);
     }
 
     pub(crate) fn has_focus(&self) -> bool {
         self.mode() == Mode::Insert
+    }
+
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.text_box.set_config(config)
+    }
+
+    /// Throws away what is typed, and gives the box the keys again as it has when it is new.
+    pub(crate) fn clear(&mut self) {
+        drop(self.text_box.open_buffer(Buffer::new()));
+        self.text_box.set_mode(Mode::Insert);
     }
 
     /// A copy of what is typed.
@@ -74,7 +72,7 @@ impl InputBox {
 
     /// Feeds `key` to the text box, see `TextBox::key_press`.
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
-        self.pane.inner_mut().text_box.key_press(key, requests);
+        self.text_box.key_press(key, requests);
     }
 
     /// Checks the rules of the text box. Debug builds only.
@@ -84,16 +82,6 @@ impl InputBox {
 }
 
 impl Element for InputBox {
-    fn layout(&self) -> Layout {
-        self.pane.layout()
-    }
-
-    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        self.pane.render(rect, canvas);
-    }
-}
-
-impl Element for Prompted {
     fn layout(&self) -> Layout {
         Layout::FILL
     }

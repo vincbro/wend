@@ -6,7 +6,7 @@ use crate::{
     input::{Failure, Input, Mode, action::Action},
     layout::{Canvas, Element},
     output::Output,
-    overlay::Overlay,
+    overlay::Overlays,
     scratch::Scratch,
     syntax::Loader,
 };
@@ -39,7 +39,7 @@ pub struct Editor {
     scratch: Scratch,
     status_bar: StatusBar,
     /// The window floating over the editor, which gets the keys while it is open.
-    overlay: Option<Overlay>,
+    overlays: Overlays,
     /// What the editor follows, kept for the text boxes of the windows it opens.
     config: Config,
     outputs: Vec<Output>,
@@ -63,7 +63,7 @@ impl Editor {
             workspace: Workspace::new(loader),
             scratch,
             status_bar: StatusBar::new(),
-            overlay: None,
+            overlays: Overlays::default(),
             config: config.clone(),
             outputs: vec![],
             requests: vec![],
@@ -153,10 +153,8 @@ impl Editor {
         if let Error::Frontend(Failure::Read { path, .. }) = &error {
             self.workspace.read_failed(path);
         }
-        if let (Error::Frontend(Failure::Search { id, .. }), Some(Overlay::Search(search))) =
-            (error, &mut self.overlay)
-        {
-            search.failed(*id);
+        if let Error::Frontend(Failure::Search { id, .. }) = error {
+            self.overlays.search_failed(*id);
         }
         self.status_bar.show(MessageKind::Error, &error.describe());
     }
@@ -164,10 +162,7 @@ impl Editor {
     /// Shows what the frontend found for search `id` in the search, if it is still open, and
     /// does what picking asks for when the user already picked.
     fn search_results(&mut self, id: u64, text: &str) {
-        let Some(Overlay::Search(search)) = &mut self.overlay else {
-            return;
-        };
-        search.found(id, text, &mut self.requests);
+        self.overlays.found(id, text, &mut self.requests);
         self.run_requests();
     }
 
@@ -188,6 +183,7 @@ impl Editor {
 
     fn try_set_config(&mut self, config: &Config) -> Result<()> {
         self.scratch.set_config(config)?;
+        self.overlays.set_config(config)?;
         self.config.clone_from(config);
         Ok(())
     }
@@ -227,10 +223,8 @@ impl Editor {
         self.status_bar.update(mode);
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
-        if let Some(overlay) = &mut self.overlay {
-            // A float is placed in the whole frame, so it doesn't matter what is free
-            canvas.child(overlay, bounds);
-        }
+        // A float is placed in the whole frame, so it doesn't matter what is free
+        self.overlays.render(bounds, &mut canvas);
         self.check_invariants();
     }
 
@@ -280,9 +274,7 @@ impl Editor {
         }
 
         self.scratch.check_invariants();
-        if let Some(overlay) = &self.overlay {
-            overlay.check_invariants();
-        }
+        self.overlays.check_invariants();
         self.workspace.check_invariants();
 
         assert_eq!(

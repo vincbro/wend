@@ -2,16 +2,19 @@ use crate::{
     config::{Config, Target},
     frame::Rect,
     input::{
-        self,
+        self, Mode,
         action::{Action, CommandAction, EditorAction, OverlayAction, OverlayKind, Scope},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size},
+    layout::{Canvas, Element, Fit, Layout, Pane, Size},
     text_box::{Result, input_box::InputBox},
 };
 
 /// What stands before the text of the command.
 const PROMPT: &str = ": ";
+
+/// How many rows the command line takes, the one of its text and the border the overlay gets.
+const HEIGHT: u16 = InputBox::HEIGHT + 2 * Pane::<InputBox>::BORDER;
 
 /// How wide the box the command is typed in is, or all of the editor when it is narrower, so
 /// that a small terminal still has room for the text.
@@ -27,18 +30,24 @@ pub(crate) struct CommandLine {
 impl CommandLine {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         Ok(Self {
-            input: InputBox::new(
-                Layout::FILL,
-                config,
-                Target::Overlay(OverlayKind::Command),
-                PROMPT,
-            )?,
+            input: InputBox::new(config, Target::Overlay(OverlayKind::Command), PROMPT)?,
         })
     }
 
+    /// Gives the box the keys again, with the text it was closed with. The text only goes when
+    /// the command is run.
+    pub(crate) fn reopen(&mut self) {
+        self.input.set_mode(Mode::Insert);
+    }
+
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.input.set_config(config)
+    }
+
     /// Feeds `key` to the text box and, when it ran the command, replaces what it asked for with
-    /// closing the command line and the action the text names. The others are added to
-    /// `requests`, which this clears first.
+    /// closing the command line and the action the text names, and clears the text. The others
+    /// are added to `requests`, which this clears first.
     ///
     /// Fails when the text names no action, after asking for the command line to close.
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
@@ -55,6 +64,7 @@ impl CommandLine {
         requests.clear();
         requests.push(Action::Editor(EditorAction::CloseOverlay));
         let text = self.input.to_text();
+        self.input.clear();
         let text = text.trim();
         if text.is_empty() {
             return Ok(());
@@ -72,7 +82,7 @@ impl CommandLine {
 impl Element for CommandLine {
     /// The input box at the middle of the editor.
     fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(WIDTH, Size::Fixed(InputBox::HEIGHT)))
+        Layout::Float(Fit::centered(WIDTH, Size::Fixed(HEIGHT)))
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {

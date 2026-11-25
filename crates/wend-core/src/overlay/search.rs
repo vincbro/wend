@@ -5,13 +5,13 @@ use crop::Rope;
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
+    frame::{Area, Cell, CellPosition, Content, Grapheme, Rect, Style},
     input::{
         Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Pane, Size},
+    layout::{Canvas, Element, Fit, Layout, Size},
     output::Output,
     text_box::{Result, TextBox, input_box::InputBox},
 };
@@ -39,7 +39,7 @@ pub(crate) struct SearchOverlay {
     /// What the search looks for.
     kind: SearchKind,
     query: InputBox,
-    results: Pane<TextBox>,
+    results: TextBox,
     /// The query the newest search was asked for, to see when the text changed.
     asked: Rope,
     /// The number of the newest search, which the answer to it carries.
@@ -58,14 +58,14 @@ impl SearchOverlay {
     /// likes before anything is typed.
     pub(crate) fn new(config: &Config, kind: SearchKind) -> Result<Self> {
         let target = Target::Overlay(OverlayKind::Search);
-        let query = InputBox::new(Layout::FILL, config, target, PROMPT)?;
+        let query = InputBox::new(config, target, PROMPT)?;
         let mut results = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
         results.set_read_only(true);
         results.set_searchable(true);
         let mut overlay = Self {
             kind,
             query,
-            results: Pane::new(Layout::FILL, results),
+            results,
             asked: Rope::new(),
             latest: 0,
             answered: false,
@@ -74,6 +74,36 @@ impl SearchOverlay {
         };
         overlay.ask();
         Ok(overlay)
+    }
+
+    /// Opens again for `kind`. What was typed stays when it is the same kind of search, and
+    /// the frontend is asked for it again, since the files may have changed meanwhile. A search
+    /// of another kind starts empty, since the query meant something else.
+    pub(crate) fn reopen(&mut self, kind: SearchKind) {
+        if kind != self.kind {
+            self.kind = kind;
+            self.reset();
+        }
+        self.results.set_mode(Mode::Normal);
+        self.query.set_mode(Mode::Insert);
+        self.ask();
+    }
+
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.query.set_config(config)?;
+        self.results.set_config(config)
+    }
+
+    /// Forgets the query and the results, once a search has been picked from or is of another
+    /// kind. An answer still on its way is dropped, as it is for a search nobody waits for.
+    fn reset(&mut self) {
+        self.query.clear();
+        drop(self.results.open_buffer(Buffer::new()));
+        self.latest += 1;
+        self.asked = Rope::new();
+        self.answered = false;
+        self.picking = false;
     }
 
     /// Asks the frontend to search for what the query says now.
@@ -100,11 +130,11 @@ impl SearchOverlay {
         if self.query.has_focus() {
             self.query.key_press(key, requests);
         } else {
-            self.results.inner_mut().key_press(key, requests);
+            self.results.key_press(key, requests);
         }
         // `i` in the results moves the focus to the query, and the results are never typed in
-        if self.results.inner().mode() == Mode::Insert {
-            self.results.inner_mut().set_mode(Mode::Normal);
+        if self.results.mode() == Mode::Insert {
+            self.results.set_mode(Mode::Normal);
             self.query.set_mode(Mode::Insert);
         }
         let pick = Action::Overlay(OverlayAction::Search(SearchAction::Pick));
@@ -125,7 +155,7 @@ impl SearchOverlay {
             return;
         }
         // What was shown before is only ever the owner's to replace
-        drop(self.results.inner_mut().open_buffer(Buffer::from(text)));
+        drop(self.results.open_buffer(Buffer::from(text)));
         self.answered = true;
         if self.picking {
             self.picking = false;
@@ -147,7 +177,7 @@ impl SearchOverlay {
             self.picking = true;
             return;
         }
-        let line = self.results.inner().head_line_text();
+        let line = self.results.head_line_text();
         let line = line.trim();
         if line.is_empty() {
             return;
@@ -157,12 +187,13 @@ impl SearchOverlay {
             SearchKind::Files => EditorAction::Open(Path::new(line).into()),
             SearchKind::Text => text_result(line),
         }));
+        self.reset();
     }
 
     /// Checks the rules of both boxes. Debug builds only.
     pub(crate) fn check_invariants(&self) {
         self.query.check_invariants();
-        let results = self.results.inner();
+        let results = &self.results;
         results.check_invariants();
         assert!(
             results.is_read_only(),
@@ -200,10 +231,12 @@ impl Element for SearchOverlay {
         Layout::Float(Fit::centered(Size::Percent(60), Size::Percent(60)))
     }
 
-    /// The input box is the top, and the results are what is left under it. The box without the
-    /// focus is drawn first, since the cursor is where the last box put it.
+    /// The input box is the top, a line under it, and the results are what is left. The box
+    /// without the focus is drawn first, since the cursor is where the last box put it.
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let (query, results) = rect.split_top(InputBox::HEIGHT);
+        let (query, below) = rect.split_top(InputBox::HEIGHT);
+        let (divider, results) = below.split_top(1);
+        draw_divider(divider, canvas);
         if self.query.has_focus() {
             canvas.child(&mut self.results, results);
             canvas.child(&mut self.query, query);
@@ -211,5 +244,20 @@ impl Element for SearchOverlay {
             canvas.child(&mut self.query, query);
             canvas.child(&mut self.results, results);
         }
+    }
+}
+
+/// Draws a line along `rect`, between the query and the results.
+fn draw_divider(rect: Rect, canvas: &mut Canvas<'_>) {
+    let cell = Cell {
+        grapheme: Grapheme::from_char('─'),
+        style: Style {
+            content: Content::Border,
+            ..Style::default()
+        },
+        ..Cell::default()
+    };
+    for col in rect.col..rect.col + rect.area.cols {
+        canvas.write(CellPosition::new(col, rect.row), cell);
     }
 }

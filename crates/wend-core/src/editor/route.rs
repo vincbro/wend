@@ -7,7 +7,6 @@ use crate::{
         key::Key,
     },
     output::Output,
-    overlay::{CommandLine, Overlay, SearchOverlay, TestOverlay},
 };
 
 /// Where keys and actions go: to the overlay while one is open, to the scratch otherwise. What the
@@ -17,15 +16,14 @@ impl Editor {
         // A message stays until the next key, which is what the user did after reading it
         self.status_bar.clear_message();
         // An open overlay is first in line for the keys, and takes all of them
-        match &mut self.overlay {
-            Some(overlay) => {
-                let result = overlay.key_press(key, &mut self.requests);
-                self.outputs.extend(overlay.take_ask());
-                if let Err(error) = result {
-                    self.fail(&Error::Command(error));
-                }
+        if self.overlays.is_open() {
+            let result = self.overlays.key_press(key, &mut self.requests);
+            self.outputs.extend(self.overlays.take_ask());
+            if let Err(error) = result {
+                self.fail(&Error::Command(error));
             }
-            None => self.scratch.key_press(key, &mut self.requests),
+        } else {
+            self.scratch.key_press(key, &mut self.requests);
         }
         self.run_requests();
     }
@@ -64,9 +62,7 @@ impl Editor {
                 Ok(())
             }
             Action::Overlay(action) => {
-                if let Some(overlay) = &mut self.overlay {
-                    overlay.act(*action);
-                }
+                self.overlays.act(*action);
                 Ok(())
             }
         }
@@ -118,16 +114,15 @@ impl Editor {
                 self.outputs.push(Output::Read { path: path.clone() });
             }
             EditorAction::OpenCommandLine => {
-                self.overlay = Some(Overlay::Command(Box::new(CommandLine::new(&self.config)?)));
+                self.overlays.open_command(&self.config)?;
             }
             EditorAction::OpenSearch(kind) => {
-                let mut search = SearchOverlay::new(&self.config, *kind)?;
-                self.outputs.extend(search.take_ask());
-                self.overlay = Some(Overlay::Search(Box::new(search)));
+                self.overlays.open_search(&self.config, *kind)?;
+                self.outputs.extend(self.overlays.take_ask());
             }
-            EditorAction::CloseOverlay => self.overlay = None,
+            EditorAction::CloseOverlay => self.overlays.close(),
             EditorAction::OpenTestOverlay => {
-                self.overlay = Some(Overlay::Test(Box::new(TestOverlay::new(&self.config)?)));
+                self.overlays.open_test(&self.config)?;
             }
             EditorAction::Quit => self.outputs.push(Output::Quit),
         }
@@ -145,7 +140,7 @@ mod tests {
         frame::Area,
         input::{
             Failure, Input, Mode,
-            action::{Scope, TextBoxAction},
+            action::{Scope, SearchKind, TextBoxAction},
             key::KeyCode,
         },
     };
@@ -195,7 +190,7 @@ mod tests {
 
         press(&mut editor, KeyCode::Esc);
 
-        assert!(editor.overlay.is_none(), "esc is bound to close_overlay");
+        assert!(!editor.overlays.is_open(), "esc is bound to close_overlay");
     }
 
     #[test]
@@ -204,7 +199,7 @@ mod tests {
 
         press(&mut editor, KeyCode::Char('i'));
 
-        assert!(editor.overlay.is_some(), "nothing closed it");
+        assert!(editor.overlays.is_open(), "nothing closed it");
         assert_eq!(editor.mode(), Mode::Normal, "i didn't reach the scratch");
     }
 
@@ -216,9 +211,137 @@ mod tests {
         editor.perform(&Action::Editor(EditorAction::OpenTestOverlay));
 
         press(&mut editor, KeyCode::Esc);
-        assert!(editor.overlay.is_some(), "esc was unbound");
+        assert!(editor.overlays.is_open(), "esc was unbound");
         press(&mut editor, KeyCode::Char('x'));
-        assert!(editor.overlay.is_none(), "x closes it now");
+        assert!(!editor.overlays.is_open(), "x closes it now");
+    }
+
+    fn type_text(editor: &mut Editor, text: &str) {
+        for character in text.chars() {
+            press(editor, KeyCode::Char(character));
+        }
+    }
+
+    /// The searches the frontend was asked for, as their ids and queries.
+    fn searches(editor: &mut Editor) -> Vec<(u64, Box<str>)> {
+        editor
+            .drain_outputs()
+            .filter_map(|output| match output {
+                Output::Search { id, query, .. } => Some((id, query)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The queries the frontend was asked for.
+    fn asked(editor: &mut Editor) -> Vec<Box<str>> {
+        searches(editor)
+            .into_iter()
+            .map(|(_, query)| query)
+            .collect()
+    }
+
+    #[test]
+    fn the_command_line_keeps_its_text_when_closed_and_loses_it_when_run() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&Action::Editor(EditorAction::OpenCommandLine));
+        type_text(&mut editor, "q");
+        press(&mut editor, KeyCode::Esc);
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open(), "esc closed it");
+
+        editor.perform(&Action::Editor(EditorAction::OpenCommandLine));
+        press(&mut editor, KeyCode::Enter);
+        assert!(
+            editor
+                .drain_outputs()
+                .any(|output| matches!(output, Output::Quit)),
+            "the q that was typed is still there, and runs"
+        );
+
+        editor.perform(&Action::Editor(EditorAction::OpenCommandLine));
+        press(&mut editor, KeyCode::Enter);
+        assert!(
+            !editor
+                .drain_outputs()
+                .any(|output| matches!(output, Output::Quit)),
+            "running it cleared the text, so there is nothing left to run"
+        );
+    }
+
+    #[test]
+    fn the_search_keeps_its_query_when_closed_and_loses_it_when_picked_from() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let open = Action::Editor(EditorAction::OpenSearch(SearchKind::Files));
+        editor.perform(&open);
+        type_text(&mut editor, "ab");
+        press(&mut editor, KeyCode::Esc);
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open(), "esc closed it");
+        drop(asked(&mut editor));
+
+        editor.perform(&open);
+        let reasked = searches(&mut editor);
+        assert_eq!(
+            reasked
+                .iter()
+                .map(|(_, query)| &**query)
+                .collect::<Vec<_>>(),
+            ["ab"],
+            "it asks again for the query that was left"
+        );
+        editor.apply(Input::SearchResults {
+            id: reasked[0].0,
+            text: "a.txt".into(),
+        });
+        press(&mut editor, KeyCode::Enter);
+        assert!(!editor.overlays.is_open(), "picking closed it");
+        drop(asked(&mut editor));
+
+        editor.perform(&open);
+        assert_eq!(
+            asked(&mut editor),
+            ["".into()],
+            "a search that was picked from starts empty"
+        );
+    }
+
+    #[test]
+    fn a_search_of_another_kind_starts_empty() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&Action::Editor(EditorAction::OpenSearch(SearchKind::Files)));
+        type_text(&mut editor, "ab");
+        press(&mut editor, KeyCode::Esc);
+        press(&mut editor, KeyCode::Esc);
+        drop(asked(&mut editor));
+
+        editor.perform(&Action::Editor(EditorAction::OpenSearch(SearchKind::Text)));
+
+        assert_eq!(
+            asked(&mut editor),
+            ["".into()],
+            "the query meant another search"
+        );
+    }
+
+    #[test]
+    fn an_overlay_that_is_closed_follows_a_new_config() {
+        let mut editor = editor_with_overlay();
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open());
+
+        let config =
+            Config::parse("[keys.test.normal]\n\"<esc>\" = []\nx = \"close_overlay\"\n").unwrap();
+        editor.apply(Input::Config(Box::new(config)));
+        editor.perform(&Action::Editor(EditorAction::OpenTestOverlay));
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(
+            editor.overlays.is_open(),
+            "the overlay built before has the new keys"
+        );
+        press(&mut editor, KeyCode::Char('x'));
+        assert!(!editor.overlays.is_open());
     }
 
     #[test]

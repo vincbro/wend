@@ -45,6 +45,13 @@ impl TestOverlay {
         })
     }
 
+    /// Follows `config` from now on: the keys of the overlay and of both windows.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.keymap = Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?);
+        self.left.inner_mut().set_config(config)?;
+        self.right.inner_mut().set_config(config)
+    }
+
     /// Runs what `key` is bound to: the actions of the overlay's own group, and the editor's
     /// added to `requests`, which this clears first.
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {

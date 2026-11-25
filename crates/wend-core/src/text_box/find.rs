@@ -6,7 +6,7 @@ use crate::{
         action::{Action, FindAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Layout},
+    layout::{Canvas, Layout, Pane},
 };
 
 /// What stands before the query.
@@ -20,13 +20,18 @@ const PROMPT: &str = "/ ";
 /// through its input box.
 #[derive(Debug, Clone)]
 pub(super) struct FindPrompt {
-    input: InputBox,
+    input: Pane<InputBox>,
     origin: Selection,
     /// Where the text was scrolled to, to go back to with the selection.
     scroll: ScrollOffset,
     /// What the text was last searched for, to see when it changed.
     searched: String,
     confirmed: bool,
+}
+
+impl FindPrompt {
+    /// The rows of the prompt: its line and the border around it.
+    const HEIGHT: u16 = InputBox::HEIGHT + 2 * Pane::<InputBox>::BORDER;
 }
 
 impl TextBox {
@@ -36,16 +41,12 @@ impl TextBox {
             return;
         }
         // The config was checked when it was set, and that built the keys of this target too
-        let Ok(input) = InputBox::new(
-            Layout::FILL,
-            &self.config,
-            Target::Overlay(OverlayKind::Find),
-            PROMPT,
-        ) else {
+        let Ok(input) = InputBox::new(&self.config, Target::Overlay(OverlayKind::Find), PROMPT)
+        else {
             return;
         };
         self.find = Some(Box::new(FindPrompt {
-            input,
+            input: Pane::new(Layout::FILL, input),
             origin: self.selection,
             scroll: self.viewport.wrap().scroll_offset(),
             searched: String::new(),
@@ -59,7 +60,7 @@ impl TextBox {
         let Some(find) = self.find.as_deref_mut() else {
             return;
         };
-        find.input.key_press(key, requests);
+        find.input.inner_mut().key_press(key, requests);
         let mut close = false;
         requests.retain(|action| match action {
             Action::Overlay(OverlayAction::Find(FindAction::Confirm)) => {
@@ -73,7 +74,7 @@ impl TextBox {
             }
             _ => true,
         });
-        let text = find.input.to_text();
+        let text = find.input.inner().to_text();
         let changed = text != find.searched;
         if changed {
             find.searched.clone_from(&text);
@@ -105,7 +106,7 @@ impl TextBox {
     /// The rect the prompt takes along the bottom, over the text, none while it is closed.
     pub(super) fn prompt_rect(&self) -> Option<Rect> {
         self.find.as_ref()?;
-        Some(self.rect.split_bottom(InputBox::HEIGHT).0)
+        Some(self.rect.split_bottom(FindPrompt::HEIGHT).0)
     }
 
     #[must_use]
@@ -164,6 +165,6 @@ impl TextBox {
 impl FindPrompt {
     /// Checks the rules of the prompt's text box. Debug builds only.
     pub(super) fn check_invariants(&self) {
-        self.input.check_invariants();
+        self.input.inner().check_invariants();
     }
 }
