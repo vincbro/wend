@@ -2,64 +2,47 @@
 
 A terminal text editor that does less, on purpose.
 
-- Write your config once, use it on every machine you SSH into. Install nothing on the remote.
-- No built-in terminal, no splits, no tabs. Your terminal already has those.
+- One buffer. No built-in terminal, no splits, no tabs. Your terminal already has those.
+- Modal editing where a motion selects, so you see what a command will touch before it runs.
+- Every key is a config entry, and the config is one file with a comment on every setting.
 - An editor you don't have to think about.
 
-## The rules
+> **Status:** early development. wend edits a file today, but waypoints, remote editing and live files are still plans. [What works today](#what-works-today) says which is which.
 
-- **One buffer.** No splits and no tabs.
-- **Centered, sized to your code.** The buffer is as wide as the language's max line width (rustfmt's for Rust, and so on). On a wide monitor your code sits where you're already looking, not glued to the left edge.
-- **Waypoints, not tabs.** Mark a spot, bind it to a key: `leader w c` takes you to `Cargo.toml`. Waypoints belong to the project, not the path, so they work wherever the repo is checked out, worktrees included. They follow the code when it moves around them. Cross-project waypoints work too.
-- **Remote editing over SSH.** Nothing to install on the other end.
-- **Live files.** When something else changes a file (a formatter, git, an agent), you see it change in the buffer. See [Live files](#live-files).
-- **Strong defaults.** Some choices can't be changed. If they don't fit how you work, [Alternatives](#alternatives) has editors that might. No hard feelings.
+## Try it
 
-## Namespaces
+You need [rustup](https://rustup.rs) and [just](https://github.com/casey/just). [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) is needed for the file and text search.
 
-Every action lives in a namespace, and namespaces compose:
+```sh
+git clone --recurse-submodules https://github.com/vincbro/wend
+cd wend
+just run src/main.rs   # runs wend from source on a file
+cargo install --path crates/wend-cli   # installs the `wend` binary
+```
 
-| Keys             | Does                 |
-| ---------------- | -------------------- |
-| `leader w`       | waypoints            |
-| `leader b`       | buffers              |
-| `leader e`       | edit                 |
-| `leader e w`     | edit waypoints       |
-| `leader e b`     | edit buffers         |
+```sh
+wend [file]              # edit a file, or an unnamed buffer with no argument
+wend --default-config    # print the default config
+wend --theme <name>      # print a built-in theme
+```
 
-Learn the pieces once, and the combinations are free. Same layers, same meaning, everywhere.
+## What works today
 
-## Remote editing
+- **Modal editing.** Normal, select and insert mode. A motion in select mode extends the selection, and `d` deletes it. Everything moves by grapheme, so emoji and wide characters behave. There is no undo history: `u` reverts to the last save.
+- **Text that fits.** Long lines wrap with a marker, line numbers sit in a gutter, the line the cursor is on is lit, and the cursor keeps a margin to the edge as it scrolls. The text is centered in a block of at most 100 columns.
+- **Syntax highlighting** with tree-sitter, for Rust so far.
+- **A command line** on `:`. A command is the name of an action, so anything you can bind you can type.
+- **Find in the file** on `/`, searching as you type.
+- **Shell commands.** `:sh ls | wc -l` runs a command and shows what it prints in a window as it comes in, with the same keys as the text, so it can be searched and scrolled. Closing the window with `Esc` stops the command.
+- **Search the project.** `<leader>f` lists the files that match a query and `<leader>/` the lines that do, and `Enter` opens the result.
+- **Config and themes.** One file for every setting and key, and eleven built-in themes.
+- **Fast drawing.** Only the cells that changed since the last frame are written to the terminal.
 
-wend runs on your machine and keeps a local copy of the remote project, synced both ways in the background.
-
-- You type into the local copy. The network never slows you down.
-- Your local tools run against it. rust-analyzer on a VM that's never heard of rust-analyzer? Sure.
-- Ignored and large files stay on the remote unless you ask for them (`.env`, for example).
-
-Yes, that's a full copy of the project on your disk. Worth it for zero setup.
-
-## Live files
-
-Your editor isn't the only thing that writes to your files. A formatter rewrites one on save. `git checkout` swaps it out. A code generator regenerates it. The remote sync pulls in a teammate's change. An agent edits it while you work on something else.
-
-wend is built around that. A change on disk is just another event: the buffer follows it, and you watch it happen live, with no "file changed, reload?" prompt and no stale buffer. It doesn't matter who made the change. A formatter and an agent go through the same path.
-
-## LLMs and AI
-
-wend is built with LLMs, within limits. They're used for testing, bug hunting, code quality checks and refactoring. The code itself is mostly written by hand: it's quicker to write the function or struct you want than to explain it, and then let an agent fill in the code around it.
-
-Where agents shine is parallel work. You work on one part while an agent works on another, then you switch. Live files make that workflow pleasant instead of painful: the agent edits, and you see it land in the buffer as it happens.
-
-Planned: something like [99](https://github.com/ThePrimeagen/99). Select some code, hit a key, write a message, and it goes to the chat you already have open in Claude Code, opencode or whatever harness you use. Review what the agent wrote, highlight the part you want changed, say what to change, and keep going.
-
-## How it works
-
-The core never blocks. It takes in events (keys, file changes, sync updates, language server messages), updates its state and emits a snapshot of what the screen should look like. The frontend feeds it input and draws the latest snapshot. Anything slow (disk, network, language servers) runs elsewhere and reports back as just another event.
+Not yet: opening a second file other than through search, waypoints, a language server, other languages. [TODO.md](TODO.md) has the order they come in.
 
 ## Keys
 
-What works today. Normal and select mode share a keymap, select only makes motions extend the selection.
+Normal and select mode share a keymap, select only makes motions extend the selection. `<leader>` is the space bar.
 
 | Key       | Does                                    |
 | --------- | --------------------------------------- |
@@ -69,9 +52,11 @@ What works today. Normal and select mode share a keymap, select only makes motio
 | `H` `L`   | start, end of the line                  |
 | `J` `K`   | to the last, first row on screen        |
 | `gs` `ge` | start, end of the file                  |
-| `i`       | insert mode, `Esc` to leave             |
+| `i` `a`   | insert at the start, append after the selection, `Esc` to leave |
+| `I` `A`   | insert at the start, append at the end of the line |
+| `o` `O`   | open a line below, above and insert     |
+| `c`       | change: delete the selection and insert |
 | `Esc`     | drop the selection, back to normal mode |
-| `o`       | open a line below and insert            |
 | `d`       | delete the selection                    |
 | `x`       | select the screen row                   |
 | `u`       | revert to the last save                 |
@@ -104,7 +89,64 @@ To make your own, print a built-in theme and save it as `<name>.toml` in the `th
 
 To add a theme that ships with wend, run `just theme <name>` in a checkout. It copies `themes/default.toml` to `themes/<name>.toml`, and the next build lists it as a built-in theme, with no code to change.
 
-A theme file says every rule. A rule sets a `foreground` and a `background` as `#rrggbb`, and `modifiers` from `bold`, `dim`, `italic`, `underline` and `strikethrough`. Layers stack (plain text, then the highlight, then the selection, then the cursor), and a layer only changes what it sets.
+A theme file says every rule. A rule sets a `foreground` and a `background` as `#rrggbb`, and `modifiers` from `bold`, `dim`, `italic`, `underline` and `strikethrough`. Layers stack (plain text, then the highlight, then the selection, then the cursor), and a layer only changes what it sets. The selection and the cursor can also change with the mode: `cursor_select`, `cursor_insert`, `selection_select` and `selection_insert` go over `cursor` and `selection`, and normal mode uses those as they are. The built-in themes color the cursor by mode, so you can tell select and insert mode at a glance.
+
+## Where it is going
+
+The rules below are the design wend is being built toward. Some of it is built, most of it is not.
+
+### The rules
+
+- **One buffer.** No splits and no tabs.
+- **Centered, sized to your code.** The buffer is as wide as the language's max line width (rustfmt's for Rust, and so on). On a wide monitor your code sits where you're already looking, not glued to the left edge.
+- **Waypoints, not tabs.** Mark a spot, bind it to a key: `leader w c` takes you to `Cargo.toml`. Waypoints belong to the project, not the path, so they work wherever the repo is checked out, worktrees included. They follow the code when it moves around them. Cross-project waypoints work too.
+- **Remote editing over SSH.** Nothing to install on the other end.
+- **Live files.** When something else changes a file (a formatter, git, an agent), you see it change in the buffer. See [Live files](#live-files).
+- **Strong defaults.** Some choices can't be changed. If they don't fit how you work, [Alternatives](#alternatives) has editors that might. No hard feelings.
+
+### Namespaces
+
+Every action lives in a namespace, and namespaces compose:
+
+| Keys             | Does                 |
+| ---------------- | -------------------- |
+| `leader w`       | waypoints            |
+| `leader b`       | buffers              |
+| `leader e`       | edit                 |
+| `leader e w`     | edit waypoints       |
+| `leader e b`     | edit buffers         |
+
+Learn the pieces once, and the combinations are free. Same layers, same meaning, everywhere.
+
+### Remote editing
+
+wend runs on your machine and keeps a local copy of the remote project, synced both ways in the background.
+
+- You type into the local copy. The network never slows you down.
+- Your local tools run against it. rust-analyzer on a VM that's never heard of rust-analyzer? Sure.
+- Ignored and large files stay on the remote unless you ask for them (`.env`, for example).
+
+Yes, that's a full copy of the project on your disk. Worth it for zero setup.
+
+### Live files
+
+Your editor isn't the only thing that writes to your files. A formatter rewrites one on save. `git checkout` swaps it out. A code generator regenerates it. The remote sync pulls in a teammate's change. An agent edits it while you work on something else.
+
+wend is built around that. A change on disk is just another event: the buffer follows it, and you watch it happen live, with no "file changed, reload?" prompt and no stale buffer. It doesn't matter who made the change. A formatter and an agent go through the same path.
+
+### LLMs and AI
+
+wend is built with LLMs, within limits. They're used for testing, bug hunting, code quality checks and refactoring. The code itself is mostly written by hand: it's quicker to write the function or struct you want than to explain it, and then let an agent fill in the code around it.
+
+Where agents shine is parallel work. You work on one part while an agent works on another, then you switch. Live files make that workflow pleasant instead of painful: the agent edits, and you see it land in the buffer as it happens.
+
+Planned: something like [99](https://github.com/ThePrimeagen/99). Select some code, hit a key, write a message, and it goes to the chat you already have open in Claude Code, opencode or whatever harness you use. Review what the agent wrote, highlight the part you want changed, say what to change, and keep going.
+
+## How it works
+
+The core never blocks. It takes in events (keys, file changes, sync updates, language server messages), updates its state and emits a snapshot of what the screen should look like. The frontend feeds it input and draws the latest snapshot. Anything slow (disk, network, language servers) runs elsewhere and reports back as just another event, so the search is a command the frontend runs and the files it reads are events too.
+
+The code is in `crates/wend-core` (the editor) and `crates/wend-cli` (the terminal frontend). [CONTRIBUTING.md](CONTRIBUTING.md) has the module layout.
 
 ## Alternatives
 
@@ -118,7 +160,3 @@ Licensed under either of
 - MIT license ([LICENSE-MIT](LICENSE-MIT))
 
 at your option.
-
----
-
-> **Status:** wend is in early development. Most of the above isn't built yet, so expect rough edges.

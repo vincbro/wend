@@ -25,6 +25,14 @@ The workspace lives in `crates/`, one flat folder per crate, each named after it
 - `wend-core`: the editor itself, with buffers, editing and state, and no terminal attached.
 - `wend-cli`: the terminal frontend. Its package is named plain `wend`, so `cargo install wend` installs the binary.
 
+In `wend-core`:
+
+- `editor` holds the state and routes input: the `Workspace` of open documents and grammars, the frame pool and the status bar.
+- `overlay` has the windows that float over the editor: the command line, the search and a test overlay.
+- `scratch` is the document on screen, and `text_box` is the text it and every prompt is made of, with its `Viewport`, `Limits` and search state. `input_box` is the one-line box inside `text_box`.
+- `input` has the keys, modes and actions, and `config` reads the config and builds the key trees.
+- `buffer` and `syntax` hold the text and its grammars, and `frame`, `layout` and `output` are what the frontend gets back.
+
 Every other crate is named after its folder, with the `wend-` prefix. Every crate inherits its version, edition, lints and shared dependencies from the root `Cargo.toml`.
 
 ## Style
