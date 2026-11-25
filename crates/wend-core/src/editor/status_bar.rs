@@ -3,12 +3,22 @@ use crate::{
     layout::{Canvas, Edge, Element, Layout, Size},
 };
 
+/// What a message says, which decides how it is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MessageKind {
+    /// Something went wrong.
+    Error,
+    /// Something went as the user asked.
+    Info,
+}
+
 /// The bottom row of the editor, which shows the text it was last updated with, or a message
 /// instead of it while there is one.
 #[derive(Debug)]
 pub(super) struct StatusBar {
     text: String,
     message: String,
+    kind: MessageKind,
 }
 
 impl StatusBar {
@@ -16,6 +26,7 @@ impl StatusBar {
         Self {
             text: String::new(),
             message: String::new(),
+            kind: MessageKind::Error,
         }
     }
 
@@ -30,8 +41,15 @@ impl StatusBar {
         Some(self.message.as_str()).filter(|message| !message.is_empty())
     }
 
+    /// What kind the message shown is, an error when there is none.
+    #[cfg(test)]
+    pub(super) fn kind(&self) -> MessageKind {
+        self.kind
+    }
+
     /// Shows `message` in place of the text, until the next `clear_message`.
-    pub(super) fn show(&mut self, message: &str) {
+    pub(super) fn show(&mut self, kind: MessageKind, message: &str) {
+        self.kind = kind;
         self.message.clear();
         self.message.push_str(message);
     }
@@ -59,11 +77,11 @@ impl Element for StatusBar {
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        // A message is drawn as an error, the mode is plain text
-        let content = if self.message.is_empty() {
-            Content::Plain
-        } else {
-            Content::Error
+        // The mode is plain text, a message is drawn as what it says
+        let content = match (self.message.is_empty(), self.kind) {
+            (true, _) => Content::Plain,
+            (false, MessageKind::Error) => Content::Error,
+            (false, MessageKind::Info) => Content::Info,
         };
         // Text wider than the row is cut off at its edge
         for (c, col) in self
@@ -124,12 +142,27 @@ mod tests {
     fn a_message_takes_the_place_of_the_text_until_it_is_cleared() {
         let mut status_bar = StatusBar::new();
         status_bar.update("nor");
-        status_bar.show("unknown action `x`");
+        status_bar.show(MessageKind::Error, "unknown action `x`");
         assert_eq!(status_bar.shown(), "unknown action `x`");
 
         status_bar.clear_message();
 
         assert_eq!(status_bar.shown(), "nor", "the text is back");
+    }
+
+    #[test]
+    fn an_info_message_is_drawn_as_info_and_an_error_as_an_error() {
+        let content_of = |kind| {
+            let mut status_bar = StatusBar::new();
+            status_bar.show(kind, "x");
+            let mut frame = Frame::new(Area::new(4, 1), None);
+            let all = Rect::new(0, 0, Area::new(4, 1));
+            Canvas::root(&mut frame).child(&mut status_bar, all);
+            frame.row(0)[0].style.content
+        };
+
+        assert_eq!(content_of(MessageKind::Info), Content::Info);
+        assert_eq!(content_of(MessageKind::Error), Content::Error);
     }
 
     #[test]

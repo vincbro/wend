@@ -8,6 +8,7 @@ use serde::{
 use toml_edit::de;
 use wend_core::{
     frame::{Content, Style as CellStyle},
+    input::Mode,
     syntax::Highlight,
 };
 
@@ -143,6 +144,17 @@ impl Rule {
         modifiers: Modifiers::NONE,
     };
 
+    /// The rule for a layer in `mode`: `self` as it is in normal mode, with the rule of the
+    /// mode over it in the others.
+    #[must_use]
+    fn in_mode(self, mode: Mode, select: Self, insert: Self) -> Self {
+        match mode {
+            Mode::Normal => self,
+            Mode::Select => self.over(select),
+            Mode::Insert => self.over(insert),
+        }
+    }
+
     /// Lays `top` over `self`: a color `top` sets wins, one it leaves out shows through,
     /// and the modifiers of both stay on.
     #[must_use]
@@ -166,9 +178,22 @@ pub(crate) struct Theme {
     pub(crate) marker: Rule,
     pub(crate) border: Rule,
     pub(crate) error: Rule,
+    pub(crate) info: Rule,
     pub(crate) current_line: Rule,
     pub(crate) selection: Rule,
+    /// What select mode changes in the selection, over `selection`.
+    #[serde(default)]
+    pub(crate) selection_select: Rule,
+    /// What insert mode changes in the selection, over `selection`.
+    #[serde(default)]
+    pub(crate) selection_insert: Rule,
     pub(crate) cursor: Rule,
+    /// What select mode changes in the cursor, over `cursor`.
+    #[serde(default)]
+    pub(crate) cursor_select: Rule,
+    /// What insert mode changes in the cursor, over `cursor`.
+    #[serde(default)]
+    pub(crate) cursor_insert: Rule,
 
     pub(crate) attribute: Rule,
     pub(crate) comment: Rule,
@@ -204,11 +229,13 @@ impl Theme {
         if style.line {
             rule = rule.over(self.current_line);
         }
-        if style.selected {
-            rule = rule.over(self.selection);
+        if let Some(mode) = style.selected {
+            let [select, insert] = [self.selection_select, self.selection_insert];
+            rule = rule.over(self.selection.in_mode(mode, select, insert));
         }
-        if style.cursor {
-            rule = rule.over(self.cursor);
+        if let Some(mode) = style.cursor {
+            let [select, insert] = [self.cursor_select, self.cursor_insert];
+            rule = rule.over(self.cursor.in_mode(mode, select, insert));
         }
         Style {
             foreground: rule.foreground.unwrap_or(Color::Reset),
@@ -226,6 +253,7 @@ impl Theme {
             Content::Marker => self.marker,
             Content::Border => self.border,
             Content::Error => self.error,
+            Content::Info => self.info,
         }
     }
 
@@ -385,7 +413,7 @@ mod tests {
         assert_eq!(style.foreground, RED, "and the keyword keeps its color");
 
         let selected = theme.resolve(CellStyle {
-            selected: true,
+            selected: Some(Mode::Normal),
             ..on_line
         });
         assert_eq!(
@@ -397,7 +425,7 @@ mod tests {
     #[test]
     fn a_selected_keyword_keeps_its_color_and_gets_the_selection_background() {
         let style = theme().resolve(CellStyle {
-            selected: true,
+            selected: Some(Mode::Normal),
             ..keyword()
         });
 
@@ -409,8 +437,8 @@ mod tests {
     #[test]
     fn the_cursor_layers_over_the_selection() {
         let style = theme().resolve(CellStyle {
-            selected: true,
-            cursor: true,
+            selected: Some(Mode::Normal),
+            cursor: Some(Mode::Normal),
             ..keyword()
         });
 
@@ -420,6 +448,85 @@ mod tests {
             Modifiers::BOLD.union(Modifiers::UNDERLINE),
             "each layer adds its own"
         );
+    }
+
+    #[test]
+    fn the_cursor_and_the_selection_follow_the_mode_of_their_text_box() {
+        let theme = Theme {
+            cursor_insert: Rule::background(RED),
+            cursor_select: Rule::NONE,
+            selection_select: Rule::background(RED),
+            selection_insert: Rule::NONE,
+            ..theme()
+        };
+        let cursor = |mode| {
+            theme
+                .resolve(CellStyle {
+                    cursor: Some(mode),
+                    ..CellStyle::default()
+                })
+                .background
+        };
+        let selection = |mode| {
+            theme
+                .resolve(CellStyle {
+                    selected: Some(mode),
+                    ..CellStyle::default()
+                })
+                .background
+        };
+
+        assert_eq!(cursor(Mode::Insert), RED, "insert has its own cursor");
+        assert_ne!(cursor(Mode::Normal), RED, "normal uses the base rule");
+        assert_eq!(
+            cursor(Mode::Select),
+            cursor(Mode::Normal),
+            "select left its cursor alone"
+        );
+        assert_eq!(selection(Mode::Select), RED, "select has its own selection");
+        assert_eq!(selection(Mode::Normal), BLUE, "normal uses the base rule");
+        assert_eq!(
+            selection(Mode::Insert),
+            BLUE,
+            "insert left its selection alone"
+        );
+    }
+
+    #[test]
+    fn every_built_in_theme_draws_the_cursor_differently_in_each_mode() {
+        for name in built_in_names() {
+            let theme = Theme::built_in(name).unwrap();
+            let cursor = |mode| {
+                theme.resolve(CellStyle {
+                    cursor: Some(mode),
+                    ..CellStyle::default()
+                })
+            };
+
+            assert_ne!(cursor(Mode::Normal), cursor(Mode::Insert), "{name}: insert");
+            assert_ne!(cursor(Mode::Normal), cursor(Mode::Select), "{name}: select");
+            assert_ne!(
+                cursor(Mode::Select),
+                cursor(Mode::Insert),
+                "{name}: select and insert"
+            );
+        }
+    }
+
+    #[test]
+    fn every_built_in_theme_draws_an_info_message_apart_from_plain_text_and_an_error() {
+        for name in built_in_names() {
+            let theme = Theme::built_in(name).unwrap();
+            let drawn = |content| {
+                theme.resolve(CellStyle {
+                    content,
+                    ..CellStyle::default()
+                })
+            };
+
+            assert_ne!(drawn(Content::Info), drawn(Content::Plain), "{name}: plain");
+            assert_ne!(drawn(Content::Info), drawn(Content::Error), "{name}: error");
+        }
     }
 
     #[test]
@@ -464,7 +571,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 23, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 28, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),

@@ -65,6 +65,22 @@ impl TextBox {
         self.check_invariants();
     }
 
+    /// Opens a new line above the head's line and puts the cursor on it.
+    pub fn new_line_above(&mut self) {
+        let line = self.buffer.rope().line_of_byte(self.selection.head());
+        let line_start = self.buffer.rope().byte_of_line(line);
+
+        let before = self.buffer.rope().byte_len();
+        self.edit(line_start..line_start, "\n");
+        if self.buffer.rope().byte_len() == before {
+            // The line limit refused the break, so there is no line to go to
+            self.check_invariants();
+            return;
+        }
+        self.set_selection(Selection::point(line_start), ColumnPolicy::Sync);
+        self.check_invariants();
+    }
+
     /// Returns the start of `text` that fits the line limit once it replaces `range`: all of it
     /// without a limit, otherwise up to the first line break that would go over.
     fn within_line_limit<'a>(&self, range: &ops::Range<usize>, text: &'a str) -> &'a str {

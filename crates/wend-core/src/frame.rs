@@ -181,6 +181,7 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::input::Mode;
 
     #[test]
     fn a_cell_stays_38_bytes() {
@@ -327,7 +328,7 @@ mod tests {
             CellPosition::new(3, 0),
             Cell {
                 style: Style {
-                    selected: true,
+                    selected: Some(Mode::Normal),
                     ..Style::default()
                 },
                 ..Cell::default()
@@ -337,7 +338,7 @@ mod tests {
 
         assert_eq!(frame.area(), Area::new(2, 4));
         assert!(
-            frame.iter().all(|(_, cell)| !cell.style.selected),
+            frame.iter().all(|(_, cell)| cell.style.selected.is_none()),
             "nothing from the old width shows up at another position"
         );
     }

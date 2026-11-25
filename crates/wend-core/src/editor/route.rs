@@ -1,6 +1,6 @@
 use std::mem;
 
-use super::{Editor, Error, Result};
+use super::{Editor, Error, MessageKind, Result};
 use crate::{
     input::{
         action::{Action, EditorAction, ScratchAction},
@@ -98,6 +98,9 @@ impl Editor {
                 if plan.names {
                     self.workspace.name_shown(plan.path.clone());
                 }
+                // Said before the frontend writes, a write that fails replaces it with the error
+                let message = format!("saved {}", plan.path.display());
+                self.status_bar.show(MessageKind::Info, &message);
                 self.outputs.push(Output::Write {
                     path: plan.path,
                     rope,
@@ -141,7 +144,7 @@ mod tests {
         config::Config,
         frame::Area,
         input::{
-            Input, Mode,
+            Failure, Input, Mode,
             action::{Scope, TextBoxAction},
             key::KeyCode,
         },
@@ -254,6 +257,33 @@ mod tests {
                 Output::Write { path, rope } if &*path == Path::new("a.txt") && rope == "abc"
             )),
             "the path of the file and its text"
+        );
+    }
+
+    #[test]
+    fn a_save_says_so_as_info_and_a_failed_write_replaces_it_with_the_error() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: Path::new("a.txt").into(),
+            bytes: b"abc".as_slice().into(),
+            language: None,
+        });
+
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+
+        assert_eq!(editor.message(), Some("saved a.txt"));
+        assert_eq!(editor.status_bar.kind(), MessageKind::Info);
+
+        editor.apply(Input::Failed(Failure::Write {
+            path: Path::new("a.txt").into(),
+            reason: "disk full".into(),
+        }));
+
+        assert_eq!(editor.status_bar.kind(), MessageKind::Error);
+        assert!(
+            editor
+                .message()
+                .is_some_and(|message| message.contains("disk full"))
         );
     }
 

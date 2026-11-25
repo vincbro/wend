@@ -14,7 +14,7 @@ use crate::{
 mod frame_pool;
 use frame_pool::FramePool;
 mod status_bar;
-use status_bar::StatusBar;
+use status_bar::{MessageKind, StatusBar};
 mod error;
 mod route;
 mod workspace;
@@ -158,7 +158,7 @@ impl Editor {
         {
             search.failed(*id);
         }
-        self.status_bar.show(&error.describe());
+        self.status_bar.show(MessageKind::Error, &error.describe());
     }
 
     /// Shows what the frontend found for search `id` in the search, if it is still open, and
@@ -400,6 +400,91 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         press(&mut editor, "iab cd\u{1b}gsvwvd");
         assert_eq!(text(&editor), "cd", "v back to normal didn't drop the word");
+    }
+
+    /// Types `typed` in a fresh editor, leaves insert mode and goes to the start of the file.
+    fn editor_with(typed: &str) -> Editor {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        press(&mut editor, &format!("i{typed}\u{1b}gs"));
+        editor
+    }
+
+    #[test]
+    fn a_appends_after_the_cursor_and_i_inserts_before_it() {
+        let mut editor = editor_with("ab cd");
+        press(&mut editor, "aX\u{1b}");
+        assert_eq!(text(&editor), "aXb cd", "a typed after the a");
+
+        let mut editor = editor_with("ab cd");
+        press(&mut editor, "liX\u{1b}");
+        assert_eq!(text(&editor), "aXb cd", "i typed before the b");
+    }
+
+    #[test]
+    fn i_and_a_go_to_the_ends_of_the_selection() {
+        let mut editor = editor_with("ab cd");
+        press(&mut editor, "wiX\u{1b}");
+        assert_eq!(
+            text(&editor),
+            "Xab cd",
+            "w selected `ab `, i is at its start"
+        );
+
+        let mut editor = editor_with("ab cd");
+        press(&mut editor, "waX\u{1b}");
+        assert_eq!(text(&editor), "ab Xcd", "and a is just after it");
+    }
+
+    #[test]
+    fn a_after_the_last_grapheme_of_a_line_stays_before_its_line_break() {
+        let mut editor = editor_with("ab\ncd");
+        press(&mut editor, "jlaX\u{1b}");
+        assert_eq!(
+            text(&editor),
+            "ab\ncdX",
+            "after the last grapheme of the file"
+        );
+
+        let mut editor = editor_with("ab\ncd");
+        press(&mut editor, "lxaX\u{1b}");
+        assert_eq!(
+            text(&editor),
+            "abX\ncd",
+            "the selected row ended in a break, X is in front of it"
+        );
+    }
+
+    #[test]
+    fn capital_i_and_a_go_to_the_ends_of_the_line() {
+        let mut editor = editor_with("ab\ncd");
+        press(&mut editor, "AX\u{1b}");
+        assert_eq!(text(&editor), "abX\ncd");
+
+        let mut editor = editor_with("ab\ncd");
+        press(&mut editor, "jlIX\u{1b}");
+        assert_eq!(text(&editor), "ab\nXcd");
+    }
+
+    #[test]
+    fn capital_o_opens_a_line_above_and_inserts() {
+        let mut editor = editor_with("ab\ncd");
+        press(&mut editor, "jOX\u{1b}");
+        assert_eq!(text(&editor), "ab\nX\ncd", "above the second line");
+
+        let mut editor = editor_with("ab");
+        press(&mut editor, "OX\u{1b}");
+        assert_eq!(text(&editor), "X\nab", "above the first line too");
+    }
+
+    #[test]
+    fn c_replaces_the_selection() {
+        let mut editor = editor_with("ab cd");
+        press(&mut editor, "wcX\u{1b}");
+        assert_eq!(
+            text(&editor),
+            "Xcd",
+            "w selected `ab `, c deleted it and typed X"
+        );
     }
 
     #[test]

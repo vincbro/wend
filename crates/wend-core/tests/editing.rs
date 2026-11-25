@@ -954,7 +954,7 @@ mod find {
     fn selected(frame: &Frame) -> String {
         frame
             .iter()
-            .filter(|(_, cell)| cell.style.selected)
+            .filter(|(_, cell)| cell.style.selected.is_some())
             .map(|(_, cell)| cell.grapheme.as_str_sanitize())
             .collect()
     }

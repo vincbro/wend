@@ -17,16 +17,21 @@ leader = "<space>"
 
 # Keys in normal mode.
 [keys.normal]
+A = ["line_end", "collapse_end", "insert_mode"] # append at the end of the line
 H = "line_start" # start of the line
+I = ["line_start", "insert_mode"] # insert at the start of the line
 J = "page_down" # last row on screen
 K = "page_up" # first row on screen
 L = "line_end" # end of the line
+O = ["open_line_above", "insert_mode"] # open a line above, then insert mode
+a = ["collapse_end", "insert_mode"] # append after the selection
 b = "previous_word" # select the previous word
+c = ["delete_selection", "insert_mode"] # change: delete the selection, then insert mode
 d = "delete_selection" # delete the selection
 ge = "file_end" # end of the file
 gs = "file_start" # start of the file
 h = "left" # one grapheme left
-i = "insert_mode" # insert mode
+i = ["collapse_start", "insert_mode"] # insert at the start of the selection
 j = "down" # one row down
 k = "up" # one row up
 l = "right" # one grapheme right
@@ -45,16 +50,21 @@ x = "select_row" # select the screen row the cursor is on
 
 # Keys in select mode, where motions extend the selection.
 [keys.select]
+A = ["line_end", "collapse_end", "insert_mode"] # append at the end of the line
 H = "line_start" # start of the line
+I = ["line_start", "insert_mode"] # insert at the start of the line
 J = "page_down" # last row on screen
 K = "page_up" # first row on screen
 L = "line_end" # end of the line
+O = ["open_line_above", "insert_mode"] # open a line above, then insert mode
+a = ["collapse_end", "insert_mode"] # append after the selection
 b = "previous_word" # select the previous word
+c = ["delete_selection", "insert_mode"] # change: delete the selection, then insert mode
 d = "delete_selection" # delete the selection
 ge = "file_end" # end of the file
 gs = "file_start" # start of the file
 h = "left" # one grapheme left
-i = "insert_mode" # insert mode
+i = ["collapse_start", "insert_mode"] # insert at the start of the selection
 j = "down" # one row down
 k = "up" # one row up
 l = "right" # one grapheme right

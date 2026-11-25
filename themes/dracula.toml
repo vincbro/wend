@@ -9,6 +9,11 @@
 # sets. A color it leaves out shows through from the layer below, and modifiers add up. So
 # `selection` can set just a background and keep every text color.
 #
+# `cursor` and `selection` also change with the mode of the text they are in. `cursor_select`,
+# `cursor_insert`, `selection_select` and `selection_insert` go over the rule above them, so a mode
+# only says what differs. Normal mode uses `cursor` and `selection` as they are. All four are
+# optional.
+#
 # Every rule below can set any of these, and all three are optional:
 #
 #   foreground = "#rrggbb"            the color of the text
@@ -57,6 +62,11 @@ foreground = "#6272a4"
 [error]
 foreground = "#ff5555"
 
+# A message that says something went as you asked, in the status bar, such as a saved file.
+# Example: foreground = "#98c379".
+[info]
+foreground = "#f1fa8c"
+
 # The line the cursor is on, the whole of it. Under the selection and the cursor. A background
 # the same as `plain` turns it off. Example: background = "#2a2a2f".
 [current_line]
@@ -67,10 +77,32 @@ background = "#353742"
 [selection]
 background = "#44475a"
 
+# The selection in select mode, over `selection`.
+# Example: background = "#3e3e43".
+[selection_select]
+background = "#685e8a"
+
+# The selection in insert mode, over `selection`.
+# Example: background = "#3e3e43".
+[selection_insert]
+background = "#487d64"
+
 # The cell the cursor is on, over the selection. It needs to differ from `selection`.
 # Example: background = "#57575f", or modifiers = ["underline"] to keep every color.
 [cursor]
 background = "#6272a4"
+
+# The cursor in select mode, over `cursor`. Give it a foreground too, so the text reads on
+# the new background. Example: background = "#57575f", foreground = "#161617".
+[cursor_select]
+background = "#bd93f9"
+foreground = "#282a36"
+
+# The cursor in insert mode, over `cursor`.
+# Example: background = "#57575f", foreground = "#161617".
+[cursor_insert]
+background = "#50fa7b"
+foreground = "#282a36"
 
 # Attributes, like `#[derive(Debug)]` in Rust.
 # Example: foreground = "#aca1cf".

@@ -1,4 +1,4 @@
-use crate::syntax::Highlight;
+use crate::{input::Mode, syntax::Highlight};
 
 /// What a cell looks like, as layers drawn from the bottom up: the content, the line the cursor
 /// is on over it, the selection over that, and the cursor over all of it.
@@ -11,10 +11,11 @@ pub struct Style {
     /// Set on every cell of the line the head is on, the blank cells to the end of each of its
     /// rows included.
     pub line: bool,
-    pub selected: bool,
+    /// The mode of the text box the selection belongs to, so a theme can color it by mode.
+    pub selected: Option<Mode>,
     /// Set on every cell of the grapheme under the head, while `Frame::cursor` is the one
-    /// position where that grapheme starts.
-    pub cursor: bool,
+    /// position where that grapheme starts. It holds the mode of the text box the head is in.
+    pub cursor: Option<Mode>,
 }
 
 /// The bottom layer: what the text in a cell is.
@@ -30,6 +31,8 @@ pub enum Content {
     Border,
     /// A message that says something went wrong.
     Error,
+    /// A message that says something went as the user asked.
+    Info,
 }
 
 #[cfg(test)]

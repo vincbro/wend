@@ -158,6 +158,8 @@ impl TextBox {
             }
             TextBoxAction::Mode(mode) => self.mode = mode,
             TextBoxAction::CollapseSelection => self.collapse_selection(),
+            TextBoxAction::CollapseStart => self.collapse_start(),
+            TextBoxAction::CollapseEnd => self.collapse_end(),
             TextBoxAction::Insert(c) => self.insert(c),
             // Needs the key that ran it, which only `key_press` has
             TextBoxAction::InsertTyped => {}
@@ -166,6 +168,7 @@ impl TextBox {
             TextBoxAction::DeleteSelection => self.delete_selection(),
             TextBoxAction::SelectRow => self.select_row(),
             TextBoxAction::OpenLine => self.new_line(),
+            TextBoxAction::OpenLineAbove => self.new_line_above(),
             TextBoxAction::Revert => self.revert(),
         }
     }
@@ -237,6 +240,24 @@ impl TextBox {
     /// Collapses the selection onto its head, so only the cursor is left.
     pub fn collapse_selection(&mut self) {
         self.set_selection(Selection::point(self.selection.head()), ColumnPolicy::Keep);
+        self.check_invariants();
+    }
+
+    /// Drops the selection down to its first grapheme.
+    pub fn collapse_start(&mut self) {
+        self.set_selection(Selection::point(self.selection.start()), ColumnPolicy::Sync);
+        self.check_invariants();
+    }
+
+    /// Drops the selection down to the place just after its last grapheme, so what is typed
+    /// there follows the selection. A line break stays after the cursor, so a selection that
+    /// ends on one collapses in front of it.
+    pub fn collapse_end(&mut self) {
+        let last = self.selection.end();
+        let after = self.clamped_grapheme_end(last);
+        let on_break = after > last && self.buffer.rope().byte(after - 1) == b'\n';
+        let at = if on_break { last } else { after };
+        self.set_selection(Selection::point(at), ColumnPolicy::Sync);
         self.check_invariants();
     }
 
@@ -450,6 +471,9 @@ pub(crate) mod tests {
             TextBoxAction::DeleteSelection,
             TextBoxAction::OpenLine,
             TextBoxAction::CollapseSelection,
+            TextBoxAction::CollapseStart,
+            TextBoxAction::CollapseEnd,
+            TextBoxAction::OpenLineAbove,
             TextBoxAction::SelectRow,
             TextBoxAction::Revert,
             TextBoxAction::Find,
@@ -524,9 +548,38 @@ pub(crate) mod tests {
         let frame = rendered(&mut text_box);
 
         let style = |col: u16| frame.get(CellPosition::new(col, 0)).style;
-        assert!(style(0).selected && !style(0).cursor, "the a is selected");
-        assert!(style(2).selected && style(2).cursor, "the head is both");
-        assert!(!style(3).selected && !style(3).cursor, "the d is neither");
+        let normal = Some(Mode::Normal);
+        assert_eq!(
+            (style(0).selected, style(0).cursor),
+            (normal, None),
+            "the a is selected"
+        );
+        assert_eq!(
+            (style(2).selected, style(2).cursor),
+            (normal, normal),
+            "the head is both"
+        );
+        assert_eq!(
+            (style(3).selected, style(3).cursor),
+            (None, None),
+            "the d is neither"
+        );
+    }
+
+    #[test]
+    fn the_selection_and_the_cursor_carry_the_mode_of_the_box() {
+        let mut text_box = text_box("abc", 20, 2);
+        text_box.set_selection(Selection::new(0, 1), ColumnPolicy::Sync);
+        text_box.set_mode(Mode::Insert);
+
+        let frame = rendered(&mut text_box);
+
+        let style = frame.get(CellPosition::new(1, 0)).style;
+        assert_eq!(
+            (style.selected, style.cursor),
+            (Some(Mode::Insert), Some(Mode::Insert)),
+            "a theme colors both by the mode the text box is in"
+        );
     }
 
     /// The rows of the frame whose cells all carry the current line layer.
@@ -559,7 +612,7 @@ pub(crate) mod tests {
 
         let style = frame.get(CellPosition::new(0, 0)).style;
         assert!(
-            style.line && style.selected,
+            style.line && style.selected.is_some(),
             "the layers don't replace each other"
         );
     }

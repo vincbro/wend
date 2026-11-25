@@ -15,8 +15,15 @@ pub enum TextBoxAction {
     Delete,
     DeleteSelection,
     OpenLine,
+    /// Opens a line above the cursor's line and puts the cursor on it.
+    OpenLineAbove,
     /// Drops the selection down to the cursor, the end that moves.
     CollapseSelection,
+    /// Drops the selection down to its first grapheme.
+    CollapseStart,
+    /// Drops the selection down to the place just after its last grapheme, where text added
+    /// there follows the selection.
+    CollapseEnd,
     /// Selects the screen row the head is on, a wrapped line one row at a time.
     SelectRow,
     Revert,
@@ -54,7 +61,10 @@ impl TextBoxAction {
             Self::Delete => "delete",
             Self::DeleteSelection => "delete_selection",
             Self::OpenLine => "open_line",
+            Self::OpenLineAbove => "open_line_above",
             Self::CollapseSelection => "collapse_selection",
+            Self::CollapseStart => "collapse_start",
+            Self::CollapseEnd => "collapse_end",
             Self::SelectRow => "select_row",
             Self::Revert => "revert",
             Self::Find => "find",
@@ -88,7 +98,10 @@ impl TextBoxAction {
             Self::Delete => "delete the grapheme before the cursor",
             Self::DeleteSelection => "delete the selection",
             Self::OpenLine => "open a line below",
+            Self::OpenLineAbove => "open a line above",
             Self::CollapseSelection => "drop the selection down to the cursor",
+            Self::CollapseStart => "drop the selection down to its start",
+            Self::CollapseEnd => "drop the selection down to just after its end",
             Self::SelectRow => "select the screen row the cursor is on",
             Self::Revert => "revert to the last save",
             Self::Find => "search the text",
@@ -121,7 +134,10 @@ impl TextBoxAction {
             "delete" => Self::Delete,
             "delete_selection" => Self::DeleteSelection,
             "open_line" => Self::OpenLine,
+            "open_line_above" => Self::OpenLineAbove,
             "collapse_selection" => Self::CollapseSelection,
+            "collapse_start" => Self::CollapseStart,
+            "collapse_end" => Self::CollapseEnd,
             "select_row" => Self::SelectRow,
             "revert" => Self::Revert,
             "find" => Self::Find,

@@ -3,6 +3,7 @@ use std::{mem, ops};
 use super::{Highlighter, Selection, Slot, SlotPosition, TextBox, Wrap};
 use crate::{
     frame::{Cell, Content, Grapheme, Rect, Style},
+    input::Mode,
     layout::{Canvas, Element, Layout},
 };
 
@@ -36,7 +37,14 @@ impl Element for TextBox {
                     .is_some_and(|metadata| metadata.line == head_line);
                 row_on_line = (pos.row, on_line);
             }
-            let mut cell = Self::cell(self.viewport.wrap(), self.selection, slot, pos, &selected);
+            let mut cell = Self::cell(
+                self.viewport.wrap(),
+                self.selection,
+                self.mode,
+                slot,
+                pos,
+                &selected,
+            );
             cell.style.line = row_on_line.1;
             // Tails are blanks, only the glyph itself has a color
             if let Slot::Glyph(glyph) = slot
@@ -74,6 +82,7 @@ impl TextBox {
     fn cell(
         wrap: &Wrap,
         selection: Selection,
+        mode: Mode,
         slot: Slot,
         pos: SlotPosition,
         selected: &ops::Range<usize>,
@@ -112,8 +121,8 @@ impl TextBox {
             style: Style {
                 content: Content::Plain,
                 line: false,
-                selected: selected.contains(&glyph.start()),
-                cursor: glyph.to_range().contains(&selection.head()),
+                selected: selected.contains(&glyph.start()).then_some(mode),
+                cursor: glyph.to_range().contains(&selection.head()).then_some(mode),
             },
             covered,
             ..Cell::default()
