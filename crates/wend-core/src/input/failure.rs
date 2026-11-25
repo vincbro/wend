@@ -19,4 +19,7 @@ pub enum Failure {
     /// The search `id`, asked for with `Output::Search`, could not be run.
     #[error("search failed: {reason}")]
     Search { id: u64, reason: Box<str> },
+    /// The command `id`, asked for with `Output::Shell`, could not be started.
+    #[error("cannot run the command: {reason}")]
+    Shell { id: u64, reason: Box<str> },
 }

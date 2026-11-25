@@ -73,6 +73,9 @@ pub struct Keys {
     pub search: Overrides,
     /// What the prompt that searches a text binds, which is its own actions and the editor's.
     pub find: Overrides,
+    /// What the window that shows what a command prints binds, which is its own actions and
+    /// the editor's.
+    pub shell: Overrides,
 }
 
 /// What a target binds over the shared keys, for each mode. A combo bound to no actions is one
@@ -97,6 +100,7 @@ struct Merged {
     command: ModeNames,
     search: ModeNames,
     find: ModeNames,
+    shell: ModeNames,
 }
 
 /// What a file binds in a target's table of each mode.
@@ -186,6 +190,7 @@ impl TryFrom<Merged> for Keys {
             command: overrides(Scope::Overlay(OverlayKind::Command), &merged.command)?,
             search: overrides(Scope::Overlay(OverlayKind::Search), &merged.search)?,
             find: overrides(Scope::Overlay(OverlayKind::Find), &merged.find)?,
+            shell: overrides(Scope::Overlay(OverlayKind::Shell), &merged.shell)?,
         };
         // A file that collides is refused here, while it can still be reported
         keys.trees(Target::TextBox)?;
@@ -195,6 +200,7 @@ impl TryFrom<Merged> for Keys {
             ("command", OverlayKind::Command),
             ("search", OverlayKind::Search),
             ("find", OverlayKind::Find),
+            ("shell", OverlayKind::Shell),
         ] {
             keys.check_way_out(name, kind)?;
         }

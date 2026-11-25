@@ -6,6 +6,8 @@ pub enum OverlayKind {
     Command,
     Search,
     Find,
+    /// The window that shows what a command prints.
+    Shell,
 }
 
 /// What the search looks for.
@@ -106,7 +108,11 @@ impl OverlayAction {
             (OverlayKind::Find, "confirm_find") => Some(Self::Find(FindAction::Confirm)),
             (OverlayKind::Find, "close_find") => Some(Self::Find(FindAction::Close)),
             (
-                OverlayKind::Test | OverlayKind::Command | OverlayKind::Search | OverlayKind::Find,
+                OverlayKind::Test
+                | OverlayKind::Command
+                | OverlayKind::Search
+                | OverlayKind::Find
+                | OverlayKind::Shell,
                 _,
             ) => None,
         }

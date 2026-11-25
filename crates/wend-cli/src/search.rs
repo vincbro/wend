@@ -8,11 +8,7 @@ use std::{
     io::{self, BufRead, BufReader, Read},
     os::unix::process::CommandExt,
     process::{Child, ChildStderr, Command, ExitStatus, Stdio},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-        mpsc,
-    },
+    sync::{Arc, mpsc},
     thread,
 };
 
@@ -20,6 +16,8 @@ use wend_core::{
     config,
     input::{Failure, Input, action::SearchKind},
 };
+
+use crate::process::{Job, kill_group};
 
 /// The most lines of an answer. The command is stopped after them, as nobody reads further
 /// down than a screen, and a command that lists a whole disk would never end.
@@ -35,34 +33,6 @@ pub(crate) struct Search {
     text: Arc<str>,
     input: mpsc::Sender<Input>,
     running: Option<Arc<Job>>,
-}
-
-/// A search that is running, which the next search stops.
-#[derive(Default)]
-struct Job {
-    cancelled: AtomicBool,
-    /// The process id of the command, which is also the id of its process group. Zero until it
-    /// has started.
-    process: AtomicU32,
-}
-
-impl Job {
-    /// Stops the command and everything it started, so a `fd | fzf` pipe doesn't leave `fd`
-    /// behind. A command that hasn't started yet is stopped by the thread that starts it.
-    ///
-    /// The kill runs on a thread of its own, since this is called from the loop that draws the
-    /// frames and waiting for `kill` there would hold up the screen on every key typed.
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        let process = self.process.load(Ordering::SeqCst);
-        if process != 0 {
-            thread::spawn(move || kill_group(process));
-        }
-    }
-
-    fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::SeqCst)
-    }
 }
 
 impl Search {
@@ -118,7 +88,7 @@ fn run(job: &Job, id: u64, command: &str, query: &str) -> Option<Input> {
         Ok(child) => child,
         Err(error) => return Some(failed(id, &format!("cannot run sh: {error}"))),
     };
-    job.process.store(child.id(), Ordering::SeqCst);
+    job.started(child.id());
     // Cancelled while it was starting, which `cancel` couldn't stop yet
     if job.is_cancelled() {
         kill_group(child.id());
@@ -206,19 +176,6 @@ fn failed(id: u64, reason: &str) -> Input {
         id,
         reason: reason.into(),
     })
-}
-
-/// Stops the process group `process`. It goes through `kill`, as signaling a group takes
-/// `unsafe` code that the project doesn't allow.
-fn kill_group(process: u32) {
-    drop(
-        Command::new("kill")
-            .args(["-KILL", "--"])
-            .arg(format!("-{process}"))
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    );
 }
 
 #[cfg(test)]

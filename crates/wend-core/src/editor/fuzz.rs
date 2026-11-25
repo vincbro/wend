@@ -46,6 +46,15 @@ enum Call {
         id: u64,
         text: String,
     },
+    /// What a command printed, or how it ended, for the newest command or an old one.
+    ShellOutput {
+        id: u64,
+        text: String,
+    },
+    ShellExit {
+        id: u64,
+        status: Option<i32>,
+    },
     Config {
         tab_width: usize,
         margin: usize,
@@ -78,6 +87,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => Just(Action::Editor(EditorAction::OpenTestOverlay)),
         1 => Just(Action::Editor(EditorAction::OpenCommandLine)),
         1 => Just(Action::Editor(EditorAction::OpenSearch(SearchKind::Files))),
+        1 => Just(Action::Editor(EditorAction::Shell("ls".into()))),
         1 => Just(Action::Scratch(ScratchAction::Save(None))),
     ];
     let area = text_box_fuzz::area();
@@ -94,10 +104,14 @@ fn call() -> impl Strategy<Value = Call> {
             .prop_map(|(path, bytes, language)| Call::File { path, bytes, language }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
-        2 => (0..4usize, 0..PATHS.len(), text_box_fuzz::text())
+        2 => (0..5usize, 0..PATHS.len(), text_box_fuzz::text())
             .prop_map(|(kind, path, reason)| Call::Failed { kind, path, reason }),
         2 => (1..=4u64, text_box_fuzz::text())
             .prop_map(|(id, text)| Call::SearchResults { id, text }),
+        2 => (1..=4u64, text_box_fuzz::text())
+            .prop_map(|(id, text)| Call::ShellOutput { id, text }),
+        1 => (1..=4u64, prop::option::of(0..3i32))
+            .prop_map(|(id, status)| Call::ShellExit { id, status }),
         1 => (1..=8usize, 0..=5usize, 0..=6usize, 0..=3u16).prop_map(
             |(tab_width, margin, min_digits, padding)| Call::Config { tab_width, margin, min_digits, padding }
         ),
@@ -147,6 +161,7 @@ impl Frontend {
                     0 => Failure::Read { path, reason },
                     1 => Failure::Write { path, reason },
                     2 => Failure::Search { id: 1, reason },
+                    3 => Failure::Shell { id: 1, reason },
                     _ => Failure::Language {
                         tag: LanguageTag::new(PATHS[0]),
                         reason,
@@ -157,6 +172,11 @@ impl Frontend {
                 id,
                 text: text.into(),
             },
+            Call::ShellOutput { id, text } => Input::ShellOutput {
+                id,
+                text: text.into(),
+            },
+            Call::ShellExit { id, status } => Input::ShellExit { id, status },
             Call::Config {
                 tab_width,
                 margin,

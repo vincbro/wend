@@ -16,6 +16,8 @@ pub(crate) use command_line::CommandLine;
 mod keymap;
 mod search;
 pub(crate) use search::SearchOverlay;
+mod shell;
+pub(crate) use shell::ShellOverlay;
 mod test_overlay;
 pub(crate) use test_overlay::TestOverlay;
 
@@ -25,6 +27,7 @@ enum Shown {
     Test,
     Command,
     Search,
+    Shell,
 }
 
 /// The windows that float over the editor, at most one open at a time, which gets the keys and
@@ -42,6 +45,7 @@ pub(crate) struct Overlays {
     test: Option<Box<TestOverlay>>,
     command: Option<Box<CommandLine>>,
     search: Option<Box<SearchOverlay>>,
+    shell: Option<Box<ShellOverlay>>,
 }
 
 impl Overlays {
@@ -50,9 +54,14 @@ impl Overlays {
         self.shown.is_some()
     }
 
-    /// Closes the open overlay, which keeps what it holds.
-    pub(crate) fn close(&mut self) {
-        self.shown = None;
+    /// Closes the open overlay, which keeps what it holds. The window of a command stops it,
+    /// which is the output to give the frontend.
+    pub(crate) fn close(&mut self) -> Option<Output> {
+        let shown = self.shown.take();
+        match (shown, &mut self.shell) {
+            (Some(Shown::Shell), Some(shell)) => shell.stop(),
+            _ => None,
+        }
     }
 
     /// Opens the test overlay.
@@ -84,6 +93,40 @@ impl Overlays {
         Ok(())
     }
 
+    /// Opens the window that shows what `command` prints, and returns the output that asks the
+    /// frontend to run it.
+    pub(crate) fn open_shell(&mut self, config: &Config, command: &str) -> Result<Output> {
+        if self.shell.is_none() {
+            self.shell = Some(Box::new(ShellOverlay::new(config)?));
+        }
+        self.shown = Some(Shown::Shell);
+        let shell = self.shell.as_mut().expect("the slot was filled above");
+        Ok(shell.start(command))
+    }
+
+    /// Adds what command `id` printed to its window. Returns the output that stops the command,
+    /// when it printed more than the window keeps.
+    pub(crate) fn shell_print(&mut self, id: u64, text: &str) -> Option<Output> {
+        self.shell.as_mut()?.print(id, text)
+    }
+
+    /// Says command `id` ended.
+    pub(crate) fn shell_exited(&mut self, id: u64, status: Option<i32>) {
+        if let Some(shell) = &mut self.shell {
+            shell.exited(id, status);
+        }
+    }
+
+    /// Closes the window of command `id`, which could not be started, if it is open.
+    pub(crate) fn shell_failed(&mut self, id: u64) {
+        let Some(shell) = &mut self.shell else {
+            return;
+        };
+        if shell.failed(id) && self.shown == Some(Shown::Shell) {
+            self.shown = None;
+        }
+    }
+
     /// Feeds `key` to the open overlay's keys and runs the actions of the overlay's own group.
     /// The editor's are added to `requests` for it to run, which this clears first. A key the
     /// overlay doesn't bind is dropped, so it never reaches the editor under it.
@@ -99,6 +142,11 @@ impl Overlays {
             (Some(Shown::Test), Some(overlay), ..) => overlay.key_press(key, requests),
             (Some(Shown::Command), _, Some(overlay), _) => return overlay.key_press(key, requests),
             (Some(Shown::Search), _, _, Some(overlay)) => overlay.key_press(key, requests),
+            (Some(Shown::Shell), ..) => {
+                if let Some(overlay) = &mut self.shell {
+                    overlay.key_press(key, requests);
+                }
+            }
             _ => {}
         }
         Ok(())
@@ -141,6 +189,7 @@ impl Overlays {
             Target::Overlay(input::action::OverlayKind::Test),
             Target::Overlay(input::action::OverlayKind::Command),
             Target::Overlay(input::action::OverlayKind::Search),
+            Target::Overlay(input::action::OverlayKind::Shell),
         ] {
             config.keys.trees(target)?;
         }
@@ -153,16 +202,26 @@ impl Overlays {
         if let Some(search) = &mut self.search {
             search.set_config(config)?;
         }
+        if let Some(shell) = &mut self.shell {
+            shell.set_config(config)?;
+        }
         Ok(())
     }
 
     /// Draws the open overlay, if there is one, over the whole of `bounds`. Every overlay is in a
     /// pane, placed where its layout says, so none draws a border of its own.
     pub(crate) fn render(&mut self, bounds: Rect, canvas: &mut Canvas<'_>) {
-        match (self.shown, &mut self.test, &mut self.command, &mut self.search) {
+        match (
+            self.shown,
+            &mut self.test,
+            &mut self.command,
+            &mut self.search,
+            &mut self.shell,
+        ) {
             (Some(Shown::Test), Some(overlay), ..) => framed(&mut **overlay, bounds, canvas),
-            (Some(Shown::Command), _, Some(overlay), _) => framed(&mut **overlay, bounds, canvas),
-            (Some(Shown::Search), _, _, Some(overlay)) => framed(&mut **overlay, bounds, canvas),
+            (Some(Shown::Command), _, Some(overlay), ..) => framed(&mut **overlay, bounds, canvas),
+            (Some(Shown::Search), _, _, Some(overlay), _) => framed(&mut **overlay, bounds, canvas),
+            (Some(Shown::Shell), _, _, _, Some(overlay)) => framed(&mut **overlay, bounds, canvas),
             _ => {}
         }
     }
@@ -179,6 +238,7 @@ impl Overlays {
                 Some(Shown::Test) => self.test.is_some(),
                 Some(Shown::Command) => self.command.is_some(),
                 Some(Shown::Search) => self.search.is_some(),
+                Some(Shown::Shell) => self.shell.is_some(),
             },
             "an overlay is built before it is opened, so the open one is in its slot"
         );
@@ -190,6 +250,9 @@ impl Overlays {
         }
         if let Some(search) = &self.search {
             search.check_invariants();
+        }
+        if let Some(shell) = &self.shell {
+            shell.check_invariants();
         }
     }
 }

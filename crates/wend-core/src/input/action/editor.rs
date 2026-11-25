@@ -23,6 +23,8 @@ pub enum EditorAction {
     OpenSearch(SearchKind),
     /// Closes the overlay that has the keys.
     CloseOverlay,
+    /// Runs the text as a command with the shell, and opens a window that shows what it prints.
+    Shell(Box<str>),
     Quit,
 }
 
@@ -30,11 +32,12 @@ impl EditorAction {
     /// The action with arguments that `name` means, none when `name` takes none.
     pub(super) fn with_arguments(name: &str, arguments: &str) -> Option<input::Result<Self>> {
         match name {
-            "open" | "o" if arguments.is_empty() => {
+            "open" | "o" | "shell" | "sh" if arguments.is_empty() => {
                 Some(Err(input::Error::MissingArguments(name.into())))
             }
             "open" | "o" => Some(Ok(Self::Open(Path::new(arguments).into()))),
             "open_at" => Some(Self::open_at(arguments)),
+            "shell" | "sh" => Some(Ok(Self::Shell(arguments.into()))),
             "open_search" if !arguments.is_empty() => Some(
                 SearchKind::from_name(arguments)
                     .map(Self::OpenSearch)
@@ -70,6 +73,7 @@ impl EditorAction {
             Self::OpenCommandLine => "open_command_line",
             Self::OpenSearch(_) => "open_search",
             Self::CloseOverlay => "close_overlay",
+            Self::Shell(_) => "shell",
             Self::Quit => "quit",
         }
     }
@@ -84,6 +88,7 @@ impl EditorAction {
             Self::OpenSearch(SearchKind::Files) => "search for a file",
             Self::OpenSearch(SearchKind::Text) => "search for text in the files",
             Self::CloseOverlay => "close the overlay",
+            Self::Shell(_) => "run a command and show its output",
             Self::Quit => "quit",
         }
     }

@@ -106,6 +106,11 @@ impl Editor {
         Ok(())
     }
 
+    /// Closes the open overlay, and stops the command it shows, if it does.
+    fn close_overlay(&mut self) {
+        self.outputs.extend(self.overlays.close());
+    }
+
     fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
         match action {
             EditorAction::Open(path) => self.outputs.push(Output::Read { path: path.clone() }),
@@ -114,15 +119,23 @@ impl Editor {
                 self.outputs.push(Output::Read { path: path.clone() });
             }
             EditorAction::OpenCommandLine => {
+                self.close_overlay();
                 self.overlays.open_command(&self.config)?;
             }
             EditorAction::OpenSearch(kind) => {
+                self.close_overlay();
                 self.overlays.open_search(&self.config, *kind)?;
                 self.outputs.extend(self.overlays.take_ask());
             }
-            EditorAction::CloseOverlay => self.overlays.close(),
+            EditorAction::CloseOverlay => self.close_overlay(),
             EditorAction::OpenTestOverlay => {
+                self.close_overlay();
                 self.overlays.open_test(&self.config)?;
+            }
+            EditorAction::Shell(command) => {
+                self.close_overlay();
+                let output = self.overlays.open_shell(&self.config, command)?;
+                self.outputs.push(output);
             }
             EditorAction::Quit => self.outputs.push(Output::Quit),
         }
@@ -342,6 +355,112 @@ mod tests {
         );
         press(&mut editor, KeyCode::Char('x'));
         assert!(!editor.overlays.is_open());
+    }
+
+    /// The commands the frontend was asked to run, by id.
+    fn commands(editor: &mut Editor) -> Vec<(u64, Box<str>)> {
+        editor
+            .drain_outputs()
+            .filter_map(|output| match output {
+                Output::Shell { id, command } => Some((id, command)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn stops(editor: &mut Editor) -> Vec<u64> {
+        editor
+            .drain_outputs()
+            .filter_map(|output| match output {
+                Output::ShellStop { id } => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn shell(command: &str) -> Action {
+        Action::Editor(EditorAction::Shell(command.into()))
+    }
+
+    #[test]
+    fn a_typed_shell_command_opens_its_window_and_asks_the_frontend_to_run_it() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+
+        press(&mut editor, KeyCode::Char(':'));
+        type_text(&mut editor, "sh ls | wc");
+        press(&mut editor, KeyCode::Enter);
+
+        assert!(editor.overlays.is_open(), "the output window is open");
+        assert_eq!(commands(&mut editor), [(1, "ls | wc".into())]);
+    }
+
+    #[test]
+    fn closing_the_window_of_a_running_command_stops_it() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&shell("yes"));
+        let id = commands(&mut editor)[0].0;
+        editor.apply(Input::ShellOutput {
+            id,
+            text: "y\n".into(),
+        });
+
+        press(&mut editor, KeyCode::Esc);
+
+        assert!(!editor.overlays.is_open(), "esc closes the window");
+        assert_eq!(stops(&mut editor), [id], "and the command stops with it");
+    }
+
+    #[test]
+    fn a_command_that_ended_keeps_its_window_open_until_the_user_closes_it() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&shell("ls"));
+        let id = commands(&mut editor)[0].0;
+
+        editor.apply(Input::ShellOutput {
+            id,
+            text: "a\n".into(),
+        });
+        editor.apply(Input::ShellExit {
+            id,
+            status: Some(1),
+        });
+
+        assert!(
+            editor.overlays.is_open(),
+            "the end of the command doesn't close it"
+        );
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open());
+        assert!(
+            stops(&mut editor).is_empty(),
+            "there is nothing left to stop"
+        );
+    }
+
+    #[test]
+    fn a_command_that_cannot_be_started_is_an_error_and_has_no_window() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&shell("ls"));
+        let id = commands(&mut editor)[0].0;
+
+        editor.apply(Input::Failed(Failure::Shell {
+            id,
+            reason: "no sh".into(),
+        }));
+
+        assert!(!editor.overlays.is_open(), "there is nothing to show");
+        assert_eq!(editor.message(), Some("cannot run the command: no sh"));
+    }
+
+    #[test]
+    fn another_overlay_opened_over_the_window_stops_its_command() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&shell("yes"));
+        let id = commands(&mut editor)[0].0;
+
+        editor.perform(&Action::Editor(EditorAction::OpenCommandLine));
+
+        assert_eq!(stops(&mut editor), [id]);
     }
 
     #[test]

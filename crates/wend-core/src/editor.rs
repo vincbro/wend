@@ -138,6 +138,10 @@ impl Editor {
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Failed(failure) => self.fail(&Error::Frontend(failure)),
             Input::SearchResults { id, text } => self.search_results(id, &text),
+            Input::ShellOutput { id, text } => {
+                self.outputs.extend(self.overlays.shell_print(id, &text));
+            }
+            Input::ShellExit { id, status } => self.overlays.shell_exited(id, status),
         }
         Ok(())
     }
@@ -155,6 +159,10 @@ impl Editor {
         }
         if let Error::Frontend(Failure::Search { id, .. }) = error {
             self.overlays.search_failed(*id);
+        }
+        // The command isn't running, so there is nothing to show
+        if let Error::Frontend(Failure::Shell { id, .. }) = error {
+            self.overlays.shell_failed(*id);
         }
         self.status_bar.show(MessageKind::Error, &error.describe());
     }

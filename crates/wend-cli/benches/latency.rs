@@ -156,6 +156,8 @@ impl Session {
                 Output::Write { .. }
                 | Output::Read { .. }
                 | Output::Search { .. }
+                | Output::Shell { .. }
+                | Output::ShellStop { .. }
                 | Output::Quit => {}
             }
             self.outputs.extend(self.editor.drain_outputs());

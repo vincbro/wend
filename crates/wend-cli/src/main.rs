@@ -25,8 +25,10 @@ mod args;
 mod config;
 mod draw;
 mod input;
+mod process;
 mod screen;
 mod search;
+mod shell;
 mod theme;
 
 fn main() -> Result<()> {
@@ -99,6 +101,7 @@ fn main() -> Result<()> {
     let mut buf = Vec::new();
 
     let mut search = search::Search::new(&config.search, input_tx.clone());
+    let mut shell = shell::Shell::new(input_tx.clone());
 
     // The frame the terminal shows, so the next one only draws what differs from it
     let mut on_screen: Option<Frame> = None;
@@ -122,6 +125,8 @@ fn main() -> Result<()> {
                 }
             }
             output::Output::Search { id, kind, query } => search.start(id, kind, &query),
+            output::Output::Shell { id, command } => shell.start(id, &command),
+            output::Output::ShellStop { id } => shell.stop(id),
             output::Output::Quit => break,
             output::Output::Write { path, rope } => {
                 if let Some(failed) = write(path, rope.chunks()) {

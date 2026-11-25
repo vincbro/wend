@@ -225,6 +225,18 @@ impl TextBox {
         self.check_invariants();
     }
 
+    /// Adds `text` at the end of the text, as the owner of a box that shows what a command
+    /// prints. The selection stays where it is.
+    pub fn append(&mut self, text: &str) {
+        let end = self.buffer.rope().byte_len();
+        self.buffer.edit(end..end, text);
+        self.clip_to_line_limit();
+        self.owner_changed_text();
+        self.viewport.mark_dirty();
+        self.set_selection(self.selection, ColumnPolicy::Keep);
+        self.check_invariants();
+    }
+
     /// Takes in the file's new contents. The selection keeps its bytes as far as the new
     /// text reaches, the same way a revert does.
     pub fn update(&mut self, bytes: &[u8]) -> Result<()> {

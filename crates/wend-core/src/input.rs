@@ -49,4 +49,15 @@ pub enum Input {
         id: u64,
         text: Box<str>,
     },
+    /// The next text command `id`, from `Output::Shell`, printed, on its output and its error
+    /// output together, in the order it came.
+    ShellOutput {
+        id: u64,
+        text: Box<str>,
+    },
+    /// The command `id` ended. The status is none for a command a signal stopped.
+    ShellExit {
+        id: u64,
+        status: Option<i32>,
+    },
 }

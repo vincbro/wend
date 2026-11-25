@@ -31,5 +31,21 @@ pub enum Output {
         kind: SearchKind,
         query: Box<str>,
     },
+    /// Asks the frontend to run `command` with the shell and send what it prints as
+    /// `Input::ShellOutput` carrying the same `id`, then `Input::ShellExit`. It sends at most
+    /// `SHELL_OUTPUT_LIMIT` bytes, and stops the command after them.
+    Shell {
+        id: u64,
+        command: Box<str>,
+    },
+    /// Asks the frontend to stop the command `id` and what it started, since nobody reads its
+    /// output any more.
+    ShellStop {
+        id: u64,
+    },
     Quit,
 }
+
+/// The most bytes of output the editor keeps from a command, which the frontend stops it at.
+/// Without it a command that never ends, such as `yes`, would fill the memory.
+pub const SHELL_OUTPUT_LIMIT: usize = 64 << 20;

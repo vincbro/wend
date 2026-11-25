@@ -1,0 +1,301 @@
+use crate::{
+    buffer::Buffer,
+    config::{Config, Target},
+    frame::{Area, Rect},
+    input::{
+        Mode,
+        action::{Action, OverlayKind},
+        key::Key,
+    },
+    layout::{Canvas, Element, Fit, Layout, Size},
+    output::{Output, SHELL_OUTPUT_LIMIT},
+    text_box::{Result, TextBox},
+};
+
+/// A read-only box of what a command prints, over the middle of the editor, filled as the
+/// frontend sends it.
+///
+/// Only the user closes it, and the command ends when it does: closing asks the frontend to stop
+/// it and throws the text away. A command that ends by itself leaves its output where it is, with
+/// a last line when it failed. One that prints more than `SHELL_OUTPUT_LIMIT` bytes is stopped,
+/// and the output ends in a line that says so. The box answers to `[keys.shell.<mode>]`.
+///
+/// After every public call the box is read-only and not in insert mode, since nothing is typed
+/// in it, and holds no more than the limit plus the lines this adds. `check_invariants` checks
+/// them.
+#[derive(Debug)]
+pub(crate) struct ShellOverlay {
+    output: TextBox,
+    /// The number of the newest command, which what it prints carries.
+    id: u64,
+    /// Whether the newest command is still running.
+    running: bool,
+    /// How many bytes the command printed, which the text is cut at.
+    printed: usize,
+}
+
+impl ShellOverlay {
+    pub(crate) fn new(config: &Config) -> Result<Self> {
+        let mut output = TextBox::new(
+            Rect::new(0, 0, Area::new(0, 0)),
+            config,
+            Target::Overlay(OverlayKind::Shell),
+        )?;
+        output.set_read_only(true);
+        output.set_searchable(true);
+        Ok(Self {
+            output,
+            id: 0,
+            running: false,
+            printed: 0,
+        })
+    }
+
+    /// Starts showing what `command` prints, which is asked of the frontend with the output
+    /// returned. What the last command printed is gone.
+    pub(crate) fn start(&mut self, command: &str) -> Output {
+        self.clear();
+        self.id += 1;
+        self.running = true;
+        Output::Shell {
+            id: self.id,
+            command: command.into(),
+        }
+    }
+
+    /// Adds what command `id` printed. Output of a command that was stopped is dropped. Returns
+    /// the output to stop the command with, when it printed more than the limit.
+    pub(crate) fn print(&mut self, id: u64, text: &str) -> Option<Output> {
+        if !self.running || id != self.id {
+            return None;
+        }
+        let room = SHELL_OUTPUT_LIMIT.saturating_sub(self.printed);
+        let kept = floor_boundary(text, room);
+        self.output.append(&text[..kept]);
+        self.printed += kept;
+        if kept < text.len() || self.printed >= SHELL_OUTPUT_LIMIT {
+            self.end_line("[output cut]");
+            self.running = false;
+            return Some(Output::ShellStop { id });
+        }
+        None
+    }
+
+    /// Says command `id` ended, with a last line when it didn't end well.
+    pub(crate) fn exited(&mut self, id: u64, status: Option<i32>) {
+        if !self.running || id != self.id {
+            return;
+        }
+        self.running = false;
+        match status {
+            Some(0) => {}
+            Some(code) => self.end_line(&format!("[exited with status {code}]")),
+            None => self.end_line("[stopped by a signal]"),
+        }
+    }
+
+    /// The command `id` could not be started, so there is nothing to show.
+    pub(crate) fn failed(&mut self, id: u64) -> bool {
+        let waiting = self.running && id == self.id;
+        if waiting {
+            self.running = false;
+            self.clear();
+        }
+        waiting
+    }
+
+    /// Stops what is shown: asks for the command to be stopped if it still runs, and throws away
+    /// the text.
+    pub(crate) fn stop(&mut self) -> Option<Output> {
+        let output = self.running.then_some(Output::ShellStop { id: self.id });
+        self.running = false;
+        self.clear();
+        output
+    }
+
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.output.set_config(config)
+    }
+
+    /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
+    /// first.
+    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
+        self.output.key_press(key, requests);
+        // The text is the command's, so there is nothing to type
+        if self.output.mode() == Mode::Insert {
+            self.output.set_mode(Mode::Normal);
+        }
+    }
+
+    /// Ends the text with `line` on a line of its own.
+    fn end_line(&mut self, line: &str) {
+        let output = &mut self.output;
+        let rope = output.buffer().rope();
+        let breaks = rope.byte_len() == 0 || rope.byte(rope.byte_len() - 1) == b'\n';
+        if !breaks {
+            output.append("\n");
+        }
+        output.append(line);
+        output.append("\n");
+    }
+
+    fn clear(&mut self) {
+        self.printed = 0;
+        let output = &mut self.output;
+        drop(output.open_buffer(Buffer::new()));
+        output.set_mode(Mode::Normal);
+    }
+
+    /// Checks the rules of the box. Debug builds only.
+    pub(crate) fn check_invariants(&self) {
+        let output = &self.output;
+        output.check_invariants();
+        assert!(
+            output.is_read_only(),
+            "the text is the command's, and is never typed in"
+        );
+        assert!(
+            output.mode() != Mode::Insert,
+            "key_press takes the box out of insert mode"
+        );
+        assert!(
+            self.printed <= SHELL_OUTPUT_LIMIT,
+            "print keeps no more than the limit"
+        );
+    }
+}
+
+/// The largest index up to `limit` that `text` can be cut at without splitting a character.
+fn floor_boundary(text: &str, limit: usize) -> usize {
+    let mut at = limit.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+impl Element for ShellOverlay {
+    fn layout(&self) -> Layout {
+        Layout::Float(Fit::centered(Size::Percent(80), Size::Percent(70)))
+    }
+
+    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        canvas.child(&mut self.output, rect);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn overlay() -> ShellOverlay {
+        ShellOverlay::new(&Config::default()).unwrap()
+    }
+
+    fn text(overlay: &ShellOverlay) -> String {
+        overlay.output.buffer().rope().to_string()
+    }
+
+    #[test]
+    fn what_a_command_prints_is_added_in_order() {
+        let mut overlay = overlay();
+        let Output::Shell { id, command } = overlay.start("ls") else {
+            panic!("start asks for the command to run");
+        };
+        assert_eq!(&*command, "ls");
+
+        assert!(overlay.print(id, "a\n").is_none());
+        assert!(overlay.print(id, "b\n").is_none());
+
+        assert_eq!(text(&overlay), "a\nb\n");
+    }
+
+    #[test]
+    fn output_of_a_command_that_is_not_the_newest_is_dropped() {
+        let mut overlay = overlay();
+        let Output::Shell { id: first, .. } = overlay.start("ls") else {
+            panic!("a command");
+        };
+        drop(overlay.stop());
+        let Output::Shell { id: second, .. } = overlay.start("pwd") else {
+            panic!("a command");
+        };
+
+        overlay.print(first, "late\n");
+        overlay.print(second, "now\n");
+
+        assert_eq!(text(&overlay), "now\n", "the stopped command says nothing");
+    }
+
+    #[test]
+    fn closing_stops_a_running_command_and_clears_the_text() {
+        let mut overlay = overlay();
+        let Output::Shell { id, .. } = overlay.start("yes") else {
+            panic!("a command");
+        };
+        overlay.print(id, "y\n");
+
+        let stop = overlay.stop();
+
+        assert!(matches!(stop, Some(Output::ShellStop { id: stopped }) if stopped == id));
+        assert_eq!(text(&overlay), "", "the output is thrown away");
+        assert!(overlay.stop().is_none(), "nothing runs to be stopped twice");
+    }
+
+    #[test]
+    fn a_command_that_ended_leaves_its_output_and_is_not_stopped() {
+        let mut overlay = overlay();
+        let Output::Shell { id, .. } = overlay.start("ls") else {
+            panic!("a command");
+        };
+        overlay.print(id, "a\n");
+        overlay.exited(id, Some(0));
+
+        assert_eq!(text(&overlay), "a\n", "a clean end adds nothing");
+        assert!(overlay.stop().is_none(), "it ended on its own");
+    }
+
+    #[test]
+    fn a_failed_command_ends_its_output_with_the_status() {
+        let mut overlay = overlay();
+        let Output::Shell { id, .. } = overlay.start("false") else {
+            panic!("a command");
+        };
+        overlay.print(id, "no newline");
+        overlay.exited(id, Some(2));
+
+        assert_eq!(text(&overlay), "no newline\n[exited with status 2]\n");
+    }
+
+    #[test]
+    fn output_past_the_limit_is_cut_and_the_command_stopped() {
+        let mut overlay = overlay();
+        let Output::Shell { id, .. } = overlay.start("yes") else {
+            panic!("a command");
+        };
+        let chunk = "y\n".repeat(SHELL_OUTPUT_LIMIT / 2 + 8);
+
+        let stop = overlay.print(id, &chunk);
+
+        assert!(
+            matches!(stop, Some(Output::ShellStop { .. })),
+            "the limit stops it"
+        );
+        assert!(text(&overlay).ends_with("[output cut]\n"));
+        assert!(
+            overlay.print(id, "more\n").is_none() && !text(&overlay).contains("more"),
+            "nothing is added after the cut"
+        );
+    }
+
+    #[test]
+    fn a_cut_never_splits_a_character() {
+        assert_eq!(
+            floor_boundary("aé", 2),
+            1,
+            "é is two bytes, and starts at 1"
+        );
+        assert_eq!(floor_boundary("abc", 99), 3);
+    }
+}

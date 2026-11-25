@@ -108,6 +108,9 @@ impl Serialize for Action {
         if let Self::Editor(EditorAction::OpenAt { path, line }) = self {
             return serializer.collect_str(&format_args!("open_at {}:{line}", path.display()));
         }
+        if let Self::Editor(EditorAction::Shell(command)) = self {
+            return serializer.collect_str(&format_args!("shell {command}"));
+        }
         if let Self::Editor(EditorAction::OpenSearch(SearchKind::Text)) = self {
             return serializer.serialize_str("open_search text");
         }
@@ -324,6 +327,25 @@ mod tests {
             "`open_at` takes a path and a line, as `path:line`",
             "it says what it takes, not that it takes nothing"
         );
+    }
+
+    #[test]
+    fn shell_takes_the_rest_of_the_text_as_its_command_and_sh_is_shell() {
+        for text in ["shell ls -l | wc -l", "sh  ls -l | wc -l "] {
+            assert_eq!(
+                Action::parse(Scope::Scratch, text).unwrap(),
+                Action::Editor(EditorAction::Shell("ls -l | wc -l".into())),
+                "{text}: pipes and spaces are part of the command"
+            );
+        }
+    }
+
+    #[test]
+    fn shell_without_a_command_is_refused() {
+        assert!(matches!(
+            Action::parse(Scope::Scratch, "sh"),
+            Err(input::Error::MissingArguments(_))
+        ));
     }
 
     #[test]

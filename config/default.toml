@@ -141,6 +141,11 @@ x = "select_row" # select the screen row the cursor is on
 "<esc>" = "close_find"     # close the search
 "<enter>" = "confirm_find" # keep the match selected
 
+# What the window that shows what a command prints binds over the shared keys. It must keep a
+# binding that closes it, which also stops the command.
+[keys.shell.normal]
+"<esc>" = "close_overlay" # close the window and stop the command
+
 [search]
 # What finds the results the search lists, run by `sh -c` for each query. Each prints one result
 # per line, and gets the query in the environment variable `WEND_QUERY`, which is never written
