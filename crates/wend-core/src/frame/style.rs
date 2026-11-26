@@ -33,6 +33,8 @@ pub enum Content {
     Error,
     /// A message that says something went as the user asked.
     Info,
+    /// A message that says something is not as it should be, and the editor goes on.
+    Warning,
 }
 
 #[cfg(test)]

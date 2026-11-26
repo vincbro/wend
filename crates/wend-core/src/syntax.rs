@@ -9,6 +9,7 @@ use crate::number;
 
 mod error;
 pub use error::{Error, Result};
+mod exports;
 mod highlight;
 pub use highlight::Highlight;
 mod loader;
@@ -221,16 +222,15 @@ pub(crate) mod tests {
     use std::{cell::RefCell, sync::Arc};
 
     use super::*;
-    use crate::buffer::Buffer;
-
-    pub(crate) const RUST_WASM: &[u8] = include_bytes!("../../../tree-sitter-rust.wasm");
-    pub(crate) const RUST_HIGHLIGHTS: &[u8] = include_bytes!("../../../highlights.scm");
+    use crate::{buffer::Buffer, test_grammar};
 
     /// A loader that has the Rust grammar, and that grammar.
     pub(crate) fn rust() -> (Loader, Arc<Grammar>) {
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut loader = Loader::new().unwrap();
         let grammar = loader
-            .load(LanguageTag::new("rust"), RUST_WASM, RUST_HIGHLIGHTS)
+            .load(LanguageTag::new("rust"), &wasm, &highlights)
             .unwrap();
         (loader, grammar)
     }

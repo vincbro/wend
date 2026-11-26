@@ -38,6 +38,12 @@ impl Buffer {
         Self::from_rope(Rope::new())
     }
 
+    /// The language the text is written in, whether or not its grammar is loaded yet.
+    #[must_use]
+    pub fn language(&self) -> Option<&LanguageTag> {
+        self.language.as_ref()
+    }
+
     /// Sets the language the text is written in. A different language drops the syntax, which
     /// came from the old grammar, until the grammar of the new one is attached.
     pub fn set_language(&mut self, language: Option<LanguageTag>) {
@@ -263,7 +269,7 @@ impl From<&str> for Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax;
+    use crate::{syntax, test_grammar};
 
     #[test]
     fn text_the_wrap_cannot_address_is_refused() {
@@ -420,12 +426,10 @@ mod tests {
     fn a_newer_load_of_the_language_replaces_the_syntax() {
         let text = "fn a() {}";
         let (mut loader, mut buffer) = syntax::tests::rust_buffer(text);
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let newer = loader
-            .load(
-                LanguageTag::new("rust"),
-                syntax::tests::RUST_WASM,
-                syntax::tests::RUST_HIGHLIGHTS,
-            )
+            .load(LanguageTag::new("rust"), &wasm, &highlights)
             .unwrap();
 
         buffer.attach(&newer);

@@ -2,6 +2,10 @@
 //! terminal attached. The terminal frontend is the `wend` crate, in
 //! `crates/wend-cli`.
 
+// So the helper that tests share can say `wend_core::` as an outside crate does
+#[cfg(test)]
+extern crate self as wend_core;
+
 pub mod buffer;
 pub mod config;
 pub mod editor;
@@ -14,3 +18,9 @@ mod overlay;
 pub mod scratch;
 pub mod syntax;
 pub mod text_box;
+
+/// The Rust grammar of the tests, read from the cache, the same helper the integration tests
+/// and the benches use.
+#[cfg(test)]
+#[path = "../tests/support/grammar.rs"]
+pub(crate) mod test_grammar;

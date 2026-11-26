@@ -360,6 +360,13 @@ impl TextBox {
         Ok(())
     }
 
+    /// Sets the columns between tab stops, from the next frame on.
+    pub fn set_tab_width(&mut self, tab_width: NonZeroUsize) {
+        self.viewport.set_tab_width(tab_width);
+        self.set_selection(self.selection, ColumnPolicy::Sync);
+        self.check_invariants();
+    }
+
     /// Moves the text box to `rect`, which changes nothing when it is already there.
     pub fn resize(&mut self, rect: Rect) {
         if self.rect == rect {

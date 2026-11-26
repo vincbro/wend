@@ -1,6 +1,9 @@
 //! Finds and reads theme files.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -49,6 +52,41 @@ fn load_from(directory: &Path, name: &str) -> Result<Theme> {
             .parse()
             .with_context(|| format!("invalid theme in {}", path.display())),
         None => Theme::built_in(name).ok_or_else(|| no_theme(name)),
+    }
+}
+
+/// The names of the themes that can be used: the built-in ones and the files of the themes
+/// folder, each once and in order.
+pub(crate) fn names() -> Vec<String> {
+    let mut names: Vec<String> = theme::built_in_names().map(str::to_owned).collect();
+    let files = directory().and_then(|directory| fs::read_dir(directory).ok());
+    for entry in files.into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "toml")
+            && let Some(name) = path.file_stem().and_then(|stem| stem.to_str())
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The theme called `name`, or the default theme when that can't be read, with the problem to
+/// show for it.
+pub(crate) fn load_or_default(name: &str) -> (Theme, Option<String>) {
+    match load(name) {
+        Ok(theme) => (theme, None),
+        Err(error) => (
+            Theme::built_in("default").expect("the default theme is built in"),
+            Some(format!(
+                "{}, using the default theme",
+                super::one_line(&error)
+            )),
+        ),
     }
 }
 

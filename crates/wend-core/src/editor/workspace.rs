@@ -1,8 +1,14 @@
-use std::{collections::HashSet, iter, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    iter,
+    path::Path,
+};
 
 use super::{Error, Result};
 use crate::{
     buffer::Buffer,
+    config::LanguageSettings,
+    input::GrammarFiles,
     scratch::Scratch,
     syntax::{self, LanguageTag, Loader},
     text_box,
@@ -35,9 +41,11 @@ pub(super) struct Workspace {
     /// The file the scratch's buffer came from, none for a buffer that never had one.
     shown_path: Option<Box<Path>>,
     loader: Loader,
-    /// The languages whose grammar was asked for and hasn't come yet, so a buffer opened
+    /// The languages the frontend was asked about and hasn't answered yet, so a buffer opened
     /// meanwhile doesn't ask again.
     requested_languages: HashSet<LanguageTag>,
+    /// What the frontend said of each language it answered for.
+    settings: HashMap<LanguageTag, LanguageSettings>,
     /// The file `open_at` asked for and the line to put the cursor on once it is shown.
     show_at: Option<(Box<Path>, usize)>,
 }
@@ -49,6 +57,7 @@ impl Workspace {
             shown_path: None,
             loader,
             requested_languages: HashSet::new(),
+            settings: HashMap::new(),
             show_at: None,
         }
     }
@@ -146,9 +155,9 @@ impl Workspace {
         })
     }
 
-    /// Sets the language of the shown buffer, and gives it the grammar if that is loaded. If
-    /// it isn't, returns the language to ask the frontend for, once, and the buffer stays
-    /// plain text until then.
+    /// Sets the language of the shown buffer, and gives it the grammar and the widths of the
+    /// language if the frontend answered for it. If it didn't, returns the language to ask the
+    /// frontend about, once, and the buffer stays plain text, at the default widths, until then.
     #[must_use]
     pub(super) fn set_language(
         &mut self,
@@ -156,31 +165,66 @@ impl Workspace {
         language: Option<LanguageTag>,
     ) -> Option<LanguageTag> {
         scratch.set_language(language.clone());
-        let tag = language?;
-        if let Some(grammar) = self.loader.grammar(&tag) {
-            scratch.attach(grammar);
-            None
-        } else {
-            self.requested_languages.insert(tag.clone()).then_some(tag)
-        }
+        let asked = match language {
+            Some(tag) if self.settings.contains_key(&tag) => {
+                if let Some(grammar) = self.loader.grammar(&tag) {
+                    scratch.attach(grammar);
+                }
+                None
+            }
+            Some(tag) => self.requested_languages.insert(tag.clone()).then_some(tag),
+            None => None,
+        };
+        self.apply_settings(scratch);
+        asked
     }
 
-    /// Loads the grammar the frontend sent and gives it to every buffer written in its
-    /// language. A grammar that fails to load leaves those buffers as plain text.
+    /// Records what the frontend said of the language `tag`, gives the grammar to every buffer
+    /// written in it, and its widths to the shown buffer. A grammar that fails to load leaves
+    /// those buffers as plain text, and the widths are kept all the same.
     pub(super) fn load_language(
         &mut self,
         scratch: &mut Scratch,
         tag: LanguageTag,
-        wasm: &[u8],
-        highlights: &[u8],
+        grammar: Option<GrammarFiles>,
+        settings: LanguageSettings,
     ) -> syntax::Result<()> {
         self.requested_languages.remove(&tag);
-        let grammar = self.loader.load(tag, wasm, highlights)?;
+        self.settings.insert(tag.clone(), settings);
+        self.apply_settings(scratch);
+        let Some(files) = grammar else {
+            return Ok(());
+        };
+        let grammar = self.loader.load(tag, &files.wasm, &files.highlights)?;
         scratch.attach(&grammar);
         for document in &mut self.documents {
             document.attach(&grammar);
         }
         Ok(())
+    }
+
+    /// The file the scratch shows, none for a buffer that never had one.
+    pub(super) fn shown_path(&self) -> Option<&Path> {
+        self.shown_path.as_deref()
+    }
+
+    /// Forgets what the frontend said of every language, since it came from a config that is
+    /// gone. The shown buffer is asked about again by whoever calls this.
+    pub(super) fn forget_languages(&mut self) {
+        self.settings.clear();
+        self.requested_languages.clear();
+    }
+
+    /// Fits the scratch to the widths of the language of the shown buffer, the default ones when
+    /// it has none or the frontend hasn't answered for it.
+    pub(super) fn apply_settings(&self, scratch: &mut Scratch) {
+        let settings = scratch
+            .buffer()
+            .language()
+            .and_then(|tag| self.settings.get(tag))
+            .copied()
+            .unwrap_or_default();
+        scratch.set_layout(settings.max_width, settings.tab_width);
     }
 }
 
@@ -209,9 +253,9 @@ impl Workspace {
         assert!(
             self.requested_languages
                 .iter()
-                .all(|tag| self.loader.grammar(tag).is_none()),
-            "a language is only asked for while its grammar isn't loaded, and load_language \
-             stops waiting for it"
+                .all(|tag| !self.settings.contains_key(tag)),
+            "a language is only asked about while the frontend hasn't answered, and \
+             load_language stops waiting for it"
         );
     }
 }
@@ -227,10 +271,6 @@ impl Workspace {
     pub(super) fn hidden_paths(&self) -> Vec<Option<&Path>> {
         self.documents.iter().map(Document::path).collect()
     }
-
-    pub(super) fn shown_path(&self) -> Option<&Path> {
-        self.shown_path.as_deref()
-    }
 }
 
 #[cfg(test)]
@@ -239,13 +279,15 @@ mod tests {
     use crate::{
         config::Config,
         frame::{Area, Rect},
-        syntax,
+        test_grammar,
     };
 
     #[test]
     fn a_loaded_grammar_reaches_the_buffers_that_are_not_shown() {
         let mut scratch =
             Scratch::new(Rect::new(0, 0, Area::new(80, 24)), &Config::default()).unwrap();
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut workspace = Workspace::new(Loader::new().unwrap());
         let text = "fn a() {}";
         let mut hidden = Buffer::from(text);
@@ -256,8 +298,11 @@ mod tests {
             .load_language(
                 &mut scratch,
                 LanguageTag::new("rust"),
-                syntax::tests::RUST_WASM,
-                syntax::tests::RUST_HIGHLIGHTS,
+                Some(GrammarFiles {
+                    wasm: wasm.into(),
+                    highlights: highlights.into(),
+                }),
+                LanguageSettings::default(),
             )
             .unwrap();
         workspace.documents[0]

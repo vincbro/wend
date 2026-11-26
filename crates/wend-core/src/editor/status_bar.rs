@@ -10,6 +10,8 @@ pub(super) enum MessageKind {
     Error,
     /// Something went as the user asked.
     Info,
+    /// Something is not as it should be, but the editor goes on without it.
+    Warning,
 }
 
 /// The bottom row of the editor, which shows the text it was last updated with, or a message
@@ -82,6 +84,7 @@ impl Element for StatusBar {
             (true, _) => Content::Plain,
             (false, MessageKind::Error) => Content::Error,
             (false, MessageKind::Info) => Content::Info,
+            (false, MessageKind::Warning) => Content::Warning,
         };
         // Text wider than the row is cut off at its edge
         for (c, col) in self

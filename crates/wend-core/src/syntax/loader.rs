@@ -6,7 +6,7 @@ use tree_sitter::{
     wasmtime::{self, Engine},
 };
 
-use super::{Error, Grammar, Highlight, LanguageTag, Result, Syntax};
+use super::{Error, Grammar, Highlight, LanguageTag, Result, Syntax, exports};
 
 /// Loads grammars and parses with them. It is the one parser that every buffer's tree comes
 /// from, and it knows every grammar it loaded.
@@ -43,7 +43,13 @@ impl Loader {
             .parser
             .take_wasm_store()
             .ok_or(Error::MissingWasmStore)?;
-        let language = store.load_language(tag.as_str(), wasm);
+        // By the name the grammar goes by inside the wasm, which is not always the language's: a
+        // language called `rust_v2` can use the `rust` grammar
+        let name = exports::grammar_name(wasm).ok_or(Error::NotAGrammar);
+        let language = match name {
+            Ok(name) => store.load_language(name, wasm).map_err(Error::from),
+            Err(error) => Err(error),
+        };
         // Put back before the result is looked at, so a bad grammar can't take the store
         // with it
         self.parser.set_wasm_store(store)?;
@@ -91,14 +97,28 @@ impl fmt::Debug for Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{buffer::Buffer, syntax::tests};
+    use crate::{buffer::Buffer, syntax::tests, test_grammar};
+
+    #[test]
+    fn a_language_can_have_another_name_than_its_grammar() {
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let mut loader = Loader::new().unwrap();
+        let tag = LanguageTag::new("rust_v2");
+
+        let grammar = loader.load(tag.clone(), &wasm, &highlights).unwrap();
+
+        assert_eq!(grammar.tag(), &tag, "the language keeps its own name");
+        assert!(loader.grammar(&tag).is_some());
+    }
 
     #[test]
     fn a_failed_load_leaves_the_loader_working() {
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust");
-        let wasm = tests::RUST_WASM;
-        let highlights = tests::RUST_HIGHLIGHTS;
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let (wasm, highlights) = (&wasm[..], &highlights[..]);
 
         assert!(
             loader.load(tag.clone(), b"not wasm", highlights).is_err(),

@@ -29,6 +29,16 @@ pub struct Text {
     pub tab_width: NonZeroUsize,
 }
 
+/// What a language's table resolves to for the editor: how wide its text is and how wide a tab
+/// is. A setting the frontend couldn't work out is none, and the editor keeps its default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LanguageSettings {
+    /// The most columns of text a line has, which the text is centered at.
+    pub max_width: Option<u16>,
+    /// The columns between tab stops.
+    pub tab_width: Option<NonZeroUsize>,
+}
+
 /// The columns at the left of the view that hold the line numbers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

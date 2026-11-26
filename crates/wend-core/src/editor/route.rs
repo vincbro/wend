@@ -488,7 +488,6 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
-            language: None,
         });
 
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
@@ -508,7 +507,6 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
-            language: None,
         });
 
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
@@ -569,7 +567,6 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
-            language: None,
         });
         editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
         editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
@@ -592,7 +589,6 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
-            language: None,
         });
         editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
         editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
@@ -613,7 +609,6 @@ mod tests {
             editor.apply(Input::File {
                 path: Path::new(name).into(),
                 bytes: b"abc".as_slice().into(),
-                language: None,
             });
         }
 

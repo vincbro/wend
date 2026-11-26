@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use crate::{
-    config::Config,
+    config::{Config, LanguageSettings},
     frame::{Area, Frame},
     input::{action::Action, key::Key},
     syntax::LanguageTag,
@@ -16,27 +16,35 @@ pub mod key;
 mod mode;
 pub use mode::Mode;
 
+/// The files of a tree-sitter grammar: the compiled grammar and the source of its highlights
+/// query.
+#[derive(Debug, Clone)]
+pub struct GrammarFiles {
+    pub wasm: Box<[u8]>,
+    pub highlights: Box<[u8]>,
+}
+
 /// Everything that reaches the editor from outside: user actions, the terminal and files.
 #[derive(Debug, Clone)]
 pub enum Input {
     Action(Action),
     Resize(Area),
     Key(Key),
-    /// What the file at `path` holds now, whether the editor asked for it or it changed.
+    /// What the file at `path` holds now, whether the editor asked for it or it changed. Which
+    /// language it is written in is the editor's to say, from the endings in the config.
     File {
         path: Box<Path>,
         bytes: Box<[u8]>,
-        language: Option<LanguageTag>,
     },
     /// A frame from `Output::Frame`, handed back once it is on screen so the editor can
     /// draw into it again.
     Drawn(Frame),
-    /// The grammar for `tag`, as the frontend's answer to `Output::Language`. `wasm` is the
-    /// compiled tree-sitter grammar and `highlights` the source of its highlights query.
+    /// What the editor asked for with `Output::Language`: the grammar of `tag`, if there is
+    /// one, and how wide its text and its tabs are.
     Language {
         tag: LanguageTag,
-        wasm: Box<[u8]>,
-        highlights: Box<[u8]>,
+        grammar: Option<GrammarFiles>,
+        settings: LanguageSettings,
     },
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.

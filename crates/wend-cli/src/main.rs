@@ -16,7 +16,6 @@ use wend_core::{
     frame::{Area, Frame},
     input::{Failure, Input},
     output,
-    syntax::LanguageTag,
 };
 
 use crate::screen::TerminalGuard;
@@ -25,21 +24,46 @@ mod args;
 mod config;
 mod draw;
 mod input;
+mod language;
 mod process;
+mod resolve;
 mod screen;
 mod search;
 mod shell;
 mod theme;
 
 fn main() -> Result<()> {
-    let file = match args::parse_args()? {
-        args::Command::Edit(file) => file,
-        args::Command::DefaultConfig => return print(config::DEFAULT),
-        args::Command::Theme(name) => return print(config::theme::built_in(&name)?),
-    };
+    let command = args::parse_args()?;
+    if let args::Command::Edit(file) = command {
+        edit(file)
+    } else {
+        subcommand(&command)
+    }
+}
+
+/// Does what a subcommand asks, which prints something and ends.
+fn subcommand(command: &args::Command) -> Result<()> {
+    match command {
+        // Started by `main`, which has the terminal to take over
+        args::Command::Edit(_) => Ok(()),
+        args::Command::Print(text) => print(&format!("{text}\n")),
+        args::Command::DefaultConfig => print(config::DEFAULT),
+        args::Command::CheckConfig => print(&format!("{}\n", config::check()?)),
+        args::Command::Theme(name) => print(config::theme::built_in(name)?),
+        args::Command::ListThemes => print(&format!("{}\n", config::theme::names().join("\n"))),
+    }
+}
+
+/// Runs the editor on `file`, or on an unnamed buffer, until it quits.
+fn edit(file: Option<String>) -> Result<()> {
     // Before the terminal is taken over, so a mistake in the file is shown where it can be read
-    let config = config::load()?;
-    let theme = config::theme::load(&config.theme)?;
+    let config::Loaded {
+        config,
+        languages,
+        problem: config_problem,
+    } = config::load();
+    let (theme, theme_problem) = config::theme::load_or_default(&config.theme);
+    let problems: Vec<_> = config_problem.into_iter().chain(theme_problem).collect();
 
     // Restore before the default hook prints, or the message is lost on the
     // alternate screen and the shell is left in raw mode
@@ -63,6 +87,14 @@ fn main() -> Result<()> {
     input_tx
         .send(Input::Resize(area))
         .context("the editor stopped before it was sized")?;
+    // Said in the status bar with the first frame, since the editor starts on the defaults
+    if !problems.is_empty() {
+        input_tx
+            .send(Input::Failed(Failure::Config {
+                reason: problems.join("; ").into(),
+            }))
+            .context("the editor stopped before the config problem was sent")?;
+    }
     // No file is a start with an unnamed buffer. A file that can't be read is said in the status
     // bar, as any other failure is, and doesn't end the editor.
     if let Some(file) = file {
@@ -136,13 +168,7 @@ fn main() -> Result<()> {
             output::Output::Read { path } => {
                 input_tx.send(read(path)).context("the editor stopped")?;
             }
-            output::Output::Language(tag) => input_tx
-                .send(Input::Language {
-                    tag,
-                    wasm: Box::from(include_bytes!("../../../tree-sitter-rust.wasm").as_slice()),
-                    highlights: Box::from(include_bytes!("../../../highlights.scm").as_slice()),
-                })
-                .context("the editor stopped")?,
+            output::Output::Language { tag, path } => languages.ask(tag, &path, &input_tx),
         }
     }
 
@@ -175,11 +201,7 @@ fn read(path: Box<Path>) -> Input {
         Err(error) => Err(error),
     };
     match bytes {
-        Ok(bytes) => Input::File {
-            path,
-            bytes,
-            language: Some(LanguageTag::new("rust")),
-        },
+        Ok(bytes) => Input::File { path, bytes },
         Err(error) => Input::Failed(Failure::Read {
             path,
             reason: error.to_string().into(),

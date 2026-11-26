@@ -20,9 +20,13 @@ pub enum Output {
     /// The screen to draw. Send it back with `Input::Drawn` once it is drawn, the editor
     /// has no other frames to draw into.
     Frame(Frame),
-    /// Asks for the grammar of this language, which the frontend answers with
-    /// `Input::Language`. Until it does, the text is shown as plain text.
-    Language(LanguageTag),
+    /// Asks for what the frontend knows of the language `tag`, which `path` is a file of: its
+    /// grammar and how wide its text and tabs are. It answers with `Input::Language`. Until it
+    /// does, the text is shown as plain text, at the default widths.
+    Language {
+        tag: LanguageTag,
+        path: Box<Path>,
+    },
     /// Asks the frontend to find what matches `query` of the kind `kind`, which it answers with
     /// `Input::SearchResults` carrying the same `id`. The editor counts the searches, and drops
     /// an answer to one that a newer search has replaced.

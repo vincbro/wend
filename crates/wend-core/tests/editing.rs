@@ -1,11 +1,14 @@
-use std::path::Path;
+use std::{num::NonZeroUsize, path::Path};
+
+#[path = "support/grammar.rs"]
+mod grammar;
 
 use wend_core::{
-    config::Config,
+    config::{Config, LanguageSettings},
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
     input::{
-        Failure, Input, Mode,
+        Failure, GrammarFiles, Input, Mode,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -64,7 +67,6 @@ fn editor(text: &str, cols: u16, rows: u16) -> Editor {
     let file = Input::File {
         path: Path::new("a.txt").into(),
         bytes: text.as_bytes().into(),
-        language: None,
     };
     exchange(&mut editor, file);
     editor
@@ -218,6 +220,191 @@ mod tests {
         );
     }
 
+    /// The editor with the file `name` open, and the outputs that came of opening it.
+    fn opened(name: &str, text: &str, cols: u16) -> (Editor, Vec<Output>) {
+        let mut editor = Editor::new(Area::new(cols, 3 + STATUS_ROWS), &Config::default()).unwrap();
+        let file = Input::File {
+            path: Path::new(name).into(),
+            bytes: text.as_bytes().into(),
+        };
+        let outputs = exchange(&mut editor, file);
+        (editor, outputs)
+    }
+
+    fn language_asked(outputs: &[Output]) -> Vec<(String, String)> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                Output::Language { tag, path } => {
+                    Some((tag.as_str().to_owned(), path.display().to_string()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_file_of_a_language_asks_the_frontend_about_it_once() {
+        let (mut editor, outputs) = opened("src/a.rs", "fn a() {}", 200);
+
+        assert_eq!(
+            language_asked(&outputs),
+            [("rust".to_owned(), "src/a.rs".to_owned())],
+            "the language comes from the ending, and the file it is asked for goes with it"
+        );
+        let again = exchange(
+            &mut editor,
+            Input::File {
+                path: Path::new("src/b.rs").into(),
+                bytes: b"fn b() {}".as_slice().into(),
+            },
+        );
+        assert!(
+            language_asked(&again).is_empty(),
+            "a second file asks nothing new until answered"
+        );
+    }
+
+    #[test]
+    fn a_file_no_ending_names_asks_nothing() {
+        let (_, outputs) = opened("notes.txt", "text", 200);
+
+        assert!(language_asked(&outputs).is_empty(), "it is plain text");
+    }
+
+    #[test]
+    fn the_answer_for_a_language_sets_the_width_the_text_is_centered_at() {
+        let (mut editor, _) = opened("a.rs", "abc", 200);
+        let col_of_a = |frame: &Frame| {
+            (0..200)
+                .find(|&col| {
+                    frame
+                        .get(CellPosition::new(col, 0))
+                        .grapheme
+                        .as_str_sanitize()
+                        == "a"
+                })
+                .unwrap()
+        };
+        let before = last_frame(exchange(
+            &mut editor,
+            Input::Resize(Area::new(200, 3 + STATUS_ROWS)),
+        ));
+        assert_eq!(col_of_a(&before), 52, "100 columns of text by default");
+
+        let after = last_frame(exchange(
+            &mut editor,
+            Input::Language {
+                tag: LanguageTag::new("rust"),
+                grammar: None,
+                settings: LanguageSettings {
+                    max_width: Some(40),
+                    tab_width: None,
+                },
+            },
+        ));
+
+        assert_eq!(
+            col_of_a(&after),
+            82,
+            "40 columns of text are centered in 200"
+        );
+    }
+
+    #[test]
+    fn the_answer_for_a_language_sets_the_tab_width() {
+        let (mut editor, _) = opened("a.rs", "\tx", 200);
+        let col_of_x = |frame: &Frame| {
+            (0..200)
+                .find(|&col| {
+                    frame
+                        .get(CellPosition::new(col, 0))
+                        .grapheme
+                        .as_str_sanitize()
+                        == "x"
+                })
+                .unwrap()
+        };
+        let default = last_frame(exchange(
+            &mut editor,
+            Input::Resize(Area::new(200, 3 + STATUS_ROWS)),
+        ));
+
+        let narrow = last_frame(exchange(
+            &mut editor,
+            Input::Language {
+                tag: LanguageTag::new("rust"),
+                grammar: None,
+                settings: LanguageSettings {
+                    max_width: None,
+                    tab_width: NonZeroUsize::new(2),
+                },
+            },
+        ));
+
+        assert_eq!(
+            col_of_x(&default) - col_of_x(&narrow),
+            2,
+            "a tab of 2 instead of 4"
+        );
+    }
+
+    #[test]
+    fn a_file_of_another_language_goes_back_to_the_default_widths() {
+        let (mut editor, _) = opened("a.rs", "abc", 200);
+        exchange(
+            &mut editor,
+            Input::Language {
+                tag: LanguageTag::new("rust"),
+                grammar: None,
+                settings: LanguageSettings {
+                    max_width: Some(40),
+                    tab_width: None,
+                },
+            },
+        );
+
+        let frame = last_frame(exchange(
+            &mut editor,
+            Input::File {
+                path: Path::new("b.txt").into(),
+                bytes: b"abc".as_slice().into(),
+            },
+        ));
+
+        let col = (0..200)
+            .find(|&col| {
+                frame
+                    .get(CellPosition::new(col, 0))
+                    .grapheme
+                    .as_str_sanitize()
+                    == "a"
+            })
+            .unwrap();
+        assert_eq!(col, 52, "plain text is 100 columns wide again");
+    }
+
+    #[test]
+    fn a_new_config_forgets_what_a_language_said_and_asks_again() {
+        let (mut editor, _) = opened("a.rs", "abc", 200);
+        exchange(
+            &mut editor,
+            Input::Language {
+                tag: LanguageTag::new("rust"),
+                grammar: None,
+                settings: LanguageSettings::default(),
+            },
+        );
+
+        let outputs = exchange(&mut editor, Input::Config(Box::default()));
+
+        assert_eq!(
+            language_asked(&outputs).len(),
+            1,
+            "the answer came from the old config"
+        );
+    }
+
     #[test]
     fn a_terminal_with_no_size_has_no_cursor() {
         for (cols, rows) in [(0, 0), (20, 0), (0, 5)] {
@@ -262,7 +449,6 @@ mod tests {
         let file = Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
-            language: None,
         };
         let opened = send(&mut editor, file);
         assert_eq!(
@@ -290,7 +476,6 @@ mod tests {
         let file = Input::File {
             path: Path::new("a.rs").into(),
             bytes: b"fn main() {}".as_slice().into(),
-            language: Some(LanguageTag::new("rust")),
         };
         let plain = send(&mut editor, file);
         assert_eq!(
@@ -299,16 +484,7 @@ mod tests {
             "no colors until the grammar is there"
         );
 
-        let loaded = send(
-            &mut editor,
-            Input::Language {
-                tag: LanguageTag::new("rust"),
-                wasm: include_bytes!("../../../tree-sitter-rust.wasm")
-                    .as_slice()
-                    .into(),
-                highlights: include_bytes!("../../../highlights.scm").as_slice().into(),
-            },
-        );
+        let loaded = send(&mut editor, rust_language());
 
         let content = |col: u16| {
             loaded[0]
@@ -328,7 +504,6 @@ mod tests {
         Input::File {
             path: Path::new("a.rs").into(),
             bytes: b"fn main() {}".as_slice().into(),
-            language: Some(LanguageTag::new("rust")),
         }
     }
 
@@ -343,7 +518,7 @@ mod tests {
 
         let requests = editor
             .drain_outputs()
-            .filter(|output| matches!(output, Output::Language(_)))
+            .filter(|output| matches!(output, Output::Language { .. }))
             .count();
 
         assert_eq!(
@@ -366,8 +541,11 @@ mod tests {
             &mut editor,
             Input::Language {
                 tag: LanguageTag::new("rust"),
-                wasm: b"not wasm".as_slice().into(),
-                highlights: b"".as_slice().into(),
+                grammar: Some(GrammarFiles {
+                    wasm: b"not wasm".as_slice().into(),
+                    highlights: b"".as_slice().into(),
+                }),
+                settings: LanguageSettings::default(),
             },
         );
 
@@ -401,12 +579,15 @@ mod tests {
     }
 
     fn rust_language() -> Input {
+        let (wasm, highlights) =
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         Input::Language {
             tag: LanguageTag::new("rust"),
-            wasm: include_bytes!("../../../tree-sitter-rust.wasm")
-                .as_slice()
-                .into(),
-            highlights: include_bytes!("../../../highlights.scm").as_slice().into(),
+            grammar: Some(GrammarFiles {
+                wasm: wasm.into(),
+                highlights: highlights.into(),
+            }),
+            settings: LanguageSettings::default(),
         }
     }
 
@@ -420,14 +601,13 @@ mod tests {
         let second = Input::File {
             path: Path::new("b.rs").into(),
             bytes: b"fn other() {}".as_slice().into(),
-            language: Some(LanguageTag::new("rust")),
         };
         let outputs = exchange(&mut editor, second);
 
         assert!(
             !outputs
                 .iter()
-                .any(|output| matches!(output, Output::Language(_))),
+                .any(|output| matches!(output, Output::Language { .. })),
             "the grammar is already here, nobody needs to send it again"
         );
         let frame = outputs
@@ -644,7 +824,7 @@ mod tests {
         let asks = |outputs: Vec<Output>| {
             outputs
                 .iter()
-                .filter(|output| matches!(output, Output::Language(_)))
+                .filter(|output| matches!(output, Output::Language { .. }))
                 .count()
         };
         assert_eq!(asks(exchange(&mut editor, rust_file())), 1, "asked once");
@@ -675,7 +855,6 @@ mod tests {
         Input::File {
             path: Path::new(name).into(),
             bytes: b"fn main() {}".as_slice().into(),
-            language: Some(LanguageTag::new("rust")),
         }
     }
 }
@@ -894,7 +1073,6 @@ mod search {
             Input::File {
                 path: Path::new("a.txt").into(),
                 bytes: lines.as_bytes().into(),
-                language: None,
             },
         ));
 
@@ -1095,7 +1273,6 @@ mod find {
             Input::File {
                 path: Path::new("a.txt").into(),
                 bytes: numbered(10).as_bytes().into(),
-                language: None,
             },
         ));
 
@@ -1125,7 +1302,6 @@ mod find {
             Input::File {
                 path: Path::new("b.txt").into(),
                 bytes: numbered(10).as_bytes().into(),
-                language: None,
             },
         ));
 

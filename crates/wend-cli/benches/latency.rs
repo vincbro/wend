@@ -22,16 +22,19 @@ use std::{
 
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion, Throughput, measurement::WallTime};
 use wend_core::{
-    config::Config,
+    config::{Config, LanguageSettings},
     editor::Editor,
     frame::{Area, Frame},
     input::{
-        Input,
+        GrammarFiles, Input,
         key::{Key, KeyCode},
     },
     output::Output,
-    syntax::LanguageTag,
 };
+
+// The Rust grammar of the benches, read from the cache `just grammars` fills
+#[path = "../../wend-core/tests/support/grammar.rs"]
+mod grammar;
 
 // The frontend's own modules, so the bench times the code that ships
 // These files carry unit tests that the bench, with no test harness, never runs
@@ -57,9 +60,6 @@ const MODES: [(&str, bool); 2] = [("full", false), ("diff", true)];
 /// A common terminal size.
 const COLS: u16 = 120;
 const ROWS: u16 = 40;
-
-const RUST_WASM: &[u8] = include_bytes!("../../../tree-sitter-rust.wasm");
-const RUST_HIGHLIGHTS: &[u8] = include_bytes!("../../../highlights.scm");
 
 /// Lines that look like source code, cycled to fill a file. The same as the session bench.
 const LINES: [&str; 9] = [
@@ -135,7 +135,6 @@ impl Session {
         session.deliver(Input::File {
             path: Path::new("bench.rs").into(),
             bytes: text.as_bytes().into(),
-            language: Some(LanguageTag::new("rust")),
         });
         session
     }
@@ -148,11 +147,18 @@ impl Session {
         while let Some(output) = self.outputs.pop() {
             match output {
                 Output::Frame(frame) => self.show(frame),
-                Output::Language(tag) => self.editor.apply(Input::Language {
-                    tag,
-                    wasm: Box::from(RUST_WASM),
-                    highlights: Box::from(RUST_HIGHLIGHTS),
-                }),
+                Output::Language { tag, .. } => {
+                    let (wasm, highlights) =
+                        grammar::rust_grammar().expect("the grammar of the tests is built");
+                    self.editor.apply(Input::Language {
+                        tag,
+                        grammar: Some(GrammarFiles {
+                            wasm: wasm.into(),
+                            highlights: highlights.into(),
+                        }),
+                        settings: LanguageSettings::default(),
+                    });
+                }
                 Output::Write { .. }
                 | Output::Read { .. }
                 | Output::Search { .. }

@@ -30,6 +30,54 @@ pub enum Error {
     NotTextBoxAction { mode: &'static str, chord: Box<str> },
     #[error("the leader can't be `<leader>`")]
     LeaderIsLeader,
+    #[error(
+        "the ending `{ending}` is claimed by both `{first}` and `{second}`, so take it out of one"
+    )]
+    EndingClaimed {
+        ending: Box<str>,
+        first: Box<str>,
+        second: Box<str>,
+    },
+    #[error("the language `{0}` has an ending that is empty")]
+    EmptyEnding(Box<str>),
+    #[error("in `[{collection}]`, `{name}` inherits from `{parent}`, which isn't there")]
+    InheritsMissing {
+        collection: &'static str,
+        name: Box<str>,
+        parent: Box<str>,
+    },
+    #[error(
+        "in `[{collection}]`, `{name}` inherits from itself, through the items it inherits from"
+    )]
+    InheritsLoop {
+        collection: &'static str,
+        name: Box<str>,
+    },
+    #[error("in `[{collection}]`, `inherits` of `{name}` has to be the name of an item")]
+    InheritsNotAName {
+        collection: &'static str,
+        name: Box<str>,
+    },
+    #[error(
+        "the grammar `{name}` lists `{entry}`, and only `name:highlights` names another grammar"
+    )]
+    GrammarPart { name: Box<str>, entry: Box<str> },
+    #[error(
+        "the grammar `{name}` uses the highlights of `{refers}`, which the config doesn't have"
+    )]
+    GrammarRefMissing { name: Box<str>, refers: Box<str> },
+    #[error("the grammar `{0}` uses its own highlights, through the grammars it names")]
+    GrammarRefLoop(Box<str>),
+    #[error("the grammar `{0}` has no `git`, `source` or `path` table")]
+    GrammarNoTable(Box<str>),
+    #[error(
+        "the grammar `{name}` has {tables} tables, so say which it uses: add `use = \"…\"` to `[grammars.{name}]`"
+    )]
+    GrammarWhichMode { name: Box<str>, tables: Box<str> },
+    #[error("the grammar `{name}` uses `{mode}`, and has no table for it")]
+    GrammarModeMissing { name: Box<str>, mode: &'static str },
+    #[error("the grammar `{name}` needs `{field}`")]
+    GrammarMissing { name: Box<str>, field: &'static str },
     #[error("in {mode} mode, `{chord}` is bound as a key and also as the start of a longer combo")]
     Conflict { mode: &'static str, chord: Box<str> },
 }

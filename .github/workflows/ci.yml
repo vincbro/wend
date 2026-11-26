@@ -32,7 +32,7 @@ jobs:
       - name: Set up tools
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just,cargo-sort,taplo
+          tool: just,cargo-sort,taplo,tree-sitter
 
       # The toolchain pinned in rust-toolchain.toml, plus the nightly rustfmt
       # pinned in the justfile, as on a laptop.

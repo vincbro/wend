@@ -1,4 +1,4 @@
-use std::vec::Drain;
+use std::{path::Path, vec::Drain};
 
 use crate::{
     config::Config,
@@ -108,15 +108,16 @@ impl Editor {
             Input::Action(action) => self.try_perform(&action)?,
             Input::Key(key) => self.key_press(key),
             Input::Resize(area) => self.resize(area),
-            Input::File {
-                path,
-                bytes,
-                language,
-            } => {
+            Input::File { path, bytes } => {
+                let language = self.config.languages.detect(&path).cloned();
                 let line = self.workspace.take_line(&path);
+                let asked_path = path.clone();
                 self.workspace.show_file(&mut self.scratch, path, &bytes)?;
                 if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
-                    self.outputs.push(Output::Language(tag));
+                    self.outputs.push(Output::Language {
+                        tag,
+                        path: asked_path,
+                    });
                 }
                 if let Some(line) = line {
                     self.scratch.go_to_line(line);
@@ -125,12 +126,12 @@ impl Editor {
             Input::Drawn(frame) => self.frame_pool.place(frame),
             Input::Language {
                 tag,
-                wasm,
-                highlights,
+                grammar,
+                settings,
             } => {
                 if let Err(error) =
                     self.workspace
-                        .load_language(&mut self.scratch, tag, &wasm, &highlights)
+                        .load_language(&mut self.scratch, tag, grammar, settings)
                 {
                     self.fail(&Error::Syntax(error));
                 }
@@ -164,7 +165,7 @@ impl Editor {
         if let Error::Frontend(Failure::Shell { id, .. }) = error {
             self.overlays.shell_failed(*id);
         }
-        self.status_bar.show(MessageKind::Error, &error.describe());
+        self.status_bar.show(error.kind(), &error.describe());
     }
 
     /// Shows what the frontend found for search `id` in the search, if it is still open, and
@@ -191,9 +192,24 @@ impl Editor {
 
     fn try_set_config(&mut self, config: &Config) -> Result<()> {
         self.scratch.set_config(config)?;
+        self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
         self.config.clone_from(config);
+        self.ask_about_shown_language();
         Ok(())
+    }
+
+    /// Asks the frontend about the language of the file shown again, after what it said before
+    /// was forgotten with the config it came from.
+    fn ask_about_shown_language(&mut self) {
+        self.workspace.forget_languages();
+        let Some(path) = self.workspace.shown_path().map(Box::<Path>::from) else {
+            return;
+        };
+        let language = self.config.languages.detect(&path).cloned();
+        if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
+            self.outputs.push(Output::Language { tag, path });
+        }
     }
 
     pub fn drain_outputs(&mut self) -> Drain<'_, Output> {
@@ -568,7 +584,6 @@ mod tests {
         let file = |bytes: &[u8]| Input::File {
             path: path.clone(),
             bytes: bytes.into(),
-            language: None,
         };
 
         editor.apply(file(b"abc"));

@@ -9,14 +9,21 @@ use toml_edit::{DocumentMut, Item, Table, de};
 mod actions;
 mod chord;
 mod error;
+mod grammars;
+mod inherit;
 mod keys;
+mod languages;
 mod notation;
+mod resolvable;
 mod settings;
 pub use actions::Actions;
 pub use chord::{Chord, Stroke};
 pub use error::{Error, Result};
+pub use grammars::{Build, Files, Git, Grammar, Grammars, Mode, Part, Source};
 pub use keys::{Bindings, KeyTrees, Keys, Leader, Overrides, Target};
-pub use settings::{LineNumbers, Scroll, Search, Text};
+pub use languages::Languages;
+pub use resolvable::Resolvable;
+pub use settings::{LanguageSettings, LineNumbers, Scroll, Search, Text};
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
 /// hold what it changes.
@@ -33,6 +40,10 @@ pub struct Config {
     pub text: Text,
     pub line_numbers: LineNumbers,
     pub search: Search,
+    /// Which language each file is, by its ending.
+    pub languages: Languages,
+    /// Where the grammars the languages are highlighted with come from.
+    pub grammars: Grammars,
 }
 
 impl Default for Config {
@@ -45,11 +56,23 @@ impl Config {
     /// Reads the text of a config file. A setting it leaves out keeps its value from
     /// `DEFAULT`, and a combo it binds to an empty list loses its default binding.
     pub fn parse(text: &str) -> Result<Self> {
-        let mut document: DocumentMut = DEFAULT.parse()?;
-        let file: DocumentMut = text.parse()?;
-        merge(document.as_table_mut(), file.into_table());
-        Ok(de::from_document(document)?)
+        Ok(de::from_document(merged(text)?)?)
     }
+}
+
+/// The default config with what the file `text` says laid over it, before it is read as a
+/// config. The frontend reads the parts of it that the core doesn't, such as what a language
+/// does with a command.
+pub fn merged(text: &str) -> Result<DocumentMut> {
+    let mut document: DocumentMut = DEFAULT.parse()?;
+    let file: DocumentMut = text.parse()?;
+    merge(document.as_table_mut(), file.into_table());
+    for collection in ["languages", "grammars"] {
+        if let Some(Item::Table(items)) = document.as_table_mut().get_mut(collection) {
+            inherit::resolve(collection, items)?;
+        }
+    }
+    Ok(document)
 }
 
 /// Lays what `file` says over `base`, going into the sections both have.

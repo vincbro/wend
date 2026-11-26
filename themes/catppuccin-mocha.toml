@@ -2,7 +2,7 @@
 # The colors are the palette, mapped onto wend's rules by hand. Released under the MIT license.
 
 # A wend theme. Save it as `<name>.toml` in the `themes` folder next to config.toml, and pick
-# it with `theme = "<name>"` there. `wend --theme <name>` prints a built-in theme to copy from.
+# it with `theme = "<name>"` there. `wend theme <name>` prints a built-in theme to copy from.
 #
 # A cell is drawn from layers, from the bottom: `plain`, then what the text is (a keyword, a
 # string, a line number, ...), then `selection`, then `cursor`. A layer changes only what it
@@ -66,6 +66,12 @@ foreground = "#f38ba8"
 # Example: foreground = "#98c379".
 [info]
 foreground = "#a6e3a1"
+
+# A message that says something is not as it should be, and wend goes on, in the status bar,
+# such as a setting that could not be worked out.
+# Example: foreground = "#e5c07b".
+[warning]
+foreground = "#f9e2af"
 
 # The line the cursor is on, the whole of it. Under the selection and the cursor. A background
 # the same as `plain` turns it off. Example: background = "#2a2a2f".

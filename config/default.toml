@@ -1,9 +1,9 @@
 # wend's config. Save it as config.toml in wend's config folder (`~/.config/wend`), for
-# example with `wend --default-config > ~/.config/wend/config.toml`. Without a config file
+# example with `wend config default > ~/.config/wend/config.toml`. Without a config file
 # wend uses these values, and a setting the file leaves out keeps the value shown here.
 
 # The theme to draw with: a built-in one such as `default`, or the name of a file in the
-# themes folder next to this one. `wend --theme <name>` prints a built-in one to copy from.
+# themes folder next to this one. `wend theme <name>` prints a built-in one to copy from.
 theme = "default"
 
 # Keys. A combo is the keys typed in a row: `gs`, `<C-x>` for control, `<A-x>` for alt,
@@ -174,3 +174,271 @@ tab_width = 4
 min_digits = 3
 # The blank columns between the numbers and the text.
 padding = 1
+
+# Which language a file is, by the ending of its name. A language is any name, and its
+# table can hold more than the endings (the frontend reads the rest). An ending that starts with a
+# dot is the end of a file name, such as ".rs" or ".d.ts", and one without a dot is a whole file
+# name, such as "Makefile". Of the endings a file name has, the longest decides. An ending can
+# belong to one language only: naming it in two is an error, so to move ".rs" to another
+# language, take it out of rust first. A table with the name of a language that is here changes
+# it, and a table with another name makes a new language.
+#
+# Besides its endings, a language says which grammar highlights it with `grammar` (the name of one
+# in [grammars], by default the language's own name), how many columns wide its text is at most
+# (`max_width`) and how wide a tab is (`tab_width`). Any setting that isn't a list is either the
+# value, or a table `{ command = "…" }` for a command that prints it. A command runs once, the
+# first time a file of the language is shown, with that file in the environment variable
+# `WEND_FILE`, and never for a language that no file of the session is written in. A command that
+# fails is a warning, and the default stays.
+#
+# `inherits = "name"` makes a language what another one is, with what it says laid over it, field
+# by field. A name that starts with `_` is only for inheriting from, and is not a language: it
+# is how languages that share their numbers say them once.
+#
+# Each language below takes its width and its tab from the standard of its language, or from a
+# command that asks the formatter of the language what it would use, where there is one that can
+# say, with the standard as what it falls back to when the tool isn't installed.
+
+# 80 columns, indented by 2: the defaults of prettier, taplo and most formatters.
+[languages._prettier]
+max_width = 80
+tab_width = 2
+
+# rustfmt says what it would format the file with, and 100 columns of 4 are its defaults.
+[languages.rust]
+endings = [".rs"]
+grammar = "rust"
+max_width = { command = '(rustfmt --print-config current "$WEND_FILE" 2>/dev/null | sed -n "s/^max_width = //p" | grep .) || echo 100' }
+tab_width = { command = '(rustfmt --print-config current "$WEND_FILE" 2>/dev/null | sed -n "s/^tab_spaces = //p" | grep .) || echo 4' }
+
+[languages.toml]
+inherits = "_prettier"
+endings = [".toml", "Cargo.lock"]
+grammar = "toml"
+
+[languages.json]
+inherits = "_prettier"
+endings = [".json"]
+grammar = "json"
+
+# A tab is 4 columns wide in Markdown.
+[languages.markdown]
+inherits = "_prettier"
+endings = [".md", ".markdown"]
+grammar = "markdown"
+tab_width = 4
+
+# Google's shell style is 80 columns, indented by 2.
+[languages.bash]
+inherits = "_prettier"
+endings = [".sh", ".bash", ".zsh", ".bashrc", ".zshrc", ".profile"]
+grammar = "bash"
+
+# ruff says what it would format the file with, and 88 columns of 4 are the defaults of ruff and
+# black.
+[languages.python]
+endings = [".py", ".pyi"]
+grammar = "python"
+max_width = { command = '(ruff check --show-settings "$WEND_FILE" 2>/dev/null | sed -n "s/^formatter.line_width = //p" | grep .) || echo 88' }
+tab_width = { command = '(ruff check --show-settings "$WEND_FILE" 2>/dev/null | sed -n "s/^formatter.indent_width = //p" | grep .) || echo 4' }
+
+[languages.javascript]
+inherits = "_prettier"
+endings = [".js", ".mjs", ".cjs", ".jsx"]
+grammar = "javascript"
+
+[languages.typescript]
+inherits = "_prettier"
+endings = [".ts", ".mts", ".cts"]
+grammar = "typescript"
+
+[languages.tsx]
+inherits = "_prettier"
+endings = [".tsx"]
+grammar = "tsx"
+
+[languages.yaml]
+inherits = "_prettier"
+endings = [".yaml", ".yml"]
+grammar = "yaml"
+
+# gofmt has no line limit and indents with tabs, which it counts as 8 columns.
+[languages.go]
+endings = [".go"]
+grammar = "go"
+max_width = 100
+tab_width = 8
+
+# clang-format says what it would format the file with, and 80 columns with tabs of 8 are the
+# defaults of its LLVM style and of the Linux kernel.
+[languages.c]
+endings = [".c", ".h"]
+grammar = "c"
+max_width = { command = '(clang-format --assume-filename="$WEND_FILE" --dump-config 2>/dev/null | sed -n "s/^ColumnLimit: *//p" | grep .) || echo 80' }
+tab_width = { command = '(clang-format --assume-filename="$WEND_FILE" --dump-config 2>/dev/null | sed -n "s/^TabWidth: *//p" | grep .) || echo 8' }
+
+# C++ is formatted by clang-format like C.
+[languages.cpp]
+inherits = "c"
+endings = [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"]
+grammar = "cpp"
+
+[languages.html]
+inherits = "_prettier"
+endings = [".html", ".htm"]
+grammar = "html"
+
+[languages.css]
+inherits = "_prettier"
+endings = [".css"]
+grammar = "css"
+
+# Where the grammars the languages are highlighted with come from. A grammar has a table for each
+# way of getting it, and they are independent: `git` fetches a repository at a pinned commit and
+# builds it, `source` builds a folder on this machine, and `path` names files that are built
+# already. `use` says which one is in use, and can be left out when there is only one table. A
+# language names its grammar with `grammar = "name"`.
+#
+# A table says everything it needs. `git` and `source` run `build` in the root of the checkout or
+# the folder, and then take the compiled grammar from `wasm` and the query files of the
+# highlights from `highlights` (a file, or a list that is joined in order), both relative to that
+# root. An empty `build` is no build, for a repository that holds the compiled grammar. A `source`
+# table is the same as `git` with `directory = "~/code/tree-sitter-foo"` in place of `url` and
+# `rev`. `path` has no build, and says its `wasm` and its `highlights` by exact path. A value can
+# be `{ command = "…" }`. A grammar whose name has a dot is written with quotes:
+# `[grammars."rust-1.99".git]`.
+#
+# `inherits = "name"` makes a grammar what another one is, with what it says laid over it, field
+# by field, and an item named with a `_` first is only for inheriting from. `_git` below carries
+# the build that every grammar uses, so a grammar says only where its repository is, and one that
+# builds differently says what differs (as markdown does). To switch the backend of a grammar,
+# say which with `use` (`use = "path"`) next to the table.
+#
+# wend never fetches or builds a grammar by itself: `wend grammar build` does, into the cache, and
+# wend reads what is there.
+[grammars._git.git]
+build = "tree-sitter build --wasm --output grammar.wasm"
+wasm = "grammar.wasm"
+highlights = "queries/highlights.scm"
+
+[grammars.rust]
+inherits = "_git"
+[grammars.rust.git]
+url = "https://github.com/tree-sitter/tree-sitter-rust"
+rev = "77a3747266f4d621d0757825e6b11edcbf991ca5"
+
+[grammars.toml]
+inherits = "_git"
+[grammars.toml.git]
+url = "https://github.com/tree-sitter-grammars/tree-sitter-toml"
+rev = "64b56832c2cffe41758f28e05c756a3a98d16f41"
+
+[grammars.json]
+inherits = "_git"
+[grammars.json.git]
+url = "https://github.com/tree-sitter/tree-sitter-json"
+rev = "ee35a6ebefcef0c5c416c0d1ccec7370cfca5a24"
+
+# The grammar is in a folder of the repository, which the build moves into.
+[grammars.markdown]
+inherits = "_git"
+[grammars.markdown.git]
+url = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
+rev = "41ff24a6c775492c543b09228aeb98d1cd2b3a0f"
+build = "cd tree-sitter-markdown && tree-sitter build --wasm --output ../grammar.wasm"
+highlights = "tree-sitter-markdown/queries/highlights.scm"
+
+[grammars.bash]
+inherits = "_git"
+[grammars.bash.git]
+url = "https://github.com/tree-sitter/tree-sitter-bash"
+rev = "a06c2e4415e9bc0346c6b86d401879ffb44058f7"
+
+[grammars.python]
+inherits = "_git"
+[grammars.python.git]
+url = "https://github.com/tree-sitter/tree-sitter-python"
+rev = "293fdc02038ee2bf0e2e206711b69c90ac0d413f"
+
+[grammars.javascript]
+inherits = "_git"
+[grammars.javascript.git]
+url = "https://github.com/tree-sitter/tree-sitter-javascript"
+rev = "44c892e0be055ac465d5eeddae6d3e194424e7de"
+highlights = [
+  "queries/highlights.scm",
+  "queries/highlights-jsx.scm",
+  "queries/highlights-params.scm",
+]
+
+# The grammars that are built on JavaScript's highlights need them in parts, since JSX and the
+# parameters are nodes that only JavaScript's own parser has. Nothing is written in these two:
+# they are JavaScript's parser, and exist to say the highlights of the others. `highlights = "x:highlights"`
+# names the highlights of the grammar x, which has to be built first and which `wend grammar build`
+# sees to.
+[grammars.ecma]
+inherits = "javascript"
+[grammars.ecma.git]
+highlights = "queries/highlights.scm"
+
+[grammars.jsx]
+inherits = "javascript"
+[grammars.jsx.git]
+highlights = ["queries/highlights.scm", "queries/highlights-jsx.scm"]
+
+# TypeScript's own highlights say what TypeScript adds, and JavaScript's come first under them, so
+# that where both say something the later, TypeScript, wins. The parsers are in folders of the
+# repository.
+[grammars.typescript]
+inherits = "_git"
+[grammars.typescript.git]
+url = "https://github.com/tree-sitter/tree-sitter-typescript"
+rev = "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
+build = "cd typescript && tree-sitter build --wasm --output ../grammar.wasm"
+highlights = ["ecma:highlights", "queries/highlights.scm"]
+
+[grammars.tsx]
+inherits = "_git"
+[grammars.tsx.git]
+url = "https://github.com/tree-sitter/tree-sitter-typescript"
+rev = "f975a621f4e7f532fe322e13c4f79495e0a7b2e7"
+build = "cd tsx && tree-sitter build --wasm --output ../grammar.wasm"
+highlights = ["jsx:highlights", "queries/highlights.scm"]
+
+[grammars.yaml]
+inherits = "_git"
+[grammars.yaml.git]
+url = "https://github.com/tree-sitter-grammars/tree-sitter-yaml"
+rev = "7708026449bed86239b1cd5bce6e3c34dbca6415"
+
+[grammars.go]
+inherits = "_git"
+[grammars.go.git]
+url = "https://github.com/tree-sitter/tree-sitter-go"
+rev = "1547678a9da59885853f5f5cc8a99cc203fa2e2c"
+
+[grammars.c]
+inherits = "_git"
+[grammars.c.git]
+url = "https://github.com/tree-sitter/tree-sitter-c"
+rev = "b780e47fc780ddc8da13afa35a3f4ed5c157823d"
+
+# C++ is C with more, so C's highlights come first.
+[grammars.cpp]
+inherits = "_git"
+[grammars.cpp.git]
+url = "https://github.com/tree-sitter/tree-sitter-cpp"
+rev = "f41e1a044c8a84ea9fa8577fdd2eab92ec96de02"
+highlights = ["c:highlights", "queries/highlights.scm"]
+
+[grammars.html]
+inherits = "_git"
+[grammars.html.git]
+url = "https://github.com/tree-sitter/tree-sitter-html"
+rev = "5a5ca8551a179998360b4a4ca2c0f366a35acc03"
+
+[grammars.css]
+inherits = "_git"
+[grammars.css.git]
+url = "https://github.com/tree-sitter/tree-sitter-css"
+rev = "dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f"

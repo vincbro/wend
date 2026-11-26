@@ -53,6 +53,13 @@ impl Viewport {
         self.dirty = true;
     }
 
+    /// Sets the columns between tab stops, which the wrap is rebuilt for.
+    pub(super) fn set_tab_width(&mut self, tab_width: NonZeroUsize) {
+        self.wrap.set_tab_width(tab_width);
+        self.line_probe.set_tab_width(tab_width);
+        self.dirty = true;
+    }
+
     /// Rebuilds the wrap if anything it depends on changed since the last rebuild.
     pub(super) fn refresh(&mut self, buffer: &Buffer, area: Area) {
         if self.dirty {

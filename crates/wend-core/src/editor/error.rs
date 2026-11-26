@@ -1,5 +1,6 @@
 use std::{error::Error as StdError, path::Path, result};
 
+use super::MessageKind;
 use crate::{
     buffer, config,
     input::{self, Failure},
@@ -28,6 +29,17 @@ pub enum Error {
 }
 
 impl Error {
+    /// Returns how bad the error is: a failure to find what a language says is no reason to
+    /// treat the text as broken, so the editor says it as a warning.
+    pub(super) fn kind(&self) -> MessageKind {
+        match self {
+            Self::Frontend(Failure::Language { .. } | Failure::Settings { .. }) => {
+                MessageKind::Warning
+            }
+            _ => MessageKind::Error,
+        }
+    }
+
     /// Returns what a message says: the error and what caused it, since an error alone often
     /// only says what was being done.
     pub(super) fn describe(&self) -> String {

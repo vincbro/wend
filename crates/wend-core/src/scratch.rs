@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{num::NonZeroUsize, sync::Arc};
 
 use crop::Rope;
 
@@ -21,7 +21,7 @@ use gutter::Gutter;
 #[cfg(test)]
 mod fuzz;
 
-/// The columns of text a text box is wide at most, until each language has its own.
+/// The columns of text a text box is wide at most, for a language that says nothing else.
 const MAX_TEXT_WIDTH: u16 = 100;
 
 /// The surface a document is edited on: a `TextBox` for the text, with the line numbers at its
@@ -35,6 +35,12 @@ pub struct Scratch {
     rect: Rect,
     gutter: Gutter,
     line_numbers: LineNumbers,
+    /// The most columns of text a line has, which the text is centered at.
+    max_width: u16,
+    /// The columns between tab stops the shown language wants, none for the config's.
+    tab_width: Option<NonZeroUsize>,
+    /// The columns between tab stops the config says.
+    config_tab_width: NonZeroUsize,
 }
 
 impl Scratch {
@@ -47,6 +53,9 @@ impl Scratch {
             text_box,
             rect,
             line_numbers: config.line_numbers,
+            max_width: MAX_TEXT_WIDTH,
+            tab_width: None,
+            config_tab_width: config.text.tab_width,
         };
         scratch.fit();
         scratch.check_invariants();
@@ -136,9 +145,28 @@ impl Scratch {
     pub fn set_config(&mut self, config: &Config) -> text_box::Result<()> {
         self.text_box.set_config(config)?;
         self.line_numbers = config.line_numbers;
+        self.config_tab_width = config.text.tab_width;
+        self.apply_tab_width();
         self.fit();
         self.check_invariants();
         Ok(())
+    }
+
+    /// Fits the text to the widths of the shown language: the columns it is at most wide and the
+    /// columns between tab stops. None keeps the default, which is 100 columns and the config's
+    /// tab width.
+    pub fn set_layout(&mut self, max_width: Option<u16>, tab_width: Option<NonZeroUsize>) {
+        self.max_width = max_width.unwrap_or(MAX_TEXT_WIDTH);
+        self.tab_width = tab_width;
+        self.apply_tab_width();
+        self.fit();
+        self.check_invariants();
+    }
+
+    /// Gives the text box the tab width the language wants, or the config's.
+    fn apply_tab_width(&mut self) {
+        self.text_box
+            .set_tab_width(self.tab_width.unwrap_or(self.config_tab_width));
     }
 
     /// Moves the scratch to `rect`, which changes nothing when it is already there.
@@ -175,7 +203,7 @@ impl Scratch {
     /// Returns the part of the scratch the gutter and the text take: the gutter and a full
     /// width of text, centered in the scratch, or all of it when that is narrower.
     fn block(&self) -> Rect {
-        let width = self.gutter.width() + MAX_TEXT_WIDTH;
+        let width = self.gutter.width() + self.max_width;
         Layout::Fit(Fit::centered(Size::Fixed(width), Size::Fill))
             .place(self.rect, self.rect)
             .0

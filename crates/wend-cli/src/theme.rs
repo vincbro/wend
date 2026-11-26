@@ -179,6 +179,7 @@ pub(crate) struct Theme {
     pub(crate) border: Rule,
     pub(crate) error: Rule,
     pub(crate) info: Rule,
+    pub(crate) warning: Rule,
     pub(crate) current_line: Rule,
     pub(crate) selection: Rule,
     /// What select mode changes in the selection, over `selection`.
@@ -254,6 +255,7 @@ impl Theme {
             Content::Border => self.border,
             Content::Error => self.error,
             Content::Info => self.info,
+            Content::Warning => self.warning,
         }
     }
 
@@ -530,6 +532,35 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_theme_draws_a_warning_apart_from_the_other_messages() {
+        for name in built_in_names() {
+            let theme = Theme::built_in(name).unwrap();
+            let drawn = |content| {
+                theme.resolve(CellStyle {
+                    content,
+                    ..CellStyle::default()
+                })
+            };
+
+            assert_ne!(
+                drawn(Content::Warning),
+                drawn(Content::Plain),
+                "{name}: plain"
+            );
+            assert_ne!(
+                drawn(Content::Warning),
+                drawn(Content::Error),
+                "{name}: error"
+            );
+            assert_ne!(
+                drawn(Content::Warning),
+                drawn(Content::Info),
+                "{name}: info"
+            );
+        }
+    }
+
+    #[test]
     fn a_later_layer_wins_a_color_both_set() {
         let top = Rule::foreground(BLUE);
 
@@ -571,7 +602,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 28, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 29, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),

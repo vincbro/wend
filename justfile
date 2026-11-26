@@ -58,22 +58,47 @@ clippy:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked
 
+# Build the Rust grammar that the tests and the benches highlight with into the cache wend reads
+# (`wend/grammars/rust/<rev>` under $XDG_CACHE_HOME or ~/.cache), from the commit that
+# config/default.toml pins. Needs git and the tree-sitter CLI, and does nothing when the grammar
+# is there, except to say where it is.
+grammars:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    section='/^\[grammars\.rust\.git\]/,/^$/'
+    url=$(sed -n "$section s/^url = \"\(.*\)\"/\1/p" config/default.toml)
+    rev=$(sed -n "$section s/^rev = \"\(.*\)\"/\1/p" config/default.toml)
+    built="${XDG_CACHE_HOME:-$HOME/.cache}/wend/grammars/rust/$rev"
+    if [ -f "$built/grammar.wasm" ] && [ -f "$built/highlights.scm" ]; then
+        echo "the Rust grammar is built: $built"
+        exit 0
+    fi
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    git clone --quiet "$url" "$work/rust"
+    git -C "$work/rust" checkout --quiet "$rev"
+    tree-sitter build --wasm --output "$work/grammar.wasm" "$work/rust"
+    mkdir -p "$built"
+    cp "$work/grammar.wasm" "$built/grammar.wasm"
+    cp "$work/rust/queries/highlights.scm" "$built/highlights.scm"
+    echo "built the Rust grammar into $built"
+
 # Run every test in the workspace
-test:
+test: grammars
     cargo test --workspace --locked
 
 # Run every test in the workspace, the property tests for 40000 cases each
-test-full:
+test-full: grammars
     PROPTEST_CASES=40000 cargo test --workspace --locked
 
 # Time an editing session over growing files; criterion compares with the last
 # run. Extra args go to criterion: just bench [args]
-bench *args:
+bench *args: grammars
     cargo bench -p wend-core --bench session -- {{ args }}
 
 # Time a key press to the written frame, and the frames per second. Extra args go
 # to criterion: just bench-latency [args]
-bench-latency *args:
+bench-latency *args: grammars
     cargo bench -p wend --bench latency -- {{ args }}
 
 # Time key presses on the real release binary, through a pseudo terminal. Extra args

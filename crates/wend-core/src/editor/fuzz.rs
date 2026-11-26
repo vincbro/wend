@@ -7,15 +7,15 @@ use proptest::{collection, prelude::*};
 
 use super::{Editor, FRAME_COUNT};
 use crate::{
-    config::Config,
+    config::{Config, LanguageSettings},
     frame::{Area, Frame},
     input::{
-        Failure, Input,
+        Failure, GrammarFiles, Input,
         action::{Action, EditorAction, ScratchAction, SearchKind},
         key::{Key, KeyCode},
     },
     output::Output,
-    syntax::{LanguageTag, Loader, tests as syntax_tests},
+    syntax::{LanguageTag, Loader},
     text_box::fuzz as text_box_fuzz,
 };
 
@@ -28,7 +28,6 @@ enum Call {
     File {
         path: usize,
         bytes: Vec<u8>,
-        language: Option<&'static str>,
     },
     /// Hands back the frame the frontend holds at this position, if it holds one.
     Drawn(usize),
@@ -95,13 +94,11 @@ fn call() -> impl Strategy<Value = Call> {
         4 => text_box_fuzz::text().prop_map(String::into_bytes),
         1 => collection::vec(any::<u8>(), 0..16),
     ];
-    let language = prop_oneof![Just(None), Just(Some("rust")), Just(Some("other"))];
     prop_oneof![
         12 => key.prop_map(Call::Key),
         4 => action.prop_map(Call::Action),
         2 => area.prop_map(Call::Resize),
-        2 => (0..PATHS.len(), bytes, language)
-            .prop_map(|(path, bytes, language)| Call::File { path, bytes, language }),
+        2 => (0..PATHS.len(), bytes).prop_map(|(path, bytes)| Call::File { path, bytes }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
         2 => (0..5usize, 0..PATHS.len(), text_box_fuzz::text())
@@ -134,14 +131,9 @@ impl Frontend {
                 self.area = area;
                 Input::Resize(area)
             }
-            Call::File {
-                path,
-                bytes,
-                language,
-            } => Input::File {
+            Call::File { path, bytes } => Input::File {
                 path: Path::new(PATHS[path]).into(),
                 bytes: bytes.into(),
-                language: language.map(LanguageTag::new),
             },
             Call::Drawn(index) => {
                 if self.held.is_empty() {
@@ -151,8 +143,11 @@ impl Frontend {
             }
             Call::BadLanguage => Input::Language {
                 tag: LanguageTag::new("rust"),
-                wasm: Box::from(&b"not a grammar"[..]),
-                highlights: syntax_tests::RUST_HIGHLIGHTS.into(),
+                grammar: Some(GrammarFiles {
+                    wasm: Box::from(&b"not a grammar"[..]),
+                    highlights: Box::default(),
+                }),
+                settings: LanguageSettings::default(),
             },
             Call::Failed { kind, path, reason } => {
                 let path: Box<Path> = Path::new(PATHS[path]).into();
