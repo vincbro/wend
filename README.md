@@ -22,15 +22,21 @@ cargo install --path crates/wend-cli   # installs the `wend` binary
 
 ```sh
 wend [file]              # edit a file, or an unnamed buffer with no argument
-wend --default-config    # print the default config
-wend --theme <name>      # print a built-in theme
+wend config default      # print the default config
+wend config check        # read your config and say what is wrong with it
+wend theme <name>        # print a built-in theme
+wend theme list          # the names of the themes you can use
+wend grammar build       # build the grammars your languages use (also: list, clean)
+wend --help              # and --version
 ```
+
+A file is opened as it is, so `EDITOR=wend` works for `git commit` and the like. The first word is a subcommand only when it is `config`, `theme` or `grammar`. To open a file with one of those names, write `wend ./theme` or `wend -- theme`.
 
 ## What works today
 
 - **Modal editing.** Normal, select and insert mode. A motion in select mode extends the selection, and `d` deletes it. Everything moves by grapheme, so emoji and wide characters behave. There is no undo history: `u` reverts to the last save.
 - **Text that fits.** Long lines wrap with a marker, line numbers sit in a gutter, the line the cursor is on is lit, and the cursor keeps a margin to the edge as it scrolls. The text is centered in a block of at most 100 columns.
-- **Syntax highlighting** with tree-sitter, for Rust so far.
+- **Languages.** Rust, TOML, JSON, Markdown, Bash, Python, JavaScript, TypeScript (and TSX), YAML, Go, C, C++, HTML and CSS are in the default config, with grammars pinned to a commit. A language is any name in `[languages.<name>]` with the endings of its files, and what it says about its grammar, its text width and its tab width. A width can be a number or a command, so Rust asks `rustfmt` what it would format a file with. Any language or grammar can say `inherits = "other"` to be that item with changes, and an item named with a `_` first is only for inheriting from. Syntax highlighting is with tree-sitter grammars that are built from the sources the config names and never bundled in the binary. `wend grammar build` builds them into a cache, from a git commit or a folder of yours or files you already built, and `wend grammar list` says what is built.
 - **A command line** on `:`. A command is the name of an action, so anything you can bind you can type.
 - **Find in the file** on `/`, searching as you type.
 - **Shell commands.** `:sh ls | wc -l` runs a command and shows what it prints in a window as it comes in, with the same keys as the text, so it can be searched and scrolled. Closing the window with `Esc` stops the command.
@@ -73,7 +79,7 @@ Saving and quitting are commands and have no key by default: `:save` or `:w` (`:
 
 The config file is `$XDG_CONFIG_HOME/wend/config.toml`, or `~/.config/wend/config.toml`. It holds every setting, with a comment on each, so the file is the documentation.
 
-With no config file wend uses the defaults. `wend --default-config` prints them as a file, so `wend --default-config > ~/.config/wend/config.toml` gives you one to edit. The same file is in the repo as [`config/default.toml`](config/default.toml). A setting the file leaves out keeps its default.
+With no config file wend uses the defaults. `wend config default` prints them as a file, so `wend config default > ~/.config/wend/config.toml` gives you one to edit, and `wend config check` reads your file and says what is wrong with it. A config that is wrong never stops wend: it starts on the defaults and says why in the status bar. The same file is in the repo as [`config/default.toml`](config/default.toml). A setting the file leaves out keeps its default.
 
 Bindings in the file go over the defaults. Bind a combo to `[]` to remove it, so `h = []` removes the left key. Nothing is bound to save or quit by default, so add `s = "save"` and `q = "quit"` to `[keys.scratch.normal]` if you want them.
 
@@ -85,7 +91,7 @@ A command is the name of an action, such as `:save`, `:left` or `:open src/main.
 
 The built-in themes are the files in the repo's [`themes`](themes) folder, compiled into the binary: Default, Mellow, Catppuccin Mocha, Tokyo Night, Gruvbox Dark, Nord, Dracula, Rosé Pine, One Dark, Solarized Dark and Solarized Light. Pick one with `theme = "name"` in the config file; it is `default` until you do.
 
-To make your own, print a built-in theme and save it as `<name>.toml` in the `themes` folder next to the config file: `wend --theme default > ~/.config/wend/themes/dusk.toml`. Every theme file explains itself, with a comment on every rule that says what it colors and an example. A theme file in that folder is loaded when it is the selected theme, and goes before a built-in theme of the same name.
+To make your own, print a built-in theme and save it as `<name>.toml` in the `themes` folder next to the config file: `wend theme default > ~/.config/wend/themes/dusk.toml`. Every theme file explains itself, with a comment on every rule that says what it colors and an example. A theme file in that folder is loaded when it is the selected theme, and goes before a built-in theme of the same name.
 
 To add a theme that ships with wend, run `just theme <name>` in a checkout. It copies `themes/default.toml` to `themes/<name>.toml`, and the next build lists it as a built-in theme, with no code to change.
 
