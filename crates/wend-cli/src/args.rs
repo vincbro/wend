@@ -2,14 +2,17 @@ use std::{env, ffi::OsString};
 
 use anyhow::{Result, bail};
 
+use crate::grammar::Task;
+
 const HELP: &str = "usage: wend [file]
        wend config default | check
        wend theme <name> | list
+       wend grammar build [--all] [--force] [name…] | list | clean
        wend --help | --version
 
 A file is opened as it is, and the first word is a subcommand only when it is one of
-`config` and `theme`. To open a file with one of those names, write `wend ./theme` or
-`wend -- theme`.";
+`config`, `theme` and `grammar`. To open a file with one of those names, write `wend ./theme`
+or `wend -- theme`.";
 
 /// What the command line asks wend to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,6 +29,8 @@ pub(crate) enum Command {
     Theme(Box<str>),
     /// Print the names of the themes that can be used.
     ListThemes,
+    /// Build, list or clean the grammars.
+    Grammar(Task),
 }
 
 pub(crate) fn parse_args() -> Result<Command> {
@@ -39,6 +44,7 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
     match first {
         Some("config") => config(&args[1..]),
         Some("theme") => theme(&args[1..]),
+        Some("grammar") => grammar(&args[1..]),
         _ => edit(args),
     }
 }
@@ -56,6 +62,38 @@ fn theme(args: &[OsString]) -> Result<Command> {
         ["list"] => Ok(Command::ListThemes),
         [name] => Ok(Command::Theme((*name).into())),
         _ => bail!("usage: wend theme <name> | list"),
+    }
+}
+
+fn grammar(args: &[OsString]) -> Result<Command> {
+    let usage = "usage: wend grammar build [--all] [--force] [name…] | list | clean";
+    let words = words(args)?;
+    match words.as_slice() {
+        ["list"] => Ok(Command::Grammar(Task::List)),
+        ["clean"] => Ok(Command::Grammar(Task::Clean)),
+        ["build", rest @ ..] => {
+            let mut task = Task::Build {
+                names: vec![],
+                all: false,
+                force: false,
+            };
+            let Task::Build { names, all, force } = &mut task else {
+                bail!("{usage}");
+            };
+            for word in rest {
+                match *word {
+                    "--all" => *all = true,
+                    "--force" => *force = true,
+                    flag if flag.starts_with('-') => bail!("{usage}"),
+                    name => names.push(name.to_owned()),
+                }
+            }
+            if *all && !names.is_empty() {
+                bail!("{usage}");
+            }
+            Ok(Command::Grammar(task))
+        }
+        _ => bail!("{usage}"),
     }
 }
 
@@ -121,6 +159,59 @@ mod tests {
             Command::Theme("nord".into())
         );
         assert_eq!(parsed(&["theme", "list"]).unwrap(), Command::ListThemes);
+    }
+
+    #[test]
+    fn grammar_builds_lists_and_cleans() {
+        assert_eq!(
+            parsed(&["grammar", "build"]).unwrap(),
+            Command::Grammar(Task::Build {
+                names: vec![],
+                all: false,
+                force: false
+            })
+        );
+        assert_eq!(
+            parsed(&["grammar", "build", "--force", "rust", "python"]).unwrap(),
+            Command::Grammar(Task::Build {
+                names: vec!["rust".into(), "python".into()],
+                all: false,
+                force: true
+            })
+        );
+        assert_eq!(
+            parsed(&["grammar", "build", "--all"]).unwrap(),
+            Command::Grammar(Task::Build {
+                names: vec![],
+                all: true,
+                force: false
+            })
+        );
+        assert_eq!(
+            parsed(&["grammar", "list"]).unwrap(),
+            Command::Grammar(Task::List)
+        );
+        assert_eq!(
+            parsed(&["grammar", "clean"]).unwrap(),
+            Command::Grammar(Task::Clean)
+        );
+    }
+
+    #[test]
+    fn grammar_with_the_wrong_words_says_how_to_use_it() {
+        for args in [
+            &["grammar"][..],
+            &["grammar", "nonsense"],
+            &["grammar", "build", "--all", "rust"],
+            &["grammar", "build", "--nope"],
+            &["grammar", "list", "more"],
+        ] {
+            let error = parsed(args).unwrap_err().to_string();
+            assert!(
+                error.starts_with("usage: wend grammar"),
+                "{args:?}: {error}"
+            );
+        }
     }
 
     #[test]

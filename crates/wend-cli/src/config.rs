@@ -36,6 +36,25 @@ pub(crate) fn cache_directory() -> Option<PathBuf> {
     Some(cache_root()?.join("grammars"))
 }
 
+/// Where wend keeps the checkouts it builds grammars from, so a rebuild fetches nothing.
+pub(crate) fn sources_directory() -> Option<PathBuf> {
+    Some(cache_root()?.join("sources"))
+}
+
+/// The folder of the config file, which a relative path in it is relative to.
+pub(crate) fn config_directory() -> Option<PathBuf> {
+    config_path()?.parent().map(Path::to_path_buf)
+}
+
+/// Reads the config file the way `load` does, but a file that is wrong is an error: a tool that
+/// builds what the config says has no business guessing what it meant.
+pub(crate) fn load_strict() -> Result<(Config, Languages)> {
+    match config_path() {
+        Some(path) => load_from(&path),
+        None => Ok((Config::default(), default_languages())),
+    }
+}
+
 /// The text of the config file, none when there is no file.
 fn read(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {

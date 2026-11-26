@@ -23,6 +23,7 @@ use crate::screen::TerminalGuard;
 mod args;
 mod config;
 mod draw;
+mod grammar;
 mod input;
 mod language;
 mod process;
@@ -51,6 +52,14 @@ fn subcommand(command: &args::Command) -> Result<()> {
         args::Command::CheckConfig => print(&format!("{}\n", config::check()?)),
         args::Command::Theme(name) => print(config::theme::built_in(name)?),
         args::Command::ListThemes => print(&format!("{}\n", config::theme::names().join("\n"))),
+        args::Command::Grammar(task) => {
+            let said = grammar::run(task)?;
+            if said.is_empty() {
+                Ok(())
+            } else {
+                print(&format!("{said}\n"))
+            }
+        }
     }
 }
 

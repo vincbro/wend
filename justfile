@@ -58,30 +58,17 @@ clippy:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked
 
-# Build the Rust grammar that the tests and the benches highlight with into the cache wend reads
-# (`wend/grammars/rust/<rev>` under $XDG_CACHE_HOME or ~/.cache), from the commit that
-# config/default.toml pins. Needs git and the tree-sitter CLI, and does nothing when the grammar
-# is there, except to say where it is.
+# Build the Rust grammar that the tests and the benches highlight with, with `wend grammar
+# build`, into the cache wend reads (`wend/grammars/rust/<rev>` under $XDG_CACHE_HOME or
+# ~/.cache), from the commit that config/default.toml pins. It reads the default config and not
+# yours, so what the tests find is what they expect. Needs git and the tree-sitter CLI, and builds
+# nothing when the grammar is there.
 grammars:
     #!/usr/bin/env bash
     set -euo pipefail
-    section='/^\[grammars\.rust\.git\]/,/^$/'
-    url=$(sed -n "$section s/^url = \"\(.*\)\"/\1/p" config/default.toml)
-    rev=$(sed -n "$section s/^rev = \"\(.*\)\"/\1/p" config/default.toml)
-    built="${XDG_CACHE_HOME:-$HOME/.cache}/wend/grammars/rust/$rev"
-    if [ -f "$built/grammar.wasm" ] && [ -f "$built/highlights.scm" ]; then
-        echo "the Rust grammar is built: $built"
-        exit 0
-    fi
-    work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT
-    git clone --quiet "$url" "$work/rust"
-    git -C "$work/rust" checkout --quiet "$rev"
-    tree-sitter build --wasm --output "$work/grammar.wasm" "$work/rust"
-    mkdir -p "$built"
-    cp "$work/grammar.wasm" "$built/grammar.wasm"
-    cp "$work/rust/queries/highlights.scm" "$built/highlights.scm"
-    echo "built the Rust grammar into $built"
+    config=$(mktemp -d)
+    trap 'rm -rf "$config"' EXIT
+    XDG_CONFIG_HOME="$config" cargo run --quiet -p wend -- grammar build rust
 
 # Run every test in the workspace
 test: grammars

@@ -77,6 +77,21 @@ impl Languages {
         })
     }
 
+    /// The grammar each language uses, as the tool that builds them needs to know it: the name
+    /// it resolves to, or why that can't be worked out. A command runs with no file.
+    pub(crate) fn grammar_names(&self) -> Vec<(String, Result<String, String>)> {
+        self.entries
+            .iter()
+            .map(|(tag, entry)| {
+                let name = match &entry.grammar {
+                    Some(setting) => resolve(setting, None),
+                    None => Ok(tag.clone()),
+                };
+                (tag.clone(), name)
+            })
+            .collect()
+    }
+
     /// Works out what the language `tag` says, for the file `path` that it is asked about, and
     /// sends it to the editor as input. It runs on a thread of its own, since a command takes a
     /// while.
@@ -628,13 +643,11 @@ mod tests {
         let grammars = Config::default().grammars;
         let languages = Languages::new("", grammars.clone(), None).unwrap();
 
-        for (tag, entry) in languages.entries.iter() {
-            let Some(Resolvable::Fixed(name)) = &entry.grammar else {
-                panic!("the language {tag} names its grammar");
-            };
+        for (language, name) in languages.grammar_names() {
+            let name = name.unwrap();
             assert!(
-                grammars.get(name).is_some(),
-                "the language {tag} uses the grammar {name}, which the default config lacks"
+                grammars.get(&name).is_some(),
+                "the language {language} uses the grammar {name}, which the default config lacks"
             );
         }
     }
