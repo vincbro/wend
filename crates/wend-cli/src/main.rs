@@ -1,10 +1,9 @@
 //! The `wend` binary: the terminal frontend for `wend-core`.
 
 use std::{
-    fs::{self, File},
-    io::{self, BufWriter, Write},
+    io::{self, Write},
     panic,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::mpsc,
     thread,
 };
@@ -15,19 +14,24 @@ use wend_core::{
     editor::Editor,
     frame::{Area, Frame},
     input::{Failure, Input},
-    output,
 };
 
-use crate::screen::TerminalGuard;
+use crate::{
+    files::Files,
+    router::{Routed, Router},
+    screen::TerminalGuard,
+};
 
 mod args;
 mod config;
 mod draw;
+mod files;
 mod grammar;
 mod input;
 mod language;
 mod process;
 mod resolve;
+mod router;
 mod screen;
 mod search;
 mod shell;
@@ -84,6 +88,14 @@ fn edit(file: Option<String>) -> Result<()> {
 
     let (output_tx, output_rx) = mpsc::channel();
     let (input_tx, input_rx) = mpsc::channel();
+    // Everything that isn't drawing is on a thread of its own, behind the router
+    let mut router = Router::new(
+        Files::new(input_tx.clone()),
+        search::Search::new(&config.search, input_tx.clone()),
+        shell::Shell::new(input_tx.clone()),
+        languages,
+        input_tx.clone(),
+    );
 
     let _guard = TerminalGuard::enter().context("failed to set up the terminal")?;
 
@@ -107,9 +119,9 @@ fn edit(file: Option<String>) -> Result<()> {
     // No file is a start with an unnamed buffer. A file that can't be read is said in the status
     // bar, as any other failure is, and doesn't end the editor.
     if let Some(file) = file {
-        input_tx
-            .send(read(PathBuf::from(file).into_boxed_path()))
-            .context("the editor stopped before the file was sent")?;
+        router
+            .read(PathBuf::from(file).into_boxed_path())
+            .context("the files stopped before the file was asked for")?;
     }
 
     let editor_thread = thread::spawn(move || -> Result<()> {
@@ -148,44 +160,28 @@ fn edit(file: Option<String>) -> Result<()> {
     // any before
     let mut buf = Vec::new();
 
-    let mut search = search::Search::new(&config.search, input_tx.clone());
-    let mut shell = shell::Shell::new(input_tx.clone());
-
     // The frame the terminal shows, so the next one only draws what differs from it
     let mut on_screen: Option<Frame> = None;
 
     for output in output_rx {
-        match output {
-            output::Output::Frame(frame) => {
-                buf.clear();
-                draw::render_frame(&frame, on_screen.as_ref(), &theme, &mut buf)
-                    .context("failed to draw the screen")?;
-                let mut out = io::stdout().lock();
-                out.write_all(&buf)
-                    .and_then(|()| out.flush())
-                    .context("failed to draw the screen")?;
+        let frame = match router.route(output)? {
+            Routed::Frame(frame) => frame,
+            Routed::Quit => break,
+            Routed::Handed => continue,
+        };
+        buf.clear();
+        draw::render_frame(&frame, on_screen.as_ref(), &theme, &mut buf)
+            .context("failed to draw the screen")?;
+        let mut out = io::stdout().lock();
+        out.write_all(&buf)
+            .and_then(|()| out.flush())
+            .context("failed to draw the screen")?;
 
-                // The editor gets the frame before this one back, which is no longer on screen
-                if let Some(replaced) = on_screen.replace(frame) {
-                    input_tx
-                        .send(Input::Drawn(replaced))
-                        .context("the editor stopped")?;
-                }
-            }
-            output::Output::Search { id, kind, query } => search.start(id, kind, &query),
-            output::Output::Shell { id, command } => shell.start(id, &command),
-            output::Output::ShellStop { id } => shell.stop(id),
-            output::Output::Quit => break,
-            output::Output::Write { path, rope } => {
-                if let Some(failed) = write(path, rope.chunks()) {
-                    input_tx.send(failed).context("the editor stopped")?;
-                }
-            }
-            output::Output::Read { path } => {
-                input_tx.send(read(path)).context("the editor stopped")?;
-            }
-            output::Output::Language { tag, path } => languages.ask(tag, &path, &input_tx),
-            output::Output::Grammar { tag } => languages.ask_grammar(tag, &input_tx),
+        // The editor gets the frame before this one back, which is no longer on screen
+        if let Some(replaced) = on_screen.replace(frame) {
+            input_tx
+                .send(Input::Drawn(replaced))
+                .context("the editor stopped")?;
         }
     }
 
@@ -206,41 +202,4 @@ fn print(text: &str) -> Result<()> {
         .lock()
         .write_all(text.as_bytes())
         .context("failed to write to stdout")
-}
-
-/// Reads the file the editor asked for, as the input that answers it. A file that doesn't exist
-/// yet is an empty one with that path, which the first save creates. A file that can't be read
-/// is the user's to hear about, so it answers with the failure and the editor goes on.
-fn read(path: Box<Path>) -> Input {
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => Ok(bytes.into_boxed_slice()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Box::default()),
-        Err(error) => Err(error),
-    };
-    match bytes {
-        Ok(bytes) => Input::File { path, bytes },
-        Err(error) => Input::Failed(Failure::Read {
-            path,
-            reason: error.to_string().into(),
-        }),
-    }
-}
-
-/// Writes the text the editor asked for, and returns the failure when it can't, to tell the
-/// editor.
-fn write<'a>(path: Box<Path>, chunks: impl Iterator<Item = &'a str>) -> Option<Input> {
-    let error = write_file(&path, chunks).err()?;
-    Some(Input::Failed(Failure::Write {
-        path,
-        reason: error.to_string().into(),
-    }))
-}
-
-/// Writes the text chunk by chunk, so it is never copied into one string first.
-fn write_file<'a>(path: &Path, chunks: impl Iterator<Item = &'a str>) -> io::Result<()> {
-    let mut file = BufWriter::new(File::create(path)?);
-    for chunk in chunks {
-        file.write_all(chunk.as_bytes())?;
-    }
-    file.flush()
 }

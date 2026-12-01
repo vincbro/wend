@@ -1,0 +1,170 @@
+use std::{path::Path, sync::mpsc};
+
+use anyhow::Result;
+use wend_core::{frame::Frame, input::Input, output::Output};
+
+use crate::{files::Files, language::Languages, search::Search, shell::Shell};
+
+/// What the draw loop does with an output once the router has seen it. Everything that isn't
+/// drawing is already on the thread that does it.
+pub(crate) enum Routed {
+    /// A frame to draw, the only work the draw loop does.
+    Frame(Frame),
+    /// The editor is ending.
+    Quit,
+    /// Another thread has it, and tells the editor what it finds as input.
+    Handed,
+}
+
+/// Matches each output of the editor and hands it to the thread that does the work, so the draw
+/// loop never waits for a disk, a process or a language. Nothing here blocks: a method of a
+/// worker either sends a request down a channel or starts a thread.
+pub(crate) struct Router {
+    files: Files,
+    search: Search,
+    shell: Shell,
+    languages: Languages,
+    input: mpsc::Sender<Input>,
+}
+
+impl Router {
+    pub(crate) fn new(
+        files: Files,
+        search: Search,
+        shell: Shell,
+        languages: Languages,
+        input: mpsc::Sender<Input>,
+    ) -> Self {
+        Self {
+            files,
+            search,
+            shell,
+            languages,
+            input,
+        }
+    }
+
+    /// Asks for the file at `path`, as the editor does with `Output::Read`.
+    pub(crate) fn read(&self, path: Box<Path>) -> Result<()> {
+        self.files.read(path)
+    }
+
+    /// Hands `output` to the thread that does what it asks, or gives back what the draw loop
+    /// does itself.
+    pub(crate) fn route(&mut self, output: Output) -> Result<Routed> {
+        match output {
+            Output::Frame(frame) => return Ok(Routed::Frame(frame)),
+            Output::Quit => return Ok(Routed::Quit),
+            Output::Write { path, rope } => self.files.write(path, rope)?,
+            Output::Read { path } => self.files.read(path)?,
+            Output::Search { id, kind, query } => self.search.start(id, kind, &query),
+            Output::Shell { id, command } => self.shell.start(id, &command),
+            Output::ShellStop { id } => self.shell.stop(id),
+            Output::Language { tag, path } => self.languages.ask(tag, &path, &self.input),
+            Output::Grammar { tag } => self.languages.ask_grammar(tag, &self.input),
+        }
+        Ok(Routed::Handed)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, iter, time::Duration};
+
+    use wend_core::{
+        Rope, config::Config, frame::Area, input::action::SearchKind, syntax::LanguageTag,
+    };
+
+    use super::*;
+    use crate::files::{
+        Files,
+        testing::{folder, pipe},
+    };
+
+    fn start(input: &mpsc::Sender<Input>) -> Router {
+        let config = Config::default();
+        Router::new(
+            Files::new(input.clone()),
+            Search::new(&config.search, input.clone()),
+            Shell::new(input.clone()),
+            Languages::new("", config.grammars, None).unwrap(),
+            input.clone(),
+        )
+    }
+
+    fn is_handed(routed: &Routed) -> bool {
+        matches!(routed, Routed::Handed)
+    }
+
+    #[test]
+    fn only_a_frame_and_the_end_are_left_to_the_draw_loop() {
+        let (input, _answers) = mpsc::channel();
+        let mut router = start(&input);
+        let area = Area::new(4, 2);
+
+        assert!(
+            matches!(
+                router.route(Output::Frame(Frame::new(area, None))).unwrap(),
+                Routed::Frame(_)
+            ),
+            "a frame is drawn on the draw loop"
+        );
+        assert!(
+            matches!(router.route(Output::Quit).unwrap(), Routed::Quit),
+            "the end is the draw loop's too"
+        );
+    }
+
+    #[test]
+    fn every_other_output_is_handed_on_while_the_files_are_busy() {
+        let folder = folder("router");
+        // A write to a pipe nobody reads waits for good, so whatever touches the disk on the
+        // thread that routes would never come back
+        let pipe = pipe(&folder);
+        let (input, answers) = mpsc::channel();
+        let mut router = start(&input);
+        let tag = LanguageTag::new("rust");
+
+        let outputs = [
+            Output::Write {
+                path: pipe.clone().into(),
+                rope: Rope::from("x"),
+            },
+            Output::Read {
+                path: folder.join("a.txt").into(),
+            },
+            Output::Language {
+                tag: tag.clone(),
+                path: folder.join("a.rs").into(),
+            },
+            Output::Grammar { tag },
+            Output::Search {
+                id: 1,
+                kind: SearchKind::Files,
+                query: "".into(),
+            },
+            Output::Shell {
+                id: 2,
+                command: "true".into(),
+            },
+            Output::ShellStop { id: 2 },
+        ];
+        for output in outputs {
+            assert!(
+                is_handed(&router.route(output).unwrap()),
+                "the work isn't done by the router"
+            );
+        }
+
+        // The read is behind the write, so the file is not read yet, though the router is done
+        assert!(
+            !iter::from_fn(|| answers.recv_timeout(Duration::from_millis(300)).ok())
+                .any(|answer| matches!(answer, Input::File { .. })),
+            "the read waits behind the write on the thread of the files"
+        );
+
+        // Let the write end, and the thread of the files goes on
+        fs::read(&pipe).unwrap();
+        drop(fs::remove_dir_all(folder));
+    }
+}
