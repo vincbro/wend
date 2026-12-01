@@ -12,11 +12,13 @@
 //! differs from the frame before, as the frontend does.
 
 use std::{
+    fmt::{self, Write as _},
     fs::{File, OpenOptions},
     hint,
     io::Write,
     mem,
     path::Path,
+    sync::OnceLock,
     time::{Duration, Instant},
 };
 
@@ -26,10 +28,11 @@ use wend_core::{
     editor::Editor,
     frame::{Area, Frame},
     input::{
-        GrammarFiles, Input,
+        GrammarFiles, Input, OverlayFiles,
         key::{Key, KeyCode},
     },
     output::Output,
+    syntax::LanguageTag,
 };
 
 // The Rust grammar of the benches, read from the cache `just grammars` fills
@@ -94,6 +97,161 @@ fn text(len: usize) -> String {
     text
 }
 
+/// What a document is, which decides its text, its name and so its grammars.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Rust code, which the `input_delay` and `fps` groups are of.
+    Rust,
+    /// Markdown as it is written: headings, paragraphs with emphasis, code and links, lists,
+    /// quotes and tables.
+    Prose,
+    /// The same, with a block of Rust code after every paragraph, which is a layer of its own.
+    Fences,
+    /// A paragraph of fifty bytes after another, which is the most nodes a size of document has.
+    Tiny,
+    /// All of it one paragraph, which is one node of the size of the document.
+    Giant,
+}
+
+impl Kind {
+    const ALL: [Self; 5] = [
+        Self::Rust,
+        Self::Prose,
+        Self::Fences,
+        Self::Tiny,
+        Self::Giant,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Prose => "prose",
+            Self::Fences => "fences",
+            Self::Tiny => "tiny",
+            Self::Giant => "giant",
+        }
+    }
+
+    fn file(self) -> &'static str {
+        match self {
+            Self::Rust => "bench.rs",
+            _ => "bench.md",
+        }
+    }
+
+    /// The same text for the same `len` on every run, cut on a char boundary.
+    fn text(self, len: usize) -> String {
+        let mut text = match self {
+            Self::Rust => return text(len),
+            Self::Prose => blocks(len, false),
+            Self::Fences => blocks(len, true),
+            Self::Tiny => repeated(len, |n, out| {
+                write!(
+                    out,
+                    "A short paragraph number {n} with *emphasis* in it.\n\n"
+                )
+            }),
+            Self::Giant => repeated(len, |_, out| {
+                out.write_str(
+                    "A very long paragraph with *emphasis* and **strong** words and `code`, \
+                     a [link](https://example.com) and plain text, that goes on without a break. ",
+                )
+            }),
+        };
+        let mut end = len.min(text.len());
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text
+    }
+}
+
+/// Calls `piece` with 0, 1, 2, ... until the text is `len` long.
+fn repeated(len: usize, piece: impl Fn(usize, &mut String) -> fmt::Result) -> String {
+    let mut text = String::with_capacity(len + 512);
+    let mut n = 0;
+    while text.len() < len {
+        piece(n, &mut text).expect("writing to a String works");
+        n += 1;
+    }
+    text
+}
+
+/// Markdown made of blocks of every kind, and after each paragraph a fenced block of Rust code
+/// if `fences` says so.
+fn blocks(len: usize, fences: bool) -> String {
+    repeated(len, |n, out| {
+        write!(
+            out,
+            "# Heading number {n}\n\n\
+             A paragraph with *emphasis*, **strong text**, `inline code` and a [link](https://example.com/{n}). \
+             It runs long enough to wrap on a terminal, and then a little longer than that, so that \
+             the wrapped rows are looked at as well.\n\n\
+             - a list item with *emphasis*\n- another one with `code`\n\n\
+             > a quote with **strong** words\n> that goes on to a second line\n\n\
+             | a | b |\n| - | - |\n| c | *d* |\n\n"
+        )?;
+        if fences {
+            out.write_str("```rust\n")?;
+            for line in &LINES[..5] {
+                writeln!(out, "{line}")?;
+            }
+            out.write_str("```\n\n")?;
+        }
+        Ok(())
+    })
+}
+
+/// The grammars of the benches, read once from the cache `just grammars` fills.
+struct Files {
+    rust: GrammarFiles,
+    markdown: GrammarFiles,
+}
+
+impl Files {
+    fn get() -> &'static Self {
+        static FILES: OnceLock<Files> = OnceLock::new();
+        FILES.get_or_init(|| {
+            let read =
+                |name: &str| grammar::grammar(name).expect("the grammar of the benches is built");
+            let (wasm, highlights) =
+                grammar::rust_grammar().expect("the grammar of the benches is built");
+            let rust = GrammarFiles {
+                wasm: wasm.into(),
+                highlights: highlights.into(),
+                injections: Box::default(),
+                overlays: Box::default(),
+            };
+            let (wasm, highlights) = read("markdown");
+            let (inline_wasm, inline_highlights) = read("markdown_inline");
+            let markdown = GrammarFiles {
+                wasm: wasm.into(),
+                highlights: highlights.into(),
+                injections: grammar::injections("markdown")
+                    .expect("the grammar of the benches is built")
+                    .into(),
+                overlays: Box::new([OverlayFiles {
+                    tag: LanguageTag::new("markdown_inline"),
+                    wasm: inline_wasm.into(),
+                    highlights: inline_highlights.into(),
+                    on: Box::new([Box::from("inline"), Box::from("pipe_table_cell")]),
+                }]),
+            };
+            Self { rust, markdown }
+        })
+    }
+
+    /// What the frontend answers for the language `tag`.
+    fn of(&self, tag: &str) -> Option<GrammarFiles> {
+        match tag {
+            "rust" => Some(self.rust.clone()),
+            "markdown" => Some(self.markdown.clone()),
+            _ => None,
+        }
+    }
+}
+
 /// An editor and the frontend's half of the loop around it.
 struct Session {
     editor: Editor,
@@ -110,11 +268,14 @@ struct Session {
     sink: File,
     /// Outputs the editor sent that are not handled yet.
     outputs: Vec<Output>,
+    /// The name and the text of the file that was opened, which `reload` sends again.
+    file: &'static str,
+    source: String,
 }
 
 impl Session {
-    /// Opens `text` as a Rust file, with its grammar loaded and the first frame drawn.
-    fn open(text: &str, diff: bool) -> Self {
+    /// Opens `text` as a document of `kind`, with its grammars loaded and the first frame drawn.
+    fn open(kind: Kind, text: &str, diff: bool) -> Self {
         let area = Area::new(COLS, ROWS);
         let mut editor = Editor::new(area, &Config::default())
             .expect("the wasm engine starts on every platform");
@@ -131,9 +292,11 @@ impl Session {
                 .open("/dev/null")
                 .expect("/dev/null exists on the platforms the benches run on"),
             outputs: Vec::new(),
+            file: kind.file(),
+            source: text.to_owned(),
         };
         session.deliver(Input::File {
-            path: Path::new("bench.rs").into(),
+            path: Path::new(kind.file()).into(),
             bytes: text.as_bytes().into(),
         });
         session
@@ -148,22 +311,19 @@ impl Session {
             match output {
                 Output::Frame(frame) => self.show(frame),
                 Output::Language { tag, .. } => {
-                    let (wasm, highlights) =
-                        grammar::rust_grammar().expect("the grammar of the tests is built");
+                    let grammar = Files::get().of(tag.as_str());
                     self.editor.apply(Input::Language {
                         tag,
-                        grammar: Some(GrammarFiles {
-                            wasm: wasm.into(),
-                            highlights: highlights.into(),
-                            injections: Box::default(),
-                            overlays: Box::default(),
-                        }),
+                        grammar,
                         settings: LanguageSettings::default(),
                     });
                 }
+                Output::Grammar { tag } => {
+                    let grammar = Files::get().of(tag.as_str());
+                    self.editor.apply(Input::Grammar { tag, grammar });
+                }
                 Output::Write { .. }
                 | Output::Read { .. }
-                | Output::Grammar { .. }
                 | Output::Search { .. }
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }
@@ -194,6 +354,25 @@ impl Session {
 
     fn press(&mut self, c: char) {
         self.deliver(Input::Key(Key::new(KeyCode::Char(c))));
+    }
+
+    /// Leaves insert mode, throws the edits away and goes back to the top, so the next run starts
+    /// from the text as it was opened, with its syntax made again, and the grammars are not loaded
+    /// again for it, which takes longer than a run.
+    fn start_over(&mut self) {
+        self.deliver(Input::Key(Key::new(KeyCode::Esc)));
+        self.press('u');
+        self.press('g');
+        self.press('s');
+    }
+
+    /// The file arrives again with the same text, as when it changes on the disk, which gives
+    /// the buffer a new text with no edit for the trees to follow.
+    fn reload(&mut self) {
+        self.deliver(Input::File {
+            path: Path::new(self.file).into(),
+            bytes: self.source.as_bytes().into(),
+        });
     }
 
     /// Draws the frame again with nothing changed.
@@ -230,35 +409,54 @@ fn write(
     sink.write_all(bytes).expect("writing to /dev/null works");
 }
 
-/// Times `iterations` key presses, opening a fresh session every `run` presses, so a run
-/// crosses lines, wrapped rows and scrolls and the average covers them. Setup is outside
-/// the timer.
-fn time_keys(
+/// How the sessions of a run are made: a new one for each run, or one for all of them that starts
+/// over between runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sessions {
+    Fresh,
+    Reused,
+}
+
+/// Times `iterations` actions, `run` to a session, so a run crosses lines, wrapped rows and
+/// scrolls and the average covers them. `setup` keys are typed first, outside the timer.
+fn time_actions(
+    kind: Kind,
     source: &str,
-    diff: bool,
-    iterations: u64,
-    run: u64,
+    (diff, sessions): (bool, Sessions),
+    (iterations, run): (u64, u64),
     setup: &str,
-    key: char,
+    action: &impl Fn(&mut Session),
 ) -> Duration {
     let mut elapsed = Duration::ZERO;
     let mut left = iterations;
+    let mut reused = None;
 
     while left > 0 {
-        let presses = left.min(run);
-        let mut session = Session::open(source, diff);
+        let actions = left.min(run);
+        let mut session = match (sessions, reused.take()) {
+            (Sessions::Reused, Some(mut session)) => {
+                Session::start_over(&mut session);
+                session
+            }
+            _ => Session::open(kind, source, diff),
+        };
         setup.chars().for_each(|c| session.press(c));
 
         let start = Instant::now();
-        for _ in 0..presses {
-            session.press(key);
+        for _ in 0..actions {
+            action(&mut session);
         }
         elapsed += start.elapsed();
 
-        hint::black_box(session);
-        left -= presses;
+        if sessions == Sessions::Reused {
+            reused = Some(session);
+        } else {
+            hint::black_box(session);
+        }
+        left -= actions;
     }
 
+    hint::black_box(reused);
     elapsed
 }
 
@@ -272,7 +470,17 @@ fn bench_keys(
     (run, setup, key): (u64, &str, char),
 ) {
     group.bench_with_input(id, source, |bencher, source| {
-        bencher.iter_custom(|iterations| time_keys(source, diff, iterations, run, setup, key));
+        bencher.iter_custom(|iterations| {
+            let press = |session: &mut Session| session.press(key);
+            time_actions(
+                Kind::Rust,
+                source,
+                (diff, Sessions::Fresh),
+                (iterations, run),
+                setup,
+                &press,
+            )
+        });
     });
 }
 
@@ -307,7 +515,7 @@ fn fps(criterion: &mut Criterion) {
 
     for size in SIZES {
         for (mode, diff) in MODES {
-            let mut session = Session::open(&text(size), diff);
+            let mut session = Session::open(Kind::Rust, &text(size), diff);
             group.bench_function(BenchmarkId::new(mode, size), |bencher| {
                 bencher.iter(|| session.redraw());
             });
@@ -317,5 +525,102 @@ fn fps(criterion: &mut Criterion) {
     group.finish();
 }
 
-criterion::criterion_group!(benches, input_delay, fps);
+/// What a group of the syntax benches measures, and the keys that get a session there first.
+struct Phase {
+    name: &'static str,
+    /// Keys typed before the timer starts.
+    setup: &'static str,
+    /// Actions per session.
+    run: u64,
+    action: fn(&mut Session),
+}
+
+/// The paths of the syntax that change with what the text is: edits that touch one node, or
+/// every node after it, a page of highlights across the layers, and the whole text arriving at
+/// once, which is a parse of every node.
+const PHASES: [Phase; 4] = [
+    // Typing at the start moves every tree of the layers after it along
+    Phase {
+        name: "type_start",
+        setup: "i",
+        run: 25,
+        action: |session| session.press('x'),
+    },
+    // Typing at the end moves none, and is the cheapest an edit gets
+    Phase {
+        name: "type_end",
+        setup: "gei",
+        run: 25,
+        action: |session| session.press('x'),
+    },
+    Phase {
+        name: "page_down",
+        setup: "",
+        run: 20,
+        action: |session| session.press('J'),
+    },
+    // The file changing under the editor: the text is new, with no edit to follow, so every tree
+    // is thrown away and made again
+    Phase {
+        name: "reload",
+        setup: "",
+        run: 3,
+        action: Session::reload,
+    },
+];
+
+/// Runs a group of the syntax benches short, as a document of 1 MB makes each iteration slow.
+fn syntax_group<'a>(criterion: &'a mut Criterion, name: &str) -> BenchmarkGroup<'a, WallTime> {
+    let mut group = criterion.benchmark_group(format!("syntax/{name}"));
+    group.sample_size(10);
+    group.warm_up_time(Duration::from_secs(1));
+    group.measurement_time(Duration::from_secs(3));
+    group
+}
+
+/// What a key press costs in each kind of document, which is what the layers of Markdown add to
+/// Rust's one tree: a tree for each paragraph, a scan for the fenced blocks, and a merge of what
+/// each says.
+fn syntax(criterion: &mut Criterion) {
+    for phase in &PHASES {
+        let mut group = syntax_group(criterion, phase.name);
+        for kind in Kind::ALL {
+            for size in SIZES {
+                bench_phase(&mut group, phase, kind, size);
+            }
+        }
+        group.finish();
+    }
+}
+
+/// Times one phase in one kind of document of `size` bytes.
+fn bench_phase(group: &mut BenchmarkGroup<'_, WallTime>, phase: &Phase, kind: Kind, size: usize) {
+    let source = kind.text(size);
+    let id = BenchmarkId::new(kind.name(), size);
+    group.bench_with_input(id, &source, |bencher, source| {
+        bencher.iter_custom(|iterations| {
+            let sessions = (true, Sessions::Reused);
+            let counts = (iterations, phase.run);
+            time_actions(kind, source, sessions, counts, phase.setup, &phase.action)
+        });
+    });
+}
+
+/// A frame redrawn with nothing changed, in each kind of document: the highlights of the layers
+/// of what is on the screen, which the frame asks for again each time.
+fn syntax_redraw(criterion: &mut Criterion) {
+    let mut group = syntax_group(criterion, "redraw");
+    group.throughput(Throughput::Elements(1));
+    for kind in Kind::ALL {
+        for size in SIZES {
+            let mut session = Session::open(kind, &kind.text(size), true);
+            group.bench_function(BenchmarkId::new(kind.name(), size), |bencher| {
+                bencher.iter(|| session.redraw());
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion::criterion_group!(benches, input_delay, fps, syntax, syntax_redraw);
 criterion::criterion_main!(benches);
