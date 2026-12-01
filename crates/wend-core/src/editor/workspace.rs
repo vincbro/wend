@@ -10,7 +10,7 @@ use crate::{
     config::LanguageSettings,
     input::GrammarFiles,
     scratch::Scratch,
-    syntax::{self, LanguageTag, Loader},
+    syntax::{self, LanguageTag, Loader, OverlaySource},
     text_box,
 };
 
@@ -195,7 +195,19 @@ impl Workspace {
         let Some(files) = grammar else {
             return Ok(());
         };
-        let grammar = self.loader.load(tag, &files.wasm, &files.highlights)?;
+        let overlays: Vec<_> = files
+            .overlays
+            .iter()
+            .map(|overlay| OverlaySource {
+                tag: overlay.tag.clone(),
+                wasm: &overlay.wasm,
+                highlights: &overlay.highlights,
+                on: &overlay.on,
+            })
+            .collect();
+        let grammar = self
+            .loader
+            .load(tag, &files.wasm, &files.highlights, &overlays)?;
         scratch.attach(&grammar);
         for document in &mut self.documents {
             document.attach(&grammar);
@@ -301,6 +313,7 @@ mod tests {
                 Some(GrammarFiles {
                     wasm: wasm.into(),
                     highlights: highlights.into(),
+                    overlays: Box::default(),
                 }),
                 LanguageSettings::default(),
             )

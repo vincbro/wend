@@ -58,9 +58,9 @@ clippy:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked
 
-# Build the Rust grammar that the tests and the benches highlight with, with `wend grammar
-# build`, into the cache wend reads (`wend/grammars/rust/<rev>` under $XDG_CACHE_HOME or
-# ~/.cache), from the commit that config/default.toml pins. It reads the default config and not
+# Build the grammars that the tests and the benches highlight with (Rust, and the two of Markdown),
+# with `wend grammar build`, into the cache wend reads (`wend/grammars/<name>/<rev>` under
+# $XDG_CACHE_HOME or ~/.cache), from the commits that config/default.toml pins. It reads the default config and not
 # yours, so what the tests find is what they expect. Needs git and the tree-sitter CLI, and builds
 # nothing when the grammar is there.
 grammars:
@@ -68,7 +68,7 @@ grammars:
     set -euo pipefail
     config=$(mktemp -d)
     trap 'rm -rf "$config"' EXIT
-    XDG_CONFIG_HOME="$config" cargo run --quiet -p wend -- grammar build rust
+    XDG_CONFIG_HOME="$config" cargo run --quiet -p wend -- grammar build rust markdown markdown_inline
 
 # Run every test in the workspace
 test: grammars

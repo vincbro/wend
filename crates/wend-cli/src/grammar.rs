@@ -476,7 +476,7 @@ fn locate(base: Option<&Path>, path: &str) -> PathBuf {
 fn check(name: &str, wasm: &[u8], highlights: &[u8]) -> Result<()> {
     let mut loader = Loader::new().context("cannot start the tree-sitter loader")?;
     loader
-        .load(LanguageTag::new(name), wasm, highlights)
+        .load(LanguageTag::new(name), wasm, highlights, &[])
         .map(drop)
         .context("the grammar does not load, so it is not put in the cache")
 }

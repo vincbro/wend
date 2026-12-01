@@ -222,10 +222,16 @@ endings = [".json"]
 grammar = "json"
 
 # A tab is 4 columns wide in Markdown.
+#
+# `overlays` are the grammars that parse parts of the text of the language: each one parses every
+# node of the language's own grammar of the kinds in `on` as a text of its own, without the named
+# nodes inside it, and its colors go over the language's. Markdown's own grammar leaves the text of
+# a paragraph, a heading or a table cell in one node, and the inline grammar says what is in it.
 [languages.markdown]
 inherits = "_prettier"
 endings = [".md", ".markdown"]
 grammar = "markdown"
+overlays = [{ grammar = "markdown_inline", on = ["inline", "pipe_table_cell"] }]
 tab_width = 4
 
 # Google's shell style is 80 columns, indented by 2.
@@ -347,6 +353,14 @@ url = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
 rev = "41ff24a6c775492c543b09228aeb98d1cd2b3a0f"
 build = "cd tree-sitter-markdown && tree-sitter build --wasm --output ../grammar.wasm"
 highlights = "tree-sitter-markdown/queries/highlights.scm"
+
+# The parser for what is inside a paragraph, from the same repository. It is for the ranges the
+# block parser marks as inline and is no language of its own.
+[grammars.markdown_inline]
+inherits = "markdown"
+[grammars.markdown_inline.git]
+build = "cd tree-sitter-markdown-inline && tree-sitter build --wasm --output ../grammar.wasm"
+highlights = "tree-sitter-markdown-inline/queries/highlights.scm"
 
 [grammars.bash]
 inherits = "_git"

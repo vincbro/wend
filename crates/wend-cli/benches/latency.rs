@@ -155,6 +155,7 @@ impl Session {
                         grammar: Some(GrammarFiles {
                             wasm: wasm.into(),
                             highlights: highlights.into(),
+                            overlays: Box::default(),
                         }),
                         settings: LanguageSettings::default(),
                     });

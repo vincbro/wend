@@ -22,6 +22,18 @@ enum Call {
     Reparse,
 }
 
+/// The text of an edit: mostly what any text box takes, and often code with strings in it, so
+/// that the overlay of strings that the grammar of the test has always has something to parse.
+fn edit_text() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => text_box_fuzz::text(),
+        1 => Just("\"fn a() {}\"".to_owned()),
+        1 => Just("let s = \"x\";".to_owned()),
+        1 => Just("\"".to_owned()),
+        1 => Just("fn a() {}".to_owned()),
+    ]
+}
+
 fn call() -> impl Strategy<Value = Call> {
     let language = prop_oneof![Just(None), Just(Some("rust")), Just(Some("other"))];
     // Mostly text, sometimes bytes that aren't UTF-8
@@ -30,7 +42,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => collection::vec(any::<u8>(), 0..16),
     ];
     prop_oneof![
-        8 => (any::<usize>(), any::<usize>(), text_box_fuzz::text())
+        8 => (any::<usize>(), any::<usize>(), edit_text())
             .prop_map(|(at, len, text)| Call::Edit { at, len, text }),
         1 => Just(Call::Revert),
         1 => Just(Call::Save),
@@ -57,6 +69,24 @@ struct Model {
 }
 
 impl Model {
+    /// Checks that the highlights of the buffer, once it is parsed, are of the text that is there
+    /// and not of text that is gone, and that they come in the order they start, whichever layer
+    /// they are from.
+    fn check_highlights(&self, buffer: &mut Buffer) {
+        let len = self.text.len();
+        let found: Vec<_> = buffer.highlights(0..len).collect();
+        assert!(
+            found.iter().all(|(bytes, _)| bytes.end <= len),
+            "a parse leaves no tree of text that is gone, got {found:?} over {len} bytes"
+        );
+        assert!(
+            found
+                .windows(2)
+                .all(|pair| pair[0].0.start <= pair[1].0.start),
+            "the highlights of every layer are merged in the order they start, got {found:?}"
+        );
+    }
+
     fn run(&mut self, call: Call, buffer: &mut Buffer) {
         match call {
             Call::Edit { at, len, text } => {
@@ -91,9 +121,10 @@ impl Model {
                 ),
             },
             Call::SetLanguage(tag) => buffer.set_language(tag.map(LanguageTag::new)),
-            Call::Attach => syntax_tests::with_rust(|_, grammar| buffer.attach(grammar)),
+            Call::Attach => syntax_tests::with_rust_in_strings(|_, grammar| buffer.attach(grammar)),
             Call::Reparse => {
-                syntax_tests::with_rust(|loader, _| buffer.reparse(loader).unwrap());
+                syntax_tests::with_rust_in_strings(|loader, _| buffer.reparse(loader).unwrap());
+                self.check_highlights(buffer);
             }
         }
     }

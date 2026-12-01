@@ -17,11 +17,23 @@ mod mode;
 pub use mode::Mode;
 
 /// The files of a tree-sitter grammar: the compiled grammar and the source of its highlights
-/// query.
+/// query, and the grammars that overlay it.
 #[derive(Debug, Clone)]
 pub struct GrammarFiles {
     pub wasm: Box<[u8]>,
     pub highlights: Box<[u8]>,
+    pub overlays: Box<[OverlayFiles]>,
+}
+
+/// The files of a grammar that parses parts of the text of the one it overlays, such as
+/// `markdown_inline` for the inline parts of Markdown. `on` names the kinds of node of the
+/// grammar it overlays that it parses, each without its named children.
+#[derive(Debug, Clone)]
+pub struct OverlayFiles {
+    pub tag: LanguageTag,
+    pub wasm: Box<[u8]>,
+    pub highlights: Box<[u8]>,
+    pub on: Box<[Box<str>]>,
 }
 
 /// Everything that reaches the editor from outside: user actions, the terminal and files.

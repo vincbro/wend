@@ -6,7 +6,17 @@ use tree_sitter::{
     wasmtime::{self, Engine},
 };
 
-use super::{Error, Grammar, Highlight, LanguageTag, Result, Syntax, exports};
+use super::{Error, Grammar, Highlight, LanguageTag, Overlay, Result, Syntax, exports};
+
+/// The grammar of an overlay as `Loader::load` takes it: its compiled wasm, the source of its
+/// highlights, and the kinds of the nodes of the grammar it overlays that it parses.
+#[derive(Debug, Clone)]
+pub struct OverlaySource<'a> {
+    pub tag: LanguageTag,
+    pub wasm: &'a [u8],
+    pub highlights: &'a [u8],
+    pub on: &'a [Box<str>],
+}
 
 /// Loads grammars and parses with them. It is the one parser that every buffer's tree comes
 /// from, and it knows every grammar it loaded.
@@ -28,17 +38,55 @@ impl Loader {
     }
 
     /// Loads the grammar of `tag` from its compiled wasm and the source of its highlights
-    /// query, replacing the grammar that was loaded for `tag` before. Buffers keep the grammar
-    /// they were given until they are given the new one.
+    /// query, with the `overlays` that parse parts of its text, replacing the grammar that was
+    /// loaded for `tag` before. Buffers keep the grammar they were given until they are given
+    /// the new one. The overlays are remembered only as part of it.
     ///
-    /// Fails when the wasm isn't a grammar this tree-sitter can run, or when the query
-    /// doesn't fit the grammar. A failed load leaves the loader as it was.
+    /// Fails when the wasm isn't a grammar this tree-sitter can run, when a query doesn't fit its
+    /// grammar, or when an overlay names a kind of node that the grammar doesn't have. A failed
+    /// load leaves the loader as it was.
     pub fn load(
         &mut self,
         tag: LanguageTag,
         wasm: &[u8],
         highlights: &[u8],
+        overlays: &[OverlaySource<'_>],
     ) -> Result<Arc<Grammar>> {
+        let mut grammar = self.compile(tag.clone(), wasm, highlights)?;
+        grammar.overlays = overlays
+            .iter()
+            .map(|source| self.overlay(&grammar, source))
+            .collect::<Result<_>>()?;
+        let grammar = Arc::new(grammar);
+        self.grammars.insert(tag, Arc::clone(&grammar));
+        Ok(grammar)
+    }
+
+    /// Loads the grammar of an overlay, with the ids of the kinds it parses in `root`.
+    fn overlay(&mut self, root: &Grammar, source: &OverlaySource<'_>) -> Result<Overlay> {
+        let kinds = source
+            .on
+            .iter()
+            .map(|kind| {
+                // The id of a kind that isn't there is 0, which is the end of the text
+                match root.language.id_for_node_kind(kind, true) {
+                    0 => Err(Error::UnknownNodeKind {
+                        tag: root.tag.clone(),
+                        kind: kind.clone(),
+                    }),
+                    id => Ok(id),
+                }
+            })
+            .collect::<Result<_>>()?;
+        let grammar = self.compile(source.tag.clone(), source.wasm, source.highlights)?;
+        Ok(Overlay {
+            grammar: Arc::new(grammar),
+            kinds,
+        })
+    }
+
+    /// Loads one grammar, with no overlays.
+    fn compile(&mut self, tag: LanguageTag, wasm: &[u8], highlights: &[u8]) -> Result<Grammar> {
         let mut store = self
             .parser
             .take_wasm_store()
@@ -63,14 +111,13 @@ impl Loader {
             .map(|name| Highlight::from_capture(name))
             .collect();
 
-        let grammar = Arc::new(Grammar {
-            tag: tag.clone(),
+        Ok(Grammar {
+            tag,
             language,
             query,
             captures,
-        });
-        self.grammars.insert(tag, Arc::clone(&grammar));
-        Ok(grammar)
+            overlays: Box::default(),
+        })
     }
 
     /// Returns the grammar loaded for `tag`, none until it was loaded.
@@ -106,7 +153,7 @@ mod tests {
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust_v2");
 
-        let grammar = loader.load(tag.clone(), &wasm, &highlights).unwrap();
+        let grammar = loader.load(tag.clone(), &wasm, &highlights, &[]).unwrap();
 
         assert_eq!(grammar.tag(), &tag, "the language keeps its own name");
         assert!(loader.grammar(&tag).is_some());
@@ -121,11 +168,15 @@ mod tests {
         let (wasm, highlights) = (&wasm[..], &highlights[..]);
 
         assert!(
-            loader.load(tag.clone(), b"not wasm", highlights).is_err(),
+            loader
+                .load(tag.clone(), b"not wasm", highlights, &[])
+                .is_err(),
             "bytes that aren't a grammar are an error"
         );
         assert!(
-            loader.load(tag.clone(), wasm, b"(not a query").is_err(),
+            loader
+                .load(tag.clone(), wasm, b"(not a query", &[])
+                .is_err(),
             "a query that doesn't parse is an error"
         );
         assert!(
@@ -133,13 +184,42 @@ mod tests {
             "nothing is remembered of a failed load"
         );
 
-        let grammar = loader.load(tag.clone(), wasm, highlights).unwrap();
+        let grammar = loader.load(tag.clone(), wasm, highlights, &[]).unwrap();
         let mut buffer = Buffer::from("fn a() {}");
         buffer.set_language(Some(tag));
         buffer.attach(&grammar);
         buffer
             .reparse(&mut loader)
             .expect("the wasm store survived the failed loads");
+    }
+
+    #[test]
+    fn an_overlay_of_a_kind_the_grammar_doesnt_have_is_an_error_and_loads_nothing() {
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let mut loader = Loader::new().unwrap();
+        let tag = LanguageTag::new("rust");
+        let on = [Box::from("no_such_node")];
+        let overlays = [OverlaySource {
+            tag: LanguageTag::new("inner"),
+            wasm: &wasm,
+            highlights: &highlights,
+            on: &on,
+        }];
+
+        let error = loader
+            .load(tag.clone(), &wasm, &highlights, &overlays)
+            .unwrap_err();
+
+        assert!(
+            matches!(error, Error::UnknownNodeKind { .. }),
+            "a typo in `on` is said, and not left as an overlay that parses nothing: {error:?}"
+        );
+        assert!(loader.grammar(&tag).is_none(), "nothing is remembered");
+        assert!(
+            loader.grammar(&LanguageTag::new("inner")).is_none(),
+            "an overlay is part of the grammar it overlays and nothing alone"
+        );
     }
 
     #[test]

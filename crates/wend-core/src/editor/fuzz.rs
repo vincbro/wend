@@ -146,6 +146,7 @@ impl Frontend {
                 grammar: Some(GrammarFiles {
                     wasm: Box::from(&b"not a grammar"[..]),
                     highlights: Box::default(),
+                    overlays: Box::default(),
                 }),
                 settings: LanguageSettings::default(),
             },

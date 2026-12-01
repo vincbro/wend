@@ -14,6 +14,12 @@ pub enum Error {
     Language(#[from] tree_sitter::LanguageError),
     #[error("the highlights query is invalid")]
     Query(#[from] tree_sitter::QueryError),
+    #[error("the ranges an overlay parses are not valid")]
+    IncludedRanges(#[from] tree_sitter::IncludedRangesError),
+    /// An overlay says it parses the nodes of a kind that the grammar it overlays doesn't have,
+    /// which is a typo in the config and would leave the overlay parsing nothing.
+    #[error("the {} grammar has no named node `{kind}`, which an overlay of it parses", .tag.as_str())]
+    UnknownNodeKind { tag: LanguageTag, kind: Box<str> },
     /// A grammar exports a `tree_sitter_<name>` function, which is how tree-sitter finds it.
     #[error("the wasm exports no `tree_sitter_<name>` function, so it is not a grammar")]
     NotAGrammar,

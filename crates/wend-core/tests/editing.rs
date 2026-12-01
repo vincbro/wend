@@ -8,7 +8,7 @@ use wend_core::{
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
     input::{
-        Failure, GrammarFiles, Input, Mode,
+        Failure, GrammarFiles, Input, Mode, OverlayFiles,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -544,6 +544,7 @@ mod tests {
                 grammar: Some(GrammarFiles {
                     wasm: b"not wasm".as_slice().into(),
                     highlights: b"".as_slice().into(),
+                    overlays: Box::default(),
                 }),
                 settings: LanguageSettings::default(),
             },
@@ -586,9 +587,131 @@ mod tests {
             grammar: Some(GrammarFiles {
                 wasm: wasm.into(),
                 highlights: highlights.into(),
+                overlays: Box::default(),
             }),
             settings: LanguageSettings::default(),
         }
+    }
+
+    /// Markdown as the default config has it: the block grammar, and the inline grammar over
+    /// the `inline` nodes of it.
+    fn markdown_language() -> Input {
+        let (wasm, highlights) =
+            grammar::grammar("markdown").expect("the grammar of the tests is built");
+        let (inline_wasm, inline_highlights) =
+            grammar::grammar("markdown_inline").expect("the grammar of the tests is built");
+        Input::Language {
+            tag: LanguageTag::new("markdown"),
+            grammar: Some(GrammarFiles {
+                wasm: wasm.into(),
+                highlights: highlights.into(),
+                overlays: Box::new([OverlayFiles {
+                    tag: LanguageTag::new("markdown_inline"),
+                    wasm: inline_wasm.into(),
+                    highlights: inline_highlights.into(),
+                    on: Box::new([Box::from("inline"), Box::from("pipe_table_cell")]),
+                }]),
+            }),
+            settings: LanguageSettings::default(),
+        }
+    }
+
+    /// What the cells of row `row` of the text of `a.md` are, from the first column of the text,
+    /// once the grammars are loaded.
+    fn markdown_row(text: &str, row: u16) -> Vec<Content> {
+        let mut editor = Editor::new(Area::new(40, 6), &Config::default()).unwrap();
+        send(
+            &mut editor,
+            Input::File {
+                path: Path::new("a.md").into(),
+                bytes: text.as_bytes().into(),
+            },
+        );
+        let loaded = send(&mut editor, markdown_language());
+        (0..30)
+            .map(|col| {
+                loaded[0]
+                    .get(CellPosition::new(GUTTER + col, row))
+                    .style
+                    .content
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_inline_parts_of_markdown_are_colored_by_the_inline_grammar() {
+        let row = markdown_row("some *text* and **bold**\n", 0);
+
+        assert_eq!(row[5], Content::Text(Highlight::Punctuation), "the first *");
+        assert_eq!(row[6], Content::Text(Highlight::Emphasis), "the t of text");
+        assert_eq!(row[18], Content::Text(Highlight::Strong), "the b of bold");
+        assert_eq!(row[0], Content::Plain, "the words around them stay plain");
+    }
+
+    #[test]
+    fn a_heading_has_the_colors_of_both_grammars() {
+        let row = markdown_row("# a *b*\n", 0);
+
+        assert_eq!(
+            row[2],
+            Content::Text(Highlight::Heading),
+            "the a, from the block grammar"
+        );
+        assert_eq!(
+            row[5],
+            Content::Text(Highlight::Emphasis),
+            "the b, from the inline grammar, over the heading's"
+        );
+    }
+
+    #[test]
+    fn the_text_of_a_code_block_is_not_inline_markdown() {
+        let row = markdown_row("```\n*not*\n```\n", 1);
+
+        assert_eq!(
+            row[1],
+            Content::Text(Highlight::Raw),
+            "the n of not is raw text, and no emphasis"
+        );
+    }
+
+    #[test]
+    fn an_emphasis_does_not_reach_from_one_paragraph_into_the_next() {
+        let row = markdown_row("a *b\n\nc* d\n", 0);
+        let next = markdown_row("a *b\n\nc* d\n", 2);
+
+        assert_eq!(
+            row[3],
+            Content::Plain,
+            "the b is no emphasis, as nothing closes it"
+        );
+        assert_eq!(
+            next[0],
+            Content::Plain,
+            "nor is the c, as nothing opened it"
+        );
+    }
+
+    #[test]
+    fn the_cells_of_a_table_are_inline_markdown() {
+        let row = markdown_row("| a | *b* |\n| - | - |\n| c | d |\n", 0);
+
+        assert_eq!(
+            row[7],
+            Content::Text(Highlight::Emphasis),
+            "the b in the second cell"
+        );
+    }
+
+    #[test]
+    fn a_quote_marker_is_not_part_of_the_inline_text() {
+        let row = markdown_row("> a\n> *b*\n", 1);
+
+        assert_eq!(
+            row[3],
+            Content::Text(Highlight::Emphasis),
+            "the b, on the second line of the quote"
+        );
     }
 
     #[test]

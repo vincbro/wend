@@ -14,10 +14,10 @@ just run FILE    # runs wend from source, opening FILE
 just check       # what CI runs: fmt, clippy, docs, tests, dependencies
 just check-full  # the same, with the property tests run for 40000 cases
 just theme NAME  # a new built-in theme: a copy of themes/default.toml to edit
-just grammars    # builds the Rust grammar the tests, the benches and highlighting read
+just grammars    # builds the Rust and Markdown grammars the tests, the benches and highlighting read
 ```
 
-The tests and the benches highlight with a real grammar, which isn't in the repository: `just grammars` runs `wend grammar build rust`, which fetches tree-sitter-rust at the commit `config/default.toml` pins and builds it into the cache (`~/.cache/wend/grammars`), and `just test`, `just check` and the bench recipes call it first. It needs `git` and the [tree-sitter CLI](https://tree-sitter.github.io/tree-sitter/) of the version wend links (0.27).
+The tests and the benches highlight with real grammars, which aren't in the repository: `just grammars` runs `wend grammar build rust markdown markdown_inline`, which fetches tree-sitter-rust and tree-sitter-markdown at the commits `config/default.toml` pins and builds them into the cache (`~/.cache/wend/grammars`), and `just test`, `just check` and the bench recipes call it first. It needs `git` and the [tree-sitter CLI](https://tree-sitter.github.io/tree-sitter/) of the version wend links (0.27).
 
 Run `just` on its own to list every recipe.
 

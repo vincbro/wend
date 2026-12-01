@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 54522bfa4ac9b87c42e8c70957e650992b20261c653e3312d3ee4117d0f7f764 # shrinks to initial = "🦀a\r\n\r\na", calls = [SetLanguage(Some("rust")), Edit { at: 1222937896348137105, len: 12173302804420448457, text: "\"fn a() {}\"" }, Edit { at: 4172981228207959838, len: 0, text: "\"" }, Edit { at: 2535205953524115330, len: 17599613768026519139, text: "let s = \"x\";" }, Attach, Reparse, Edit { at: 8140427560051937515, len: 4815191688894051932, text: "a\r\n🦀" }]

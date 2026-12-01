@@ -429,7 +429,7 @@ mod tests {
         let (wasm, highlights) =
             test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let newer = loader
-            .load(LanguageTag::new("rust"), &wasm, &highlights)
+            .load(LanguageTag::new("rust"), &wasm, &highlights, &[])
             .unwrap();
 
         buffer.attach(&newer);

@@ -8,7 +8,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
+    fs, iter,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     str::FromStr,
@@ -20,11 +20,22 @@ use anyhow::Context;
 use serde::{Deserialize, de::IntoDeserializer};
 use wend_core::{
     config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable},
-    input::{Failure, GrammarFiles, Input},
+    input::{Failure, GrammarFiles, Input, OverlayFiles},
     syntax::LanguageTag,
 };
 
 use crate::resolve::resolve;
+
+/// A grammar that parses parts of the text of a language, such as the inline parts of Markdown.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Overlay {
+    /// The name of a grammar in `[grammars]`.
+    grammar: Box<str>,
+    /// The kinds of node of the language's own grammar that it parses, each as a text of its own
+    /// and without its named children.
+    on: Box<[Box<str>]>,
+}
 
 /// What a `[languages.<tag>]` table says that the core doesn't read.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -35,6 +46,9 @@ struct Entry {
     endings: Vec<Box<str>>,
     /// The grammar it is highlighted with, the language's own name when there is none.
     grammar: Option<Resolvable<String>>,
+    /// The grammars that parse parts of its text, which go over the colors of its own.
+    #[serde(default)]
+    overlays: Box<[Overlay]>,
     max_width: Option<Resolvable<u64>>,
     tab_width: Option<Resolvable<u64>>,
 }
@@ -70,6 +84,7 @@ impl Languages {
                     .context("a `[languages.<name>]` table is wrong")?
             }
         };
+        check_overlays(&entries, &grammars)?;
         Ok(Self {
             entries: Arc::new(entries),
             grammars: Arc::new(grammars),
@@ -77,17 +92,22 @@ impl Languages {
         })
     }
 
-    /// The grammar each language uses, as the tool that builds them needs to know it: the name
-    /// it resolves to, or why that can't be worked out. A command runs with no file.
+    /// The grammars each language uses, as the tool that builds them needs to know it: the name
+    /// it resolves to, or why that can't be worked out, and then the grammars that overlay it. A
+    /// command runs with no file.
     pub(crate) fn grammar_names(&self) -> Vec<(String, Result<String, String>)> {
         self.entries
             .iter()
-            .map(|(tag, entry)| {
+            .flat_map(|(tag, entry)| {
                 let name = match &entry.grammar {
                     Some(setting) => resolve(setting, None),
                     None => Ok(tag.clone()),
                 };
-                (tag.clone(), name)
+                let overlays = entry
+                    .overlays
+                    .iter()
+                    .map(|overlay| (tag.clone(), Ok(overlay.grammar.to_string())));
+                iter::once((tag.clone(), name)).chain(overlays)
             })
             .collect()
     }
@@ -113,8 +133,12 @@ impl Languages {
             "grammar",
             &mut warnings,
         );
-        let grammar =
-            entry.and_then(|_| self.grammar_of(tag, named.as_deref(), path, &mut warnings));
+        let grammar = entry
+            .and_then(|_| self.grammar_of(tag, named.as_deref(), path, &mut warnings))
+            .map(|mut files| {
+                files.overlays = self.overlays_of(entry, path, &mut warnings);
+                files
+            });
         let settings = LanguageSettings {
             max_width: setting(
                 entry.and_then(|entry| entry.max_width.as_ref()),
@@ -156,26 +180,60 @@ impl Languages {
         warnings: &mut Vec<String>,
     ) -> Option<GrammarFiles> {
         let name = named.unwrap_or(tag.as_str());
-        let loaded = self
-            .grammars
-            .get(name)
-            .map(|grammar| self.load(name, grammar, path));
-        match loaded {
-            Some(Ok(files)) => Some(files),
-            Some(Err(Unavailable::Broken(reason))) => {
+        let Some(grammar) = self.grammars.get(name) else {
+            if named.is_some() {
+                warnings.push(format!("the config has no grammar called `{name}`"));
+            }
+            return None;
+        };
+        self.files_of(name, grammar, path, warnings)
+    }
+
+    /// The files of the grammars that overlay the language of `entry`, leaving out one that
+    /// can't be had and saying why.
+    fn overlays_of(
+        &self,
+        entry: Option<&Entry>,
+        path: &Path,
+        warnings: &mut Vec<String>,
+    ) -> Box<[OverlayFiles]> {
+        let overlays = entry.map_or(&[][..], |entry| &entry.overlays);
+        overlays
+            .iter()
+            .filter_map(|overlay| {
+                let name = &overlay.grammar;
+                // `new` checked that the config has it
+                let grammar = self.grammars.get(name)?;
+                let files = self.files_of(name, grammar, path, warnings)?;
+                Some(OverlayFiles {
+                    tag: LanguageTag::new(name),
+                    wasm: files.wasm,
+                    highlights: files.highlights,
+                    on: overlay.on.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// The files of the grammar `name`, which is in the config. One that hasn't been built, or
+    /// can't be read, is a warning.
+    fn files_of(
+        &self,
+        name: &str,
+        grammar: &Grammar,
+        path: &Path,
+        warnings: &mut Vec<String>,
+    ) -> Option<GrammarFiles> {
+        match self.load(name, grammar, path) {
+            Ok(files) => Some(files),
+            Err(Unavailable::Broken(reason)) => {
                 warnings.push(reason);
                 None
             }
-            Some(Err(Unavailable::NotBuilt)) => {
+            Err(Unavailable::NotBuilt) => {
                 warnings.push(format!(
                     "the `{name}` grammar isn't built, run `wend grammar build {name}`"
                 ));
-                None
-            }
-            None => {
-                if named.is_some() {
-                    warnings.push(format!("the config has no grammar called `{name}`"));
-                }
                 None
             }
         }
@@ -238,8 +296,28 @@ impl Languages {
         Ok(GrammarFiles {
             wasm: read(&wasm_path)?,
             highlights: read(&directory.join("highlights.scm"))?,
+            overlays: Box::default(),
         })
     }
+}
+
+/// Says which overlay of which language names a grammar that `grammars` doesn't have, or parses
+/// no kind of node, since either is a mistake in the config that would show as no colors.
+fn check_overlays(entries: &BTreeMap<String, Entry>, grammars: &Grammars) -> anyhow::Result<()> {
+    for (tag, entry) in entries {
+        for overlay in &entry.overlays {
+            let name = &overlay.grammar;
+            anyhow::ensure!(
+                grammars.get(name).is_some(),
+                "the language `{tag}` overlays the grammar `{name}`, which the config doesn't have"
+            );
+            anyhow::ensure!(
+                !overlay.on.is_empty(),
+                "the overlay `{name}` of the language `{tag}` says no kind of node to parse in `on`"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Why a grammar can't be given to the editor.
@@ -379,6 +457,109 @@ mod tests {
             warnings(&inputs),
             ["the `python` grammar isn't built, run `wend grammar build python`"]
         );
+    }
+
+    /// Python with an overlay of the grammar `inner`, over the nodes called `string`.
+    const OVERLAID: &str = "[languages.python]\nendings = [\".py\"]\noverlays = [{ grammar = \"inner\", on = [\"string\"] }]\n\
+         [grammars.python.git]\nurl = \"https://x/python\"\nrev = \"abc123\"\nbuild = \"make\"\nwasm = \"x.wasm\"\nhighlights = \"h.scm\"\n\
+         [grammars.inner]\ninherits = \"python\"\n[grammars.inner.git]\nrev = \"def456\"\n";
+
+    #[test]
+    fn the_grammars_that_overlay_a_language_are_read_from_the_cache_with_it() {
+        let cache = Folder::new("overlaid");
+        built(&cache.0, "python", "abc123", b"wasm");
+        built(&cache.0, "inner", "def456", b"inner wasm");
+
+        let inputs = asked_with(
+            &languages(OVERLAID, Some(cache.0.clone())),
+            "python",
+            Path::new("a.py"),
+        );
+
+        let overlays = &files_of(&inputs).overlays;
+        assert_eq!(overlays.len(), 1);
+        assert_eq!(overlays[0].tag.as_str(), "inner");
+        assert_eq!(&*overlays[0].wasm, b"inner wasm");
+        assert_eq!(&*overlays[0].on, [Box::<str>::from("string")]);
+        assert_eq!(inputs.len(), 1, "nothing to warn about");
+    }
+
+    #[test]
+    fn an_overlay_that_isnt_built_is_a_warning_and_the_language_loads_without_it() {
+        let cache = Folder::new("overlay-not-built");
+        built(&cache.0, "python", "abc123", b"wasm");
+
+        let inputs = asked_with(
+            &languages(OVERLAID, Some(cache.0.clone())),
+            "python",
+            Path::new("a.py"),
+        );
+
+        assert_eq!(
+            &*files_of(&inputs).wasm,
+            b"wasm",
+            "its own grammar is there"
+        );
+        assert!(files_of(&inputs).overlays.is_empty());
+        assert_eq!(
+            warnings(&inputs),
+            ["the `inner` grammar isn't built, run `wend grammar build inner`"]
+        );
+    }
+
+    #[test]
+    fn an_overlay_is_not_used_when_the_language_has_no_grammar_built() {
+        let cache = Folder::new("overlay-no-root");
+        built(&cache.0, "inner", "def456", b"inner wasm");
+
+        let inputs = asked_with(
+            &languages(OVERLAID, Some(cache.0.clone())),
+            "python",
+            Path::new("a.py"),
+        );
+
+        assert!(
+            matches!(&inputs[0], Input::Language { grammar: None, .. }),
+            "an overlay needs the grammar it overlays"
+        );
+    }
+
+    #[test]
+    fn an_overlay_of_a_grammar_the_config_doesnt_have_is_an_error() {
+        let text = "[languages.python]\nendings = [\".py\"]\noverlays = [{ grammar = \"nowhere\", on = [\"string\"] }]\n";
+        let grammars = Config::parse(text).unwrap().grammars;
+
+        let error = Languages::new(text, grammars, None).unwrap_err();
+
+        assert!(
+            error.to_string().contains("`nowhere`"),
+            "it names the grammar: {error}"
+        );
+    }
+
+    #[test]
+    fn an_overlay_that_parses_no_kind_of_node_is_an_error() {
+        let text = OVERLAID.replace("on = [\"string\"]", "on = []");
+        let grammars = Config::parse(&text).unwrap().grammars;
+
+        let error = Languages::new(&text, grammars, None).unwrap_err();
+
+        assert!(
+            error.to_string().contains("`on`"),
+            "it says what is missing: {error}"
+        );
+    }
+
+    #[test]
+    fn the_grammars_to_build_for_a_language_include_the_ones_that_overlay_it() {
+        let names: Vec<_> = languages(OVERLAID, None)
+            .grammar_names()
+            .into_iter()
+            .filter(|(tag, _)| tag == "python")
+            .map(|(_, name)| name.unwrap())
+            .collect();
+
+        assert_eq!(names, ["python", "inner"]);
     }
 
     /// Puts a grammar called `name` in `cache` under `folder`, so a language that names it finds
