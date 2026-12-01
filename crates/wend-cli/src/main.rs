@@ -113,9 +113,16 @@ fn edit(file: Option<String>) -> Result<()> {
     }
 
     let editor_thread = thread::spawn(move || -> Result<()> {
-        for input in input_rx {
+        // The inputs waiting, kept between batches so it only grows when a burst is bigger
+        // than any before
+        let mut batch = Vec::new();
+        // Blocks for the first input, and takes whatever else has come in while the last
+        // batch was applied, so a burst costs one frame
+        while let Ok(first) = input_rx.recv() {
+            batch.push(first);
+            batch.extend(input_rx.try_iter());
             // A failed input is the editor's to say in its status bar, it never ends it
-            editor.apply(input);
+            editor.apply_batch(&mut batch);
             for output in editor.drain_outputs() {
                 output_tx.send(output).context("the screen stopped")?;
             }

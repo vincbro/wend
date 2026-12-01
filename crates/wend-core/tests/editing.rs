@@ -41,17 +41,22 @@ fn last_frame(outputs: Vec<Output>) -> Frame {
         .expect("every input is answered with a frame, because they are all handed back")
 }
 
+/// The key press `c` stands for, `\u{1b}` being escape and `\n` enter.
+fn key_input(c: char) -> Input {
+    let code = match c {
+        '\u{1b}' => KeyCode::Esc,
+        '\n' => KeyCode::Enter,
+        _ => KeyCode::Char(c),
+    };
+    Input::Key(Key::new(code))
+}
+
 /// Presses `keys` one after another, `\u{1b}` being escape and `\n` enter, and returns the
 /// last frame the editor drew.
 fn press(editor: &mut Editor, keys: &str) -> Frame {
     let mut frame = None;
     for c in keys.chars() {
-        let code = match c {
-            '\u{1b}' => KeyCode::Esc,
-            '\n' => KeyCode::Enter,
-            _ => KeyCode::Char(c),
-        };
-        frame = Some(last_frame(exchange(editor, Input::Key(Key::new(code)))));
+        frame = Some(last_frame(exchange(editor, key_input(c))));
     }
     frame.expect("there is at least one key to press")
 }
@@ -125,6 +130,45 @@ mod tests {
             Some(CellPosition::new(GUTTER + 1, 1)),
             "on the h of three"
         );
+    }
+
+    /// Every row of `frame` as text, with the cursor, which is all a user can tell apart.
+    fn screen(frame: &Frame, rows: u16) -> (Vec<String>, Option<CellPosition>) {
+        let text = (0..rows).map(|row| row_text(frame, row)).collect();
+        (text, frame.cursor())
+    }
+
+    #[test]
+    fn a_batch_of_keys_leaves_what_the_same_keys_one_by_one_do() {
+        // Edits, motions, mode changes and a line break, in a text that scrolls
+        let keys = "ihello \u{1b}wdwjjxo\u{1b}kkAend\u{1b}ggGbbcwtext\u{1b}u";
+        let text = "one two\nthree four\nfive six\nseven eight\nnine ten";
+        let mut one_by_one = editor(text, 20, 3);
+        let expected = screen(&press(&mut one_by_one, keys), 3);
+
+        let mut batched = editor(text, 20, 3);
+        let mut inputs: Vec<Input> = keys.chars().map(key_input).collect();
+        batched.apply_batch(&mut inputs);
+        assert!(
+            inputs.is_empty(),
+            "the batch is taken, so it can be filled again"
+        );
+        let outputs: Vec<Output> = batched.drain_outputs().collect();
+        let frames = outputs
+            .iter()
+            .filter(|output| matches!(output, Output::Frame(_)))
+            .count();
+
+        assert_eq!(frames, 1, "a batch makes one frame");
+        assert_eq!(screen(&last_frame(outputs), 3), expected);
+    }
+
+    #[test]
+    fn an_empty_batch_draws_nothing() {
+        let mut editor = editor("abc", 20, 3);
+        editor.apply_batch(&mut Vec::new());
+
+        assert_eq!(editor.drain_outputs().count(), 0);
     }
 
     #[test]

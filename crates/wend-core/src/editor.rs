@@ -81,12 +81,32 @@ impl Editor {
     /// An input that fails is not an error of this call: the editor says so in the status bar
     /// and goes on, so a frontend can't end the editor with one.
     pub fn apply(&mut self, input: Input) {
+        self.apply_one(input);
+        self.draw_if_stale();
+    }
+
+    /// Applies every input waiting in `inputs`, in order, and empties it, so the buffer is
+    /// the frontend's to fill again. The text is parsed and a frame drawn once for the whole
+    /// batch, and what the editor says comes out in the order the inputs came in, ahead of the
+    /// frame. The editor ends up as it does when the same inputs are applied one by one.
+    pub fn apply_batch(&mut self, inputs: &mut Vec<Input>) {
+        for input in inputs.drain(..) {
+            self.apply_one(input);
+        }
+        self.draw_if_stale();
+    }
+
+    /// Applies `input` and leaves the drawing to the caller.
+    fn apply_one(&mut self, input: Input) {
         let changed = !matches!(input, Input::Drawn(_));
         if let Err(error) = self.try_apply(input) {
             self.fail(&error);
         }
-
         self.is_stale |= changed;
+    }
+
+    /// Draws a frame if the screen is out of date and a spare frame is in the pool.
+    fn draw_if_stale(&mut self) {
         if self.is_stale
             && let Some(mut frame) = self.frame_pool.take()
         {
@@ -106,7 +126,7 @@ impl Editor {
             self.update_frame(&mut frame);
             self.outputs.push(Output::Frame(frame));
         }
-        // Checked whether or not the input worked, a failure leaves the editor consistent too
+        // Checked whether or not the inputs worked, a failure leaves the editor consistent too
         self.check_invariants();
     }
 
