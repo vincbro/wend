@@ -93,8 +93,15 @@ impl Editor {
             // Cleared first, so the editor is never out of date with a frame in hand
             self.is_stale = false;
             // Parsed only when a frame is drawn, so a batch of inputs costs one parse
-            if let Err(error) = self.workspace.reparse(&mut self.scratch) {
-                self.fail(&Error::TextBox(error));
+            match self
+                .workspace
+                .reparse(&mut self.scratch, &self.config.languages)
+            {
+                Ok(wanted) => {
+                    let grammars = wanted.into_iter().map(|tag| Output::Grammar { tag });
+                    self.outputs.extend(grammars);
+                }
+                Err(error) => self.fail(&Error::TextBox(error)),
             }
             self.update_frame(&mut frame);
             self.outputs.push(Output::Frame(frame));
@@ -133,6 +140,11 @@ impl Editor {
                     self.workspace
                         .load_language(&mut self.scratch, tag, grammar, settings)
                 {
+                    self.fail(&Error::Syntax(error));
+                }
+            }
+            Input::Grammar { tag, grammar } => {
+                if let Err(error) = self.workspace.load_grammar(tag, grammar) {
                     self.fail(&Error::Syntax(error));
                 }
             }

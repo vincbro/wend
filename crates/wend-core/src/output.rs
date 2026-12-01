@@ -27,6 +27,12 @@ pub enum Output {
         tag: LanguageTag,
         path: Box<Path>,
     },
+    /// Asks for the grammar of the language `tag`, which text in another file is written in, such
+    /// as a fenced block of Markdown. It answers with `Input::Grammar`, and nothing else is asked
+    /// of it: no file, so no widths.
+    Grammar {
+        tag: LanguageTag,
+    },
     /// Asks the frontend to find what matches `query` of the kind `kind`, which it answers with
     /// `Input::SearchResults` carrying the same `id`. The editor counts the searches, and drops
     /// an answer to one that a newer search has replaced.

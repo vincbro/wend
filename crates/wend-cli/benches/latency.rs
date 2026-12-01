@@ -155,6 +155,7 @@ impl Session {
                         grammar: Some(GrammarFiles {
                             wasm: wasm.into(),
                             highlights: highlights.into(),
+                            injections: Box::default(),
                             overlays: Box::default(),
                         }),
                         settings: LanguageSettings::default(),
@@ -162,6 +163,7 @@ impl Session {
                 }
                 Output::Write { .. }
                 | Output::Read { .. }
+                | Output::Grammar { .. }
                 | Output::Search { .. }
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }

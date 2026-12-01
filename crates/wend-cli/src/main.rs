@@ -178,6 +178,7 @@ fn edit(file: Option<String>) -> Result<()> {
                 input_tx.send(read(path)).context("the editor stopped")?;
             }
             output::Output::Language { tag, path } => languages.ask(tag, &path, &input_tx),
+            output::Output::Grammar { tag } => languages.ask_grammar(tag, &input_tx),
         }
     }
 

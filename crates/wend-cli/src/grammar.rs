@@ -243,11 +243,12 @@ impl Tool<'_> {
     fn build_one(&self, name: &str, grammar: &Grammar, force: bool) -> Result<()> {
         let place = Self::place(name, grammar)?;
         let destination = self.cache.join(name).join(&place.folder);
-        if place.mode == Mode::Git && !force && is_built(&destination) {
+        let built = is_built(&destination, has_injections(grammar, place.mode));
+        if place.mode == Mode::Git && !force && built {
             say(&format!("{name}: already built at {}", place.folder));
             return Ok(());
         }
-        let (wasm, highlights) = match place.mode {
+        let artifacts = match place.mode {
             Mode::Git => {
                 let git = grammar
                     .git
@@ -276,15 +277,15 @@ impl Tool<'_> {
             }
         };
         say(&format!("{name}: checking the grammar"));
-        check(name, &wasm, &highlights)?;
-        install(&destination, &wasm, &highlights)?;
+        check(name, &artifacts)?;
+        install(&destination, &artifacts)?;
         say(&format!("{name}: built into {}", destination.display()));
         Ok(())
     }
 
-    /// Runs the build of `build` in `root` if it has one, and reads the wasm and the highlights it
-    /// leaves there, the highlights joined in the order listed.
-    fn produce(&self, name: &str, root: &Path, build: &Build) -> Result<(Vec<u8>, Vec<u8>)> {
+    /// Runs the build of `build` in `root` if it has one, and reads the wasm and the queries it
+    /// leaves there, each joined in the order listed.
+    fn produce(&self, name: &str, root: &Path, build: &Build) -> Result<Artifacts> {
         if let Some(command) = &build.command {
             say(&format!("{name}: building in {}", root.display()));
             let status = Command::new("sh")
@@ -299,15 +300,23 @@ impl Tool<'_> {
         }
         let wasm = resolve(&build.wasm, None).map_err(|reason| anyhow!("wasm: {reason}"))?;
         let wasm = read(&locate(Some(root), &wasm))?;
-        Ok((wasm, self.join(Some(root), &build.highlights)?))
+        Ok(Artifacts {
+            wasm: wasm.into(),
+            highlights: self.join(Some(root), &build.highlights)?.into(),
+            injections: join_files(Some(root), &build.injections)?.into(),
+        })
     }
 
-    /// Reads the wasm and the highlights of files that are built, relative to the config folder.
-    fn copy_files(&self, files: &Files) -> Result<(Vec<u8>, Vec<u8>)> {
+    /// Reads the wasm and the queries of files that are built, relative to the config folder.
+    fn copy_files(&self, files: &Files) -> Result<Artifacts> {
         let base = self.base.as_deref();
         let wasm = resolve(&files.wasm, None).map_err(|reason| anyhow!("wasm: {reason}"))?;
         let wasm = read(&locate(base, &wasm))?;
-        Ok((wasm, self.join(base, &files.highlights)?))
+        Ok(Artifacts {
+            wasm: wasm.into(),
+            highlights: self.join(base, &files.highlights)?.into(),
+            injections: join_files(base, &files.injections)?.into(),
+        })
     }
 
     /// The parts of the highlights one after another, a line break after each: a file is read
@@ -377,7 +386,10 @@ impl Tool<'_> {
         for (name, grammar) in self.config.grammars.iter() {
             let line = match Self::place(name, grammar) {
                 Ok(place) => {
-                    let built = is_built(&self.cache.join(name).join(&place.folder));
+                    let built = is_built(
+                        &self.cache.join(name).join(&place.folder),
+                        has_injections(grammar, place.mode),
+                    );
                     let mode = match place.mode {
                         Mode::Git => "git",
                         Mode::Source => "source",
@@ -450,9 +462,40 @@ fn no_table(name: &str, mode: &str) -> String {
     format!("the grammar `{name}` has no `{mode}` table")
 }
 
-/// Whether `directory` holds a grammar that was built.
-fn is_built(directory: &Path) -> bool {
-    directory.join("grammar.wasm").is_file() && directory.join("highlights.scm").is_file()
+/// Whether `directory` holds a grammar that was built, with the injections file that every build
+/// since they exist writes, even an empty one, so that an older build is built again. A grammar
+/// that names injections in the config has them in it: a build from before the config said so
+/// left the file empty.
+fn is_built(directory: &Path, has_injections: bool) -> bool {
+    let files = ["grammar.wasm", "highlights.scm", "injections.scm"];
+    let injections = directory.join("injections.scm");
+    files.iter().all(|file| directory.join(file).is_file())
+        && (!has_injections || fs::metadata(injections).is_ok_and(|file| file.len() > 0))
+}
+
+/// Whether the table of `grammar` for `mode` names files of injections.
+fn has_injections(grammar: &Grammar, mode: Mode) -> bool {
+    grammar
+        .injections(mode)
+        .is_some_and(|files| !files.is_empty())
+}
+
+/// What a build leaves: the compiled grammar and the text of each of its queries.
+struct Artifacts {
+    wasm: Box<[u8]>,
+    highlights: Box<[u8]>,
+    /// Empty for a grammar with no injections.
+    injections: Box<[u8]>,
+}
+
+/// The files of a query one after another, a line break after each, read from where `base` says.
+fn join_files(base: Option<&Path>, files: &[Box<str>]) -> Result<Vec<u8>> {
+    let mut joined = vec![];
+    for file in files {
+        joined.extend_from_slice(&read(&locate(base, file))?);
+        joined.push(b'\n');
+    }
+    Ok(joined)
 }
 
 fn read(path: &Path) -> Result<Vec<u8>> {
@@ -472,25 +515,32 @@ fn locate(base: Option<&Path>, path: &str) -> PathBuf {
     }
 }
 
-/// Tries the grammar: the wasm has to load, and the highlights have to compile against it.
-fn check(name: &str, wasm: &[u8], highlights: &[u8]) -> Result<()> {
+/// Tries the grammar: the wasm has to load, and the queries have to compile against it.
+fn check(name: &str, artifacts: &Artifacts) -> Result<()> {
     let mut loader = Loader::new().context("cannot start the tree-sitter loader")?;
     loader
-        .load(LanguageTag::new(name), wasm, highlights, &[])
+        .load(
+            LanguageTag::new(name),
+            &artifacts.wasm,
+            &artifacts.highlights,
+            &artifacts.injections,
+            &[],
+        )
         .map(drop)
         .context("the grammar does not load, so it is not put in the cache")
 }
 
 /// Puts the grammar in `destination` in one step: written beside it first, then moved into
 /// place, so a failure never leaves a half built grammar for the editor to find.
-fn install(destination: &Path, wasm: &[u8], highlights: &[u8]) -> Result<()> {
+fn install(destination: &Path, artifacts: &Artifacts) -> Result<()> {
     let parent = destination.parent().context("a grammar has a folder")?;
     fs::create_dir_all(parent).with_context(|| format!("cannot make {}", parent.display()))?;
     let temporary = parent.join(format!(".building-{}", process::id()));
     remove(&temporary)?;
     fs::create_dir_all(&temporary)?;
-    fs::write(temporary.join("grammar.wasm"), wasm)?;
-    fs::write(temporary.join("highlights.scm"), highlights)?;
+    fs::write(temporary.join("grammar.wasm"), &artifacts.wasm)?;
+    fs::write(temporary.join("highlights.scm"), &artifacts.highlights)?;
+    fs::write(temporary.join("injections.scm"), &artifacts.injections)?;
     remove(destination)?;
     fs::rename(&temporary, destination)
         .with_context(|| format!("cannot move the grammar to {}", destination.display()))
@@ -662,6 +712,64 @@ mod tests {
     }
 
     #[test]
+    fn the_injections_of_a_grammar_are_joined_and_put_in_the_cache_with_it() {
+        let home = Folder::new("injections");
+        let folder = folder_with_wasm(&home, "(identifier) @variable");
+        fs::write(
+            folder.join("i.scm"),
+            "((string_content) @injection.content (#set! injection.language \"x\"))",
+        )
+        .unwrap();
+        let config = format!(
+            "{}injections = [\"i.scm\", \"i.scm\"]\n",
+            source_config(&folder, "cp rust.wasm out.wasm")
+        );
+
+        built(&config, &home, build_all).unwrap();
+
+        let injections = fs::read(home.path("cache/rust/local/injections.scm")).unwrap();
+        let query = "((string_content) @injection.content (#set! injection.language \"x\"))";
+        assert_eq!(
+            String::from_utf8(injections).unwrap(),
+            format!("{query}\n{query}\n"),
+            "the files are joined in the order listed, a line break after each"
+        );
+    }
+
+    #[test]
+    fn a_grammar_with_no_injections_has_an_empty_file_of_them() {
+        let home = Folder::new("no-injections");
+        let folder = folder_with_wasm(&home, "(identifier) @variable");
+        let config = source_config(&folder, "cp rust.wasm out.wasm");
+
+        built(&config, &home, build_all).unwrap();
+
+        let done = home.path("cache/rust/local");
+        assert_eq!(fs::read(done.join("injections.scm")).unwrap(), b"");
+        assert!(is_built(&done, false), "nothing is missing");
+        assert!(
+            !is_built(&done, true),
+            "but the config says it has injections, so a build that left none is out of date"
+        );
+    }
+
+    #[test]
+    fn an_injections_query_that_names_no_content_is_an_error_that_leaves_the_cache_alone() {
+        let home = Folder::new("bad-injections");
+        let folder = folder_with_wasm(&home, "(identifier) @variable");
+        fs::write(folder.join("i.scm"), "(string_content) @other").unwrap();
+        let config = format!(
+            "{}injections = \"i.scm\"\n",
+            source_config(&folder, "cp rust.wasm out.wasm")
+        );
+
+        let result = built(&config, &home, build_all);
+
+        assert!(result.is_err(), "it finds nothing to parse");
+        assert!(!home.path("cache/rust/local").exists());
+    }
+
+    #[test]
     fn a_query_that_does_not_fit_the_grammar_is_an_error_that_leaves_the_cache_alone() {
         let home = Folder::new("bad-query");
         let folder = folder_with_wasm(&home, "(no_such_node) @variable");
@@ -750,7 +858,7 @@ mod tests {
         built(&config, &home, build_all).unwrap();
 
         let done = home.path(&format!("cache/rust/{commit}"));
-        assert!(is_built(&done), "it is under the commit");
+        assert!(is_built(&done, false), "it is under the commit");
         assert!(
             home.path(&format!("sources/rust/{commit}/rust.wasm"))
                 .exists()
@@ -808,7 +916,7 @@ mod tests {
             "the other grammar's highlights, then its own"
         );
         assert!(
-            is_built(&home.path("cache/base/local")),
+            is_built(&home.path("cache/base/local"), false),
             "base was built first, though only derived was named"
         );
     }
@@ -845,7 +953,7 @@ mod tests {
 
         assert!(error.contains("2 could not be built"), "{error}");
         assert!(
-            !is_built(&home.path("cache/derived/local")),
+            !is_built(&home.path("cache/derived/local"), false),
             "nothing is built on a failure"
         );
     }

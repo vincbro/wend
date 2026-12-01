@@ -49,6 +49,9 @@ pub struct Build {
     pub wasm: Resolvable<String>,
     /// The parts of the highlights, joined in this order.
     pub highlights: Box<[Part]>,
+    /// The query files of the injections, joined in this order, none for a grammar with no
+    /// injections. They name the text of the grammar that another language is written in.
+    pub injections: Box<[Box<str>]>,
 }
 
 /// A git repository, which is fetched and built.
@@ -73,6 +76,8 @@ pub struct Files {
     pub wasm: Resolvable<String>,
     /// The parts of the highlights, joined in this order.
     pub highlights: Box<[Part]>,
+    /// The query files of the injections, joined in this order.
+    pub injections: Box<[Box<str>]>,
 }
 
 /// A tree-sitter grammar the config names. It can have a table for each way of getting it, which
@@ -104,6 +109,8 @@ struct RawGit {
     build: Box<str>,
     wasm: Resolvable<String>,
     highlights: Highlights,
+    #[serde(default)]
+    injections: Option<Highlights>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -113,6 +120,8 @@ struct RawSource {
     build: Box<str>,
     wasm: Resolvable<String>,
     highlights: Highlights,
+    #[serde(default)]
+    injections: Option<Highlights>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,6 +129,8 @@ struct RawSource {
 struct RawFiles {
     wasm: Option<Resolvable<String>>,
     highlights: Option<Highlights>,
+    #[serde(default)]
+    injections: Option<Highlights>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -225,6 +236,17 @@ impl Grammar {
         }
     }
 
+    /// The query files of the injections of the table this grammar has for `mode`, none when it
+    /// has no such table.
+    #[must_use]
+    pub fn injections(&self, mode: Mode) -> Option<&[Box<str>]> {
+        match mode {
+            Mode::Git => self.git.as_ref().map(|git| &*git.build.injections),
+            Mode::Source => self.source.as_ref().map(|source| &*source.build.injections),
+            Mode::Path => self.path.as_ref().map(|path| &*path.injections),
+        }
+    }
+
     /// The grammars the highlights of any of its tables name.
     fn references(&self) -> impl Iterator<Item = &str> {
         [Mode::Git, Mode::Source, Mode::Path]
@@ -264,14 +286,20 @@ fn git_of(name: &str, git: RawGit) -> Result<Git> {
     Ok(Git {
         url: git.url,
         revision: git.revision,
-        build: build(name, git.build, git.wasm, git.highlights)?,
+        build: build(name, git.build, git.wasm, git.highlights, git.injections)?,
     })
 }
 
 fn source_of(name: &str, source: RawSource) -> Result<Source> {
     Ok(Source {
         directory: source.directory,
-        build: build(name, source.build, source.wasm, source.highlights)?,
+        build: build(
+            name,
+            source.build,
+            source.wasm,
+            source.highlights,
+            source.injections,
+        )?,
     })
 }
 
@@ -323,11 +351,13 @@ fn build(
     command: Box<str>,
     wasm: Resolvable<String>,
     highlights: Highlights,
+    injections: Option<Highlights>,
 ) -> Result<Build> {
     Ok(Build {
         command: Some(command).filter(|command| !command.trim().is_empty()),
         wasm,
         highlights: parts(name, highlights)?,
+        injections: query_files(injections),
     })
 }
 
@@ -340,7 +370,18 @@ fn files(name: &str, files: RawFiles) -> Result<Files> {
     Ok(Files {
         wasm: files.wasm.ok_or_else(|| missing("wasm"))?,
         highlights: parts(name, files.highlights.ok_or_else(|| missing("highlights"))?)?,
+        injections: query_files(files.injections),
     })
+}
+
+/// The files of a query that has no entry of another grammar's, such as the injections: none
+/// when the table says nothing.
+fn query_files(entries: Option<Highlights>) -> Box<[Box<str>]> {
+    match entries {
+        None => Box::default(),
+        Some(Highlights::One(entry)) => Box::new([entry]),
+        Some(Highlights::Many(entries)) => entries.into(),
+    }
 }
 
 /// Reads the entries of the highlights of the grammar `name`.
@@ -654,6 +695,56 @@ mod tests {
             &*git.build.highlights,
             [file("queries/highlights.scm")],
             "kept"
+        );
+    }
+
+    #[test]
+    fn a_grammar_has_no_injections_unless_it_says_so() {
+        let grammar = Config::default().grammars.get("rust").unwrap().clone();
+
+        assert!(grammar.git.unwrap().build.injections.is_empty());
+    }
+
+    #[test]
+    fn the_injections_are_a_file_or_a_list_and_empty_says_none() {
+        let injections = |text: &str| {
+            let path = format!("[grammars.x.path]\nwasm = \"a\"\nhighlights = \"h.scm\"\n{text}");
+            grammar_of(&path).path.unwrap().injections
+        };
+
+        assert!(injections("").is_empty(), "left out");
+        assert_eq!(&*injections("injections = \"i.scm\"\n"), ["i.scm".into()]);
+        assert_eq!(
+            &*injections("injections = [\"a.scm\", \"b.scm\"]\n"),
+            ["a.scm".into(), "b.scm".into()]
+        );
+        assert!(injections("injections = []\n").is_empty(), "a list of none");
+    }
+
+    #[test]
+    fn the_default_config_gives_markdown_and_html_their_injections() {
+        let config = Config::default();
+        let of = |name: &str| {
+            config
+                .grammars
+                .get(name)
+                .unwrap()
+                .git
+                .as_ref()
+                .unwrap()
+                .build
+                .injections
+                .clone()
+        };
+
+        assert_eq!(
+            &*of("markdown"),
+            ["tree-sitter-markdown/queries/injections.scm".into()]
+        );
+        assert_eq!(&*of("html"), ["queries/injections.scm".into()]);
+        assert!(
+            of("markdown_inline").is_empty(),
+            "the inline grammar is no host"
         );
     }
 }

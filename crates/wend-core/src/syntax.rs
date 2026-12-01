@@ -10,8 +10,12 @@ use crate::number;
 mod error;
 pub use error::{Error, Result};
 mod exports;
+#[cfg(test)]
+mod fuzz;
 mod highlight;
 pub use highlight::Highlight;
+mod injection;
+use injection::InjectedLayers;
 mod layer;
 use layer::Layer;
 mod loader;
@@ -45,6 +49,8 @@ pub struct Grammar {
     query: Query,
     /// What each of the query's captures highlights as, by capture index.
     captures: Box<[Option<Highlight>]>,
+    /// What its injections query asks for, none for a grammar with no injections.
+    injections: Option<Injections>,
     /// The grammars that parse parts of the text of this one, in the order their highlights go
     /// over it. They are loaded with it and belong to it, so a grammar of the same name that
     /// another language loads is a different value.
@@ -55,6 +61,31 @@ impl Grammar {
     #[must_use]
     pub fn tag(&self) -> &LanguageTag {
         &self.tag
+    }
+}
+
+/// The injections query of a grammar: it finds the nodes of the text that another language is
+/// written in, and what that language is called.
+struct Injections {
+    query: Query,
+    /// The capture of the node to parse, which the query always has.
+    content: u32,
+    /// The capture of the node whose text names the language. A query that says the language with
+    /// `#set! injection.language` has none.
+    language: Option<u32>,
+}
+
+impl Injections {
+    /// Turns off the patterns that say the text is written in a grammar that overlays this one,
+    /// which parses it already. Such a name is no language the editor could settle, so a pattern
+    /// of it only finds nodes for nothing, and a document has one for every paragraph.
+    fn skip_overlays(&mut self, overlays: &[OverlaySource<'_>]) {
+        for pattern in 0..self.query.pattern_count() {
+            let fixed = injection::fixed_language(&self.query, pattern);
+            if fixed.is_some_and(|name| overlays.iter().any(|source| source.tag.as_str() == name)) {
+                self.query.disable_pattern(pattern);
+            }
+        }
     }
 }
 
@@ -87,6 +118,7 @@ type Span = (Range<usize>, Highlight);
 pub(crate) struct Syntax {
     root: Layer,
     overlays: Box<[OverlayLayer]>,
+    injected: InjectedLayers,
     cursor: QueryCursor,
     /// The ranges of the node an overlay parses, kept between parses so one doesn't allocate.
     ranges: Vec<tree_sitter::Range>,
@@ -108,6 +140,7 @@ impl Syntax {
         Self {
             root: Layer::new(grammar),
             overlays,
+            injected: InjectedLayers::new(),
             cursor: QueryCursor::new(),
             ranges: vec![],
             spans: vec![],
@@ -119,6 +152,23 @@ impl Syntax {
     #[cfg(test)]
     fn root(&self) -> &Layer {
         &self.root
+    }
+
+    /// The bytes every tree of the overlays and of the injected layers was parsed over.
+    #[cfg(test)]
+    fn ranges_of_trees(&self) -> Vec<Vec<Vec<(usize, usize)>>> {
+        let mut injected: Vec<_> = self
+            .injected
+            .ready()
+            .map(|(_, trees)| trees.ranges())
+            .collect();
+        // The layers come in the order the names were found, which depends on the edits before
+        injected.sort();
+        self.overlays
+            .iter()
+            .map(|overlay| overlay.trees().ranges())
+            .chain(injected)
+            .collect()
     }
 
     /// Returns the language of the grammar this syntax parses with.
@@ -140,8 +190,9 @@ impl Syntax {
         let edit = rope::input_edit(rope, range, text);
         self.root.edit(&edit);
         for overlay in &mut self.overlays {
-            overlay.edit(&edit);
+            overlay.trees_mut().edit(&edit);
         }
+        self.injected.edit(&edit);
         self.check_invariants();
     }
 
@@ -149,8 +200,9 @@ impl Syntax {
     pub(crate) fn reset(&mut self) {
         self.root.reset();
         for overlay in &mut self.overlays {
-            overlay.reset();
+            overlay.trees_mut().reset();
         }
+        self.injected.reset();
         self.check_invariants();
     }
 
@@ -170,16 +222,20 @@ impl Syntax {
             "a layer is only up to date after a parse made a tree, and edit and reset mark it stale"
         );
         for overlay in &self.overlays {
-            overlay.check_invariants();
+            overlay.trees().check_invariants();
         }
+        self.injected.check_invariants();
     }
 
     /// Parses `rope` where a tree is stale: the grammar's own layer first, then each overlay
-    /// over the nodes of the new tree that it parses.
+    /// over the nodes of the new tree that it parses, then the layers of the languages the text
+    /// names, over the nodes its injections query finds.
     fn parse(&mut self, parser: &mut Parser, rope: &Rope) -> Result<()> {
         let Self {
             root,
             overlays,
+            injected,
+            cursor,
             ranges,
             ..
         } = self;
@@ -188,8 +244,23 @@ impl Syntax {
         for (layer, overlay) in overlays.iter_mut().zip(&root.grammar().overlays) {
             layer.parse(parser, rope, tree, &overlay.kinds, ranges)?;
         }
+        if let Some(injections) = &root.grammar().injections {
+            injected.parse(parser, rope, tree, injections, cursor, ranges)?;
+        }
         self.check_invariants();
         Ok(())
+    }
+
+    /// The names of the languages the text uses, such as the one of a fenced block, that nothing
+    /// has said what they mean yet. The injections of the grammar find them when it parses.
+    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+        self.injected.waiting()
+    }
+
+    /// Says which grammar the language `name` that the text uses is written with, none when no
+    /// language has that name. The text of it is parsed from the next parse on.
+    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+        self.injected.resolve(name, grammar);
     }
 
     /// The highlighted stretches of `rope` that touch `bytes`, in the order they start. Nothing
@@ -207,6 +278,7 @@ impl Syntax {
         let Self {
             root,
             overlays,
+            injected,
             cursor,
             spans,
             layer_spans,
@@ -220,8 +292,19 @@ impl Syntax {
         }
         for layer in overlays.iter() {
             layer_spans.clear();
-            for tree in layer.trees_touching(&bytes) {
+            for tree in layer.trees().trees_touching(&bytes) {
                 extend_highlights(layer.grammar(), tree, cursor, rope, layer_spans);
+            }
+            if layer_spans.is_empty() {
+                continue;
+            }
+            merge(spans, layer_spans, merged);
+            mem::swap(spans, merged);
+        }
+        for (grammar, trees) in injected.ready() {
+            layer_spans.clear();
+            for tree in trees.trees_touching(&bytes) {
+                extend_highlights(grammar, tree, cursor, rope, layer_spans);
             }
             if layer_spans.is_empty() {
                 continue;
@@ -280,6 +363,7 @@ impl Clone for Syntax {
         Self {
             root: self.root.clone(),
             overlays: self.overlays.clone(),
+            injected: self.injected.clone(),
             cursor: QueryCursor::new(),
             ranges: vec![],
             spans: vec![],
@@ -331,7 +415,7 @@ pub(crate) mod tests {
             test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut loader = Loader::new().unwrap();
         let grammar = loader
-            .load(LanguageTag::new("rust"), &wasm, &highlights, &[])
+            .load(LanguageTag::new("rust"), &wasm, &highlights, b"", &[])
             .unwrap();
         (loader, grammar)
     }
@@ -408,7 +492,8 @@ pub(crate) mod tests {
     }
 
     /// A loader and the Rust grammar, overlaid by Rust itself over what is inside a string, so
-    /// that the text of a string is highlighted as code as well.
+    /// that the text of a string is highlighted as code as well. Its injections say the same
+    /// text is written in the language `inner`, which a test says is Rust.
     pub(crate) fn rust_in_strings() -> (Loader, Arc<Grammar>) {
         let (wasm, highlights) =
             test_grammar::rust_grammar().expect("the grammar of the tests is built");
@@ -420,8 +505,16 @@ pub(crate) mod tests {
             highlights: &highlights,
             on: &on,
         }];
+        let injections =
+            b"((string_content) @injection.content (#set! injection.language \"inner\"))";
         let grammar = loader
-            .load(LanguageTag::new("rust"), &wasm, &highlights, &overlays)
+            .load(
+                LanguageTag::new("rust"),
+                &wasm,
+                &highlights,
+                injections,
+                &overlays,
+            )
             .unwrap();
         (loader, grammar)
     }
@@ -606,5 +699,214 @@ pub(crate) mod tests {
 
         merge(&[], &some, &mut merged);
         assert_eq!(merged, some);
+    }
+
+    /// A loader and the Rust grammar with an injections query that says the text inside a string
+    /// is written in the language `inner`.
+    fn rust_with_injections() -> (Loader, Arc<Grammar>) {
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let injections =
+            b"((string_content) @injection.content (#set! injection.language \"inner\"))";
+        let mut loader = Loader::new().unwrap();
+        let grammar = loader
+            .load(
+                LanguageTag::new("rust"),
+                &wasm,
+                &highlights,
+                injections,
+                &[],
+            )
+            .unwrap();
+        (loader, grammar)
+    }
+
+    /// Parses `rope` and says that every language the text names, which is only `inner`, is the
+    /// Rust grammar, as the editor does for a name it can resolve, until there is nothing left to
+    /// say.
+    fn settle(loader: &mut Loader, grammar: &Arc<Grammar>, rope: &Rope, syntax: &mut Syntax) {
+        loader.parse(rope, syntax).unwrap();
+        loop {
+            let waiting: Vec<String> = syntax.waiting_injections().map(str::to_owned).collect();
+            if waiting.is_empty() {
+                return;
+            }
+            for name in waiting {
+                syntax.resolve_injection(&name, Some(grammar));
+            }
+            loader.parse(rope, syntax).unwrap();
+        }
+    }
+
+    /// The syntax of `rope` with the language `inner` meaning the Rust grammar.
+    fn injected_syntax(loader: &mut Loader, grammar: &Arc<Grammar>, rope: &Rope) -> Syntax {
+        let mut syntax = Syntax::new(Arc::clone(grammar));
+        settle(loader, grammar, rope, &mut syntax);
+        syntax
+    }
+
+    fn keywords(syntax: &mut Syntax, rope: &Rope, text: &str) -> usize {
+        syntax
+            .highlights(rope, 0..text.len())
+            .filter(|(bytes, highlight)| {
+                &text[bytes.clone()] == "fn" && *highlight == Highlight::Keyword
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_language_the_text_names_waits_until_the_editor_says_what_it_is() {
+        let text = "fn a() { let s = \"fn b() {}\"; }";
+        let rope = Rope::from(text);
+        let (mut loader, grammar) = rust_with_injections();
+        let mut syntax = Syntax::new(Arc::clone(&grammar));
+
+        loader.parse(&rope, &mut syntax).unwrap();
+
+        assert_eq!(syntax.waiting_injections().collect::<Vec<_>>(), ["inner"]);
+        assert_eq!(
+            keywords(&mut syntax, &rope, text),
+            1,
+            "only the code is colored"
+        );
+
+        syntax.resolve_injection("inner", Some(&grammar));
+        loader.parse(&rope, &mut syntax).unwrap();
+
+        assert_eq!(syntax.waiting_injections().count(), 0, "it was told");
+        assert_eq!(
+            keywords(&mut syntax, &rope, text),
+            2,
+            "the fn in the string too"
+        );
+    }
+
+    #[test]
+    fn a_name_that_no_language_has_leaves_the_text_as_it_is() {
+        let text = "fn a() { let s = \"fn b() {}\"; }";
+        let rope = Rope::from(text);
+        let (mut loader, grammar) = rust_with_injections();
+        let mut syntax = Syntax::new(Arc::clone(&grammar));
+        loader.parse(&rope, &mut syntax).unwrap();
+
+        syntax.resolve_injection("inner", None);
+        loader.parse(&rope, &mut syntax).unwrap();
+
+        assert_eq!(
+            syntax.waiting_injections().count(),
+            0,
+            "it isn't asked about again"
+        );
+        assert_eq!(
+            keywords(&mut syntax, &rope, text),
+            1,
+            "nothing is colored in it"
+        );
+    }
+
+    #[test]
+    fn editing_in_steps_highlights_injected_text_as_parsing_the_result_does() {
+        let (mut loader, grammar) = rust_with_injections();
+        let mut text = String::from("fn a() {}");
+        let mut rope = Rope::from(text.as_str());
+        let mut syntax = injected_syntax(&mut loader, &grammar, &rope);
+        let steps = [
+            ("}", " let s = \"x\"; }"),
+            ("x", "fn c() {}"),
+            ("c()", "d(e: u8)"),
+            ("let s = \"fn d(e: u8) {}\";", "let n = 1;"),
+            (
+                "let n = 1;",
+                "let t = \"fn f() {}\"; let u = \"let g = 2;\";",
+            ),
+            ("fn f", "fn "),
+        ];
+        for (find, replacement) in steps {
+            let start = text.find(find).expect("every step finds its text");
+            let range = start..start + find.len();
+            syntax.edit(&rope, &range, replacement);
+            rope.replace(range.clone(), replacement);
+            text.replace_range(range, replacement);
+            settle(&mut loader, &grammar, &rope, &mut syntax);
+
+            let mut fresh = injected_syntax(&mut loader, &grammar, &rope);
+            assert_eq!(
+                syntax.highlights(&rope, 0..text.len()).collect::<Vec<_>>(),
+                fresh.highlights(&rope, 0..text.len()).collect::<Vec<_>>(),
+                "after replacing {find:?} with {replacement:?}, in {text:?}"
+            );
+        }
+    }
+
+    /// The Rust grammar with an injections query that says the text of a string is the language
+    /// `dup`, and an overlay of the same name over the same text.
+    fn rust_overlaid_and_injected_as(name: &str) -> (Loader, Arc<Grammar>) {
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let injections =
+            format!("((string_content) @injection.content (#set! injection.language \"{name}\"))");
+        let on = [Box::from("string_content")];
+        let overlays = [OverlaySource {
+            tag: LanguageTag::new("dup"),
+            wasm: &wasm,
+            highlights: &highlights,
+            on: &on,
+        }];
+        let mut loader = Loader::new().unwrap();
+        let grammar = loader
+            .load(
+                LanguageTag::new("rust"),
+                &wasm,
+                &highlights,
+                injections.as_bytes(),
+                &overlays,
+            )
+            .unwrap();
+        (loader, grammar)
+    }
+
+    #[test]
+    fn an_injection_of_the_grammar_that_overlays_it_is_left_to_the_overlay() {
+        let text = "fn a() { let s = \"fn b() {}\"; }";
+        let rope = Rope::from(text);
+
+        let (mut loader, grammar) = rust_overlaid_and_injected_as("dup");
+        let mut same = Syntax::new(grammar);
+        loader.parse(&rope, &mut same).unwrap();
+        let (mut loader, grammar) = rust_overlaid_and_injected_as("other");
+        let mut other = Syntax::new(grammar);
+        loader.parse(&rope, &mut other).unwrap();
+
+        assert_eq!(
+            same.waiting_injections().count(),
+            0,
+            "the overlay parses the text already, and no language by that name could be settled"
+        );
+        assert_eq!(
+            other.waiting_injections().collect::<Vec<_>>(),
+            ["other"],
+            "a pattern that names another language is kept"
+        );
+    }
+
+    #[test]
+    fn a_layer_for_a_name_the_text_no_longer_uses_is_dropped() {
+        let (mut loader, grammar) = rust_with_injections();
+        let mut text = String::from("fn a() { let s = \"x\"; }");
+        let mut rope = Rope::from(text.as_str());
+        let mut syntax = injected_syntax(&mut loader, &grammar, &rope);
+        assert_eq!(syntax.ranges_of_trees().len(), 1, "a layer for inner");
+
+        let start = text.find("\"x\"").unwrap();
+        syntax.edit(&rope, &(start..start + 3), "1");
+        rope.replace(start..start + 3, "1");
+        text.replace_range(start..start + 3, "1");
+        settle(&mut loader, &grammar, &rope, &mut syntax);
+
+        assert_eq!(
+            syntax.ranges_of_trees().len(),
+            0,
+            "there is no string to name it"
+        );
     }
 }

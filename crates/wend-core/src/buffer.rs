@@ -72,6 +72,21 @@ impl Buffer {
         self.check_invariants();
     }
 
+    /// The names of the languages the text uses that nothing has said what they mean yet, such as
+    /// the `rust` of a fenced block of Markdown. See `Syntax::waiting_injections`.
+    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+        self.syntax.iter().flat_map(Syntax::waiting_injections)
+    }
+
+    /// Says which grammar the language `name` that the text uses is written with, none when no
+    /// language has that name. See `Syntax::resolve_injection`.
+    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+        if let Some(syntax) = &mut self.syntax {
+            syntax.resolve_injection(name, grammar);
+        }
+        self.check_invariants();
+    }
+
     /// The highlighted stretches of the text that touch `bytes`, see `Syntax::highlights`.
     /// There are none for plain text, or before the first parse.
     pub(crate) fn highlights(
@@ -429,7 +444,7 @@ mod tests {
         let (wasm, highlights) =
             test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let newer = loader
-            .load(LanguageTag::new("rust"), &wasm, &highlights, &[])
+            .load(LanguageTag::new("rust"), &wasm, &highlights, b"", &[])
             .unwrap();
 
         buffer.attach(&newer);

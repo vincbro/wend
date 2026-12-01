@@ -2,20 +2,25 @@ use std::{
     collections::{HashMap, HashSet},
     iter,
     path::Path,
+    sync::Arc,
 };
 
 use super::{Error, Result};
 use crate::{
     buffer::Buffer,
-    config::LanguageSettings,
+    config::{LanguageSettings, Languages},
     input::GrammarFiles,
     scratch::Scratch,
-    syntax::{self, LanguageTag, Loader, OverlaySource},
+    syntax::{self, Grammar, LanguageTag, Loader, OverlaySource},
     text_box,
 };
 
 mod document;
 use document::Document;
+
+/// How many times text is parsed again after the languages it names are settled, since the text
+/// of one language can name another.
+const SETTLE_PASSES: usize = 4;
 
 /// Where a save goes and what it does to the file shown.
 #[derive(Debug)]
@@ -34,7 +39,8 @@ pub(super) struct SavePlan {
 /// scratch's, so what changes it takes the scratch.
 ///
 /// After every public call every hidden buffer keeps its own invariants, no path is open twice,
-/// and a language that is being waited for isn't loaded yet. `check_invariants` checks them.
+/// a language that is being waited for isn't loaded yet, and a grammar the frontend said it has
+/// none of isn't waited for. `check_invariants` checks them.
 #[derive(Debug)]
 pub(super) struct Workspace {
     documents: Vec<Document>,
@@ -46,6 +52,11 @@ pub(super) struct Workspace {
     requested_languages: HashSet<LanguageTag>,
     /// What the frontend said of each language it answered for.
     settings: HashMap<LanguageTag, LanguageSettings>,
+    /// The grammars the frontend was asked for to parse text inside a file and hasn't answered
+    /// yet, so a second name for the same language doesn't ask again.
+    requested_grammars: HashSet<LanguageTag>,
+    /// The languages the frontend answered for with no grammar, whose names stay plain text.
+    unavailable_grammars: HashSet<LanguageTag>,
     /// The file `open_at` asked for and the line to put the cursor on once it is shown.
     show_at: Option<(Box<Path>, usize)>,
 }
@@ -58,6 +69,8 @@ impl Workspace {
             loader,
             requested_languages: HashSet::new(),
             settings: HashMap::new(),
+            requested_grammars: HashSet::new(),
+            unavailable_grammars: HashSet::new(),
             show_at: None,
         }
     }
@@ -147,12 +160,81 @@ impl Workspace {
         self.shown_path = Some(path);
     }
 
-    /// Reparses the shown buffer if its text changed. A buffer whose parse fails goes back to
-    /// plain text, so one bad grammar doesn't stop the editor.
-    pub(super) fn reparse(&mut self, scratch: &mut Scratch) -> text_box::Result<()> {
+    /// Reparses the shown buffer if its text changed, and settles the languages its text names,
+    /// such as the `rust` of a fenced block. A name that is a language with a grammar is parsed
+    /// at once, and one whose grammar the frontend has to give is returned, once, to be asked
+    /// for. A buffer whose parse fails goes back to plain text, so one bad grammar doesn't stop
+    /// the editor.
+    pub(super) fn reparse(
+        &mut self,
+        scratch: &mut Scratch,
+        languages: &Languages,
+    ) -> text_box::Result<Vec<LanguageTag>> {
+        let mut wanted = vec![];
+        // The text of a language can name another, so what is settled is parsed and looked at
+        // again, but not forever
+        for _ in 0..SETTLE_PASSES {
+            self.parse_shown(scratch)?;
+            if !self.settle_injections(scratch, languages, &mut wanted) {
+                return Ok(wanted);
+            }
+        }
+        // What the last pass settled is still to parse
+        self.parse_shown(scratch)?;
+        Ok(wanted)
+    }
+
+    /// Brings the syntax of the shown buffer up to date with its text, and puts the buffer back
+    /// to plain text if that fails.
+    fn parse_shown(&mut self, scratch: &mut Scratch) -> text_box::Result<()> {
         scratch.reparse(&mut self.loader).inspect_err(|_| {
             scratch.set_language(None);
         })
+    }
+
+    /// Says what each language that the shown text names and nothing has told about means, and
+    /// adds to `wanted` the grammars to ask the frontend for. Returns whether it told any, which
+    /// leaves the text to be parsed again.
+    fn settle_injections(
+        &mut self,
+        scratch: &mut Scratch,
+        languages: &Languages,
+        wanted: &mut Vec<LanguageTag>,
+    ) -> bool {
+        let names: Vec<Box<str>> = scratch.waiting_injections().map(Box::from).collect();
+        let mut settled = false;
+        for name in names {
+            let tag = languages
+                .by_name(&name)
+                .filter(|tag| !self.unavailable_grammars.contains(tag));
+            let Some(tag) = tag else {
+                scratch.resolve_injection(&name, None);
+                settled = true;
+                continue;
+            };
+            if let Some(grammar) = self.loader.grammar(tag) {
+                scratch.resolve_injection(&name, Some(grammar));
+                settled = true;
+            } else if self.requested_grammars.insert(tag.clone()) {
+                wanted.push(tag.clone());
+            }
+        }
+        settled
+    }
+
+    /// Takes in the grammar of `tag` that the frontend answered for, which text in another file
+    /// is written in. None means there is none, and the names of the language stay plain text.
+    pub(super) fn load_grammar(
+        &mut self,
+        tag: LanguageTag,
+        grammar: Option<GrammarFiles>,
+    ) -> syntax::Result<()> {
+        self.requested_grammars.remove(&tag);
+        let Some(files) = grammar else {
+            self.unavailable_grammars.insert(tag);
+            return Ok(());
+        };
+        self.load(tag, &files).map(drop)
     }
 
     /// Sets the language of the shown buffer, and gives it the grammar and the widths of the
@@ -195,6 +277,16 @@ impl Workspace {
         let Some(files) = grammar else {
             return Ok(());
         };
+        let grammar = self.load(tag, &files)?;
+        scratch.attach(&grammar);
+        for document in &mut self.documents {
+            document.attach(&grammar);
+        }
+        Ok(())
+    }
+
+    /// Loads the grammar of `tag` with its overlays from `files`.
+    fn load(&mut self, tag: LanguageTag, files: &GrammarFiles) -> syntax::Result<Arc<Grammar>> {
         let overlays: Vec<_> = files
             .overlays
             .iter()
@@ -205,14 +297,13 @@ impl Workspace {
                 on: &overlay.on,
             })
             .collect();
-        let grammar = self
-            .loader
-            .load(tag, &files.wasm, &files.highlights, &overlays)?;
-        scratch.attach(&grammar);
-        for document in &mut self.documents {
-            document.attach(&grammar);
-        }
-        Ok(())
+        self.loader.load(
+            tag,
+            &files.wasm,
+            &files.highlights,
+            &files.injections,
+            &overlays,
+        )
     }
 
     /// The file the scratch shows, none for a buffer that never had one.
@@ -225,6 +316,8 @@ impl Workspace {
     pub(super) fn forget_languages(&mut self) {
         self.settings.clear();
         self.requested_languages.clear();
+        self.requested_grammars.clear();
+        self.unavailable_grammars.clear();
     }
 
     /// Fits the scratch to the widths of the language of the shown buffer, the default ones when
@@ -268,6 +361,12 @@ impl Workspace {
                 .all(|tag| !self.settings.contains_key(tag)),
             "a language is only asked about while the frontend hasn't answered, and \
              load_language stops waiting for it"
+        );
+        assert!(
+            self.requested_grammars
+                .is_disjoint(&self.unavailable_grammars),
+            "a grammar is asked for only until the frontend answers, and load_grammar moves it from \
+             the asked-for to the unavailable when the answer is none"
         );
     }
 }
@@ -313,6 +412,7 @@ mod tests {
                 Some(GrammarFiles {
                     wasm: wasm.into(),
                     highlights: highlights.into(),
+                    injections: Box::default(),
                     overlays: Box::default(),
                 }),
                 LanguageSettings::default(),

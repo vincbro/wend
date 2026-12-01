@@ -19,6 +19,9 @@ use crate::{
     text_box::fuzz as text_box_fuzz,
 };
 
+/// The tags a grammar is answered for: languages that exist, and one that doesn't.
+const GRAMMAR_TAGS: [&str; 3] = ["rust", "markdown", "klingon"];
+
 /// One thing a frontend can do to the editor, with its arguments.
 #[derive(Debug, Clone)]
 enum Call {
@@ -34,6 +37,12 @@ enum Call {
     /// Sends bytes that aren't a grammar. Loading the real one takes about 450 ms, so the
     /// tests of the buffer and of `load_language` cover that.
     BadLanguage,
+    /// The answer to a request for the grammar of text inside a file, which the frontend gives
+    /// for a language that was asked for or not: none, or bytes that aren't a grammar.
+    Grammar {
+        tag: usize,
+        bytes: Option<Vec<u8>>,
+    },
     /// Reports that the frontend failed at something it was asked, whether it was asked or not.
     Failed {
         kind: usize,
@@ -63,7 +72,7 @@ enum Call {
 }
 
 /// Paths to cycle through, so a file is opened again, and a language is asked for twice.
-const PATHS: [&str; 3] = ["a.rs", "b.txt", "c.rs"];
+const PATHS: [&str; 4] = ["a.rs", "b.txt", "c.rs", "d.md"];
 
 fn call() -> impl Strategy<Value = Call> {
     // The characters the default keys bind, and a few they don't
@@ -101,6 +110,11 @@ fn call() -> impl Strategy<Value = Call> {
         2 => (0..PATHS.len(), bytes).prop_map(|(path, bytes)| Call::File { path, bytes }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
+        1 => (
+            0..GRAMMAR_TAGS.len(),
+            prop::option::of(collection::vec(any::<u8>(), 0..16))
+        )
+            .prop_map(|(tag, bytes)| Call::Grammar { tag, bytes }),
         2 => (0..5usize, 0..PATHS.len(), text_box_fuzz::text())
             .prop_map(|(kind, path, reason)| Call::Failed { kind, path, reason }),
         2 => (1..=4u64, text_box_fuzz::text())
@@ -141,11 +155,21 @@ impl Frontend {
                 }
                 Input::Drawn(self.held.swap_remove(index % self.held.len()))
             }
+            Call::Grammar { tag, bytes } => Input::Grammar {
+                tag: LanguageTag::new(GRAMMAR_TAGS[tag]),
+                grammar: bytes.map(|bytes| GrammarFiles {
+                    wasm: bytes.into(),
+                    highlights: Box::default(),
+                    injections: Box::default(),
+                    overlays: Box::default(),
+                }),
+            },
             Call::BadLanguage => Input::Language {
                 tag: LanguageTag::new("rust"),
                 grammar: Some(GrammarFiles {
                     wasm: Box::from(&b"not a grammar"[..]),
                     highlights: Box::default(),
+                    injections: Box::default(),
                     overlays: Box::default(),
                 }),
                 settings: LanguageSettings::default(),

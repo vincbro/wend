@@ -1,11 +1,13 @@
 //! Drives a buffer with random calls, checks its invariants after each one (S-INVARIANTS)
 //! and compares its text with a plain `String` that gets the same edits.
 
+use std::sync::Arc;
+
 use proptest::{collection, prelude::*};
 
 use super::{Buffer, Error};
 use crate::{
-    syntax::{LanguageTag, tests as syntax_tests},
+    syntax::{Grammar, LanguageTag, Loader, tests as syntax_tests},
     text_box::fuzz as text_box_fuzz,
 };
 
@@ -51,6 +53,22 @@ fn call() -> impl Strategy<Value = Call> {
         1 => Just(Call::Attach),
         1 => Just(Call::Reparse),
     ]
+}
+
+/// Parses `buffer` and does with a language the text names what the editor does: says what it is,
+/// which is the Rust grammar, and parses again.
+fn settle(buffer: &mut Buffer, loader: &mut Loader, grammar: &Arc<Grammar>) {
+    buffer.reparse(loader).unwrap();
+    loop {
+        let waiting: Vec<String> = buffer.waiting_injections().map(str::to_owned).collect();
+        if waiting.is_empty() {
+            return;
+        }
+        for name in waiting {
+            buffer.resolve_injection(&name, Some(grammar));
+        }
+        buffer.reparse(loader).unwrap();
+    }
 }
 
 /// Moves `byte` back onto a char boundary of `text`.
@@ -123,7 +141,9 @@ impl Model {
             Call::SetLanguage(tag) => buffer.set_language(tag.map(LanguageTag::new)),
             Call::Attach => syntax_tests::with_rust_in_strings(|_, grammar| buffer.attach(grammar)),
             Call::Reparse => {
-                syntax_tests::with_rust_in_strings(|loader, _| buffer.reparse(loader).unwrap());
+                syntax_tests::with_rust_in_strings(|loader, grammar| {
+                    settle(buffer, loader, grammar);
+                });
                 self.check_highlights(buffer);
             }
         }

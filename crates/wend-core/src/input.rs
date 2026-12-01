@@ -17,11 +17,13 @@ mod mode;
 pub use mode::Mode;
 
 /// The files of a tree-sitter grammar: the compiled grammar and the source of its highlights
-/// query, and the grammars that overlay it.
+/// query, and of its injections query, which is empty for a grammar with none, and the grammars
+/// that overlay it.
 #[derive(Debug, Clone)]
 pub struct GrammarFiles {
     pub wasm: Box<[u8]>,
     pub highlights: Box<[u8]>,
+    pub injections: Box<[u8]>,
     pub overlays: Box<[OverlayFiles]>,
 }
 
@@ -57,6 +59,13 @@ pub enum Input {
         tag: LanguageTag,
         grammar: Option<GrammarFiles>,
         settings: LanguageSettings,
+    },
+    /// What the editor asked for with `Output::Grammar`: the grammar of `tag`, none when it has
+    /// none. Unlike `Language` it says nothing of widths, and the editor doesn't take it for the
+    /// answer to a file's language.
+    Grammar {
+        tag: LanguageTag,
+        grammar: Option<GrammarFiles>,
     },
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.

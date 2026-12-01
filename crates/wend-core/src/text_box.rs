@@ -191,6 +191,18 @@ impl TextBox {
         self.check_invariants();
     }
 
+    /// The names of the languages the shown text uses that nothing has said what they mean yet,
+    /// see `Buffer::waiting_injections`.
+    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+        self.buffer.waiting_injections()
+    }
+
+    /// Says which grammar the language `name` is written with, see `Buffer::resolve_injection`.
+    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+        self.buffer.resolve_injection(name, grammar);
+        self.check_invariants();
+    }
+
     /// Brings the shown buffer's syntax up to date with its text, see `Buffer::reparse`.
     pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
         let result = self.buffer.reparse(loader).map_err(Error::from);

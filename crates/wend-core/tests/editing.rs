@@ -544,6 +544,7 @@ mod tests {
                 grammar: Some(GrammarFiles {
                     wasm: b"not wasm".as_slice().into(),
                     highlights: b"".as_slice().into(),
+                    injections: Box::default(),
                     overlays: Box::default(),
                 }),
                 settings: LanguageSettings::default(),
@@ -587,6 +588,7 @@ mod tests {
             grammar: Some(GrammarFiles {
                 wasm: wasm.into(),
                 highlights: highlights.into(),
+                injections: Box::default(),
                 overlays: Box::default(),
             }),
             settings: LanguageSettings::default(),
@@ -605,6 +607,9 @@ mod tests {
             grammar: Some(GrammarFiles {
                 wasm: wasm.into(),
                 highlights: highlights.into(),
+                injections: grammar::injections("markdown")
+                    .expect("the grammar of the tests is built")
+                    .into(),
                 overlays: Box::new([OverlayFiles {
                     tag: LanguageTag::new("markdown_inline"),
                     wasm: inline_wasm.into(),
@@ -614,6 +619,150 @@ mod tests {
             }),
             settings: LanguageSettings::default(),
         }
+    }
+
+    /// The answer of the frontend to `Output::Grammar` for Rust, as the grammar of a file is.
+    fn rust_grammar_answer() -> Input {
+        let (wasm, highlights) =
+            grammar::rust_grammar().expect("the grammar of the tests is built");
+        Input::Grammar {
+            tag: LanguageTag::new("rust"),
+            grammar: Some(GrammarFiles {
+                wasm: wasm.into(),
+                highlights: highlights.into(),
+                injections: Box::default(),
+                overlays: Box::default(),
+            }),
+        }
+    }
+
+    /// The grammars the editor asked the frontend for in `outputs`.
+    fn grammars_asked(outputs: &[Output]) -> Vec<String> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                Output::Grammar { tag } => Some(tag.as_str().to_owned()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// An editor that shows the Markdown text `text` with the grammars of Markdown loaded, and
+    /// what it asked for since.
+    fn markdown_with(text: &str) -> (Editor, Vec<Output>) {
+        let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: Path::new("a.md").into(),
+            bytes: text.as_bytes().into(),
+        });
+        editor.apply(markdown_language());
+        let outputs = editor.drain_outputs().collect();
+        (editor, outputs)
+    }
+
+    /// The content of the cells of row `row` of the last frame the editor made, from the first
+    /// column of the text.
+    fn row_of(editor: &mut Editor, row: u16) -> Vec<Content> {
+        let frame = editor.frame();
+        (0..30)
+            .map(|col| {
+                frame
+                    .get(CellPosition::new(GUTTER + col, row))
+                    .style
+                    .content
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_fenced_block_is_colored_as_the_language_it_names_once_its_grammar_arrives() {
+        let (mut editor, outputs) = markdown_with("```rust\nfn a() {}\n```\n");
+        assert_eq!(
+            grammars_asked(&outputs),
+            ["rust"],
+            "the block names a language, and the grammar of it is asked for"
+        );
+        assert_eq!(
+            row_of(&mut editor, 1)[0],
+            Content::Text(Highlight::Raw),
+            "until it arrives the block is raw text"
+        );
+
+        editor.apply(rust_grammar_answer());
+
+        let row = row_of(&mut editor, 1);
+        assert_eq!(row[0], Content::Text(Highlight::Keyword), "the f of fn");
+        assert_eq!(row[3], Content::Text(Highlight::Function), "the a of a()");
+    }
+
+    #[test]
+    fn a_language_that_is_loaded_already_is_not_asked_for() {
+        let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: Path::new("a.md").into(),
+            bytes: "```rust\nfn a() {}\n```\n".as_bytes().into(),
+        });
+        editor.apply(rust_language());
+        editor.drain_outputs().for_each(drop);
+
+        editor.apply(markdown_language());
+
+        assert_eq!(
+            grammars_asked(&editor.drain_outputs().collect::<Vec<_>>()),
+            Vec::<String>::new(),
+            "the loader has Rust, so there is nothing to ask for"
+        );
+        assert_eq!(row_of(&mut editor, 1)[0], Content::Text(Highlight::Keyword));
+    }
+
+    #[test]
+    fn a_fence_can_name_a_language_by_one_of_its_names() {
+        let (_, outputs) = markdown_with("```rs\nfn a() {}\n```\n");
+
+        assert_eq!(grammars_asked(&outputs), ["rust"], "rs is a name of rust");
+    }
+
+    #[test]
+    fn a_fence_that_names_no_language_asks_for_nothing_and_stays_raw() {
+        let (mut editor, outputs) = markdown_with("```klingon\nfn a() {}\n```\n");
+
+        assert_eq!(grammars_asked(&outputs), Vec::<String>::new());
+        assert_eq!(row_of(&mut editor, 1)[0], Content::Text(Highlight::Raw));
+    }
+
+    #[test]
+    fn the_inline_grammar_is_no_language_to_ask_for() {
+        let (_, outputs) = markdown_with("some *text* and a [link](x)\n");
+
+        assert_eq!(
+            grammars_asked(&outputs),
+            Vec::<String>::new(),
+            "the injections of Markdown name markdown_inline, which only overlays it"
+        );
+    }
+
+    #[test]
+    fn a_language_is_asked_for_once_even_by_two_names_and_not_again_when_there_is_none() {
+        let (mut editor, outputs) =
+            markdown_with("```rust\nfn a() {}\n```\n\n```rs\nfn b() {}\n```\n");
+        assert_eq!(
+            grammars_asked(&outputs),
+            ["rust"],
+            "rust and rs are one language, which is asked for once"
+        );
+        editor.apply(Input::Grammar {
+            tag: LanguageTag::new("rust"),
+            grammar: None,
+        });
+        editor.apply(Input::Key(Key::new(KeyCode::Char('i'))));
+        editor.apply(Input::Key(Key::new(KeyCode::Char('x'))));
+
+        assert_eq!(
+            grammars_asked(&editor.drain_outputs().collect::<Vec<_>>()),
+            Vec::<String>::new(),
+            "it said there is none, so it isn't asked again, by the answer or by the keys after"
+        );
+        assert_eq!(row_of(&mut editor, 1)[1], Content::Text(Highlight::Raw));
     }
 
     /// What the cells of row `row` of the text of `a.md` are, from the first column of the text,

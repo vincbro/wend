@@ -8,7 +8,7 @@
 
 use std::{
     collections::BTreeMap,
-    fs, iter,
+    fs, io, iter,
     num::NonZeroUsize,
     path::{Path, PathBuf},
     str::FromStr,
@@ -125,11 +125,49 @@ impl Languages {
         thread::spawn(move || languages.answer(&tag, &path, &input));
     }
 
+    /// Works out the grammar of the language `tag` alone, which text inside a file is written in,
+    /// and sends it to the editor as input. It runs on a thread of its own, as `ask` does.
+    pub(crate) fn ask_grammar(&self, tag: LanguageTag, input: &mpsc::Sender<Input>) {
+        let languages = self.clone();
+        let input = input.clone();
+        thread::spawn(move || languages.answer_grammar(&tag, &input));
+    }
+
+    /// Sends the grammar of `tag`, then the warnings about what it couldn't work out. There is no
+    /// file, so a command that names the grammar runs without one, and the widths are not asked.
+    fn answer_grammar(&self, tag: &LanguageTag, input: &mpsc::Sender<Input>) {
+        let entry = self.entries.get(tag.as_str());
+        let mut warnings = vec![];
+        let named = setting(
+            entry.and_then(|entry| entry.grammar.as_ref()),
+            None,
+            "grammar",
+            &mut warnings,
+        );
+        let grammar = entry
+            .and_then(|_| self.grammar_of(tag, named.as_deref(), None, &mut warnings))
+            .map(|mut files| {
+                files.overlays = self.overlays_of(entry, None, &mut warnings);
+                files
+            });
+        drop(input.send(Input::Grammar {
+            tag: tag.clone(),
+            grammar,
+        }));
+        for reason in warnings {
+            drop(input.send(Input::Failed(Failure::Settings {
+                tag: tag.clone(),
+                reason: reason.into(),
+            })));
+        }
+    }
+
     /// Sends the answer for `tag`, then the warnings about what it couldn't work out. The editor
     /// is gone when a send fails, and nobody is left to hear it.
     fn answer(&self, tag: &LanguageTag, path: &Path, input: &mpsc::Sender<Input>) {
         let entry = self.entries.get(tag.as_str());
         let mut warnings = vec![];
+        let path = Some(path);
         let named = setting(
             entry.and_then(|entry| entry.grammar.as_ref()),
             path,
@@ -179,7 +217,7 @@ impl Languages {
         &self,
         tag: &LanguageTag,
         named: Option<&str>,
-        path: &Path,
+        path: Option<&Path>,
         warnings: &mut Vec<String>,
     ) -> Option<GrammarFiles> {
         let name = named.unwrap_or(tag.as_str());
@@ -197,7 +235,7 @@ impl Languages {
     fn overlays_of(
         &self,
         entry: Option<&Entry>,
-        path: &Path,
+        path: Option<&Path>,
         warnings: &mut Vec<String>,
     ) -> Box<[OverlayFiles]> {
         let overlays = entry.map_or(&[][..], |entry| &entry.overlays);
@@ -224,7 +262,7 @@ impl Languages {
         &self,
         name: &str,
         grammar: &Grammar,
-        path: &Path,
+        path: Option<&Path>,
         warnings: &mut Vec<String>,
     ) -> Option<GrammarFiles> {
         match self.load(name, grammar, path) {
@@ -249,7 +287,7 @@ impl Languages {
         &self,
         name: &str,
         grammar: &Grammar,
-        file: &Path,
+        file: Option<&Path>,
     ) -> Result<GrammarFiles, Unavailable> {
         let broken = |field: &str, reason: String| {
             Unavailable::Broken(format!("the `{name}` grammar: {field}: {reason}"))
@@ -261,13 +299,13 @@ impl Languages {
                 Err(broken("use", format!("it has no `{mode}` table")))
             }
         };
-        match resolve(&grammar.mode, Some(file)).map_err(|reason| broken("use", reason))? {
+        match resolve(&grammar.mode, file).map_err(|reason| broken("use", reason))? {
             Mode::Git => {
                 table(grammar.git.is_some(), "git")?;
                 let revision = grammar
                     .git
                     .as_ref()
-                    .map(|git| resolve(&git.revision, Some(file)))
+                    .map(|git| resolve(&git.revision, file))
                     .transpose()
                     .map_err(|reason| broken("rev", reason))?
                     .unwrap_or_default();
@@ -299,6 +337,7 @@ impl Languages {
         Ok(GrammarFiles {
             wasm: read(&wasm_path)?,
             highlights: read(&directory.join("highlights.scm"))?,
+            injections: read_if_there(&directory.join("injections.scm"))?,
             overlays: Box::default(),
         })
     }
@@ -332,6 +371,18 @@ enum Unavailable {
     Broken(String),
 }
 
+/// Reads the file at `path`, or nothing when there is none, as for a grammar with no injections.
+fn read_if_there(path: &Path) -> Result<Box<[u8]>, Unavailable> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(bytes.into_boxed_slice()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Box::default()),
+        Err(error) => Err(Unavailable::Broken(format!(
+            "cannot read {}: {error}",
+            path.display()
+        ))),
+    }
+}
+
 /// Reads the file at `path`.
 fn read(path: &Path) -> Result<Box<[u8]>, Unavailable> {
     fs::read(path)
@@ -343,11 +394,11 @@ fn read(path: &Path) -> Result<Box<[u8]>, Unavailable> {
 /// long or prints what isn't a value is a warning, and the setting is left out.
 fn setting<T: FromStr + Clone>(
     setting: Option<&Resolvable<T>>,
-    path: &Path,
+    path: Option<&Path>,
     name: &str,
     warnings: &mut Vec<String>,
 ) -> Option<T> {
-    match resolve(setting?, Some(path)) {
+    match resolve(setting?, path) {
         Ok(value) => Some(value),
         Err(reason) => {
             warnings.push(format!("{name}: {reason}, so the default is used"));
@@ -563,6 +614,86 @@ mod tests {
             .collect();
 
         assert_eq!(names, ["python", "inner"]);
+    }
+
+    fn asked_for_grammar(languages: &Languages, tag: &str) -> Vec<Input> {
+        let (sender, receiver) = mpsc::channel();
+        languages.ask_grammar(LanguageTag::new(tag), &sender);
+        drop(sender);
+        receiver.iter().collect()
+    }
+
+    #[test]
+    fn a_grammar_alone_comes_with_its_injections_and_overlays_and_says_nothing_of_widths() {
+        let cache = Folder::new("grammar-alone");
+        built(&cache.0, "python", "abc123", b"wasm");
+        built(&cache.0, "inner", "def456", b"inner wasm");
+        fs::write(cache.0.join("python/abc123/injections.scm"), b"(query)").unwrap();
+
+        let inputs = asked_for_grammar(&languages(OVERLAID, Some(cache.0.clone())), "python");
+
+        let [Input::Grammar { tag, grammar }] = &inputs[..] else {
+            panic!("one answer, which is the grammar and nothing else: {inputs:?}");
+        };
+        let files = grammar.as_ref().expect("it is built");
+        assert_eq!(tag.as_str(), "python");
+        assert_eq!(&*files.wasm, b"wasm");
+        assert_eq!(&*files.injections, b"(query)");
+        assert_eq!(files.overlays.len(), 1, "what overlays it comes with it");
+    }
+
+    #[test]
+    fn a_grammar_alone_runs_none_of_the_commands_that_need_a_file() {
+        let config = PYTHON.replace(
+            "endings = [\".py\"]\n",
+            "endings = [\".py\"]\nmax_width = { command = \"exit 1\" }\n",
+        );
+        let cache = Folder::new("no-commands");
+        built(&cache.0, "python", "abc123", b"wasm");
+        let languages = languages(&config, Some(cache.0.clone()));
+
+        let for_a_file = asked_with(&languages, "python", Path::new("a.py"));
+        let alone = asked_for_grammar(&languages, "python");
+
+        assert_eq!(
+            warnings(&for_a_file).len(),
+            1,
+            "a command that fails is a warning when there is a file to run it for"
+        );
+        assert_eq!(
+            alone.len(),
+            1,
+            "and there is nothing to warn about without one"
+        );
+    }
+
+    #[test]
+    fn a_grammar_that_isnt_built_is_none_and_a_warning() {
+        let cache = Folder::new("alone-not-built");
+
+        let inputs = asked_for_grammar(&languages(PYTHON, Some(cache.0.clone())), "python");
+
+        assert!(matches!(&inputs[0], Input::Grammar { grammar: None, .. }));
+        assert_eq!(
+            inputs[1..]
+                .iter()
+                .map(|input| match input {
+                    Input::Failed(Failure::Settings { reason, .. }) => reason.to_string(),
+                    other => panic!("not a warning: {other:?}"),
+                })
+                .collect::<Vec<_>>(),
+            ["the `python` grammar isn't built, run `wend grammar build python`"]
+        );
+    }
+
+    #[test]
+    fn a_language_the_config_has_no_entry_for_has_no_grammar_to_give() {
+        let inputs = asked_for_grammar(&languages(PYTHON, None), "klingon");
+
+        assert!(matches!(
+            &inputs[..],
+            [Input::Grammar { grammar: None, .. }]
+        ));
     }
 
     /// Puts a grammar called `name` in `cache` under `folder`, so a language that names it finds

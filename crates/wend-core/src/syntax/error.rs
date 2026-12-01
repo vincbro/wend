@@ -14,6 +14,12 @@ pub enum Error {
     Language(#[from] tree_sitter::LanguageError),
     #[error("the highlights query is invalid")]
     Query(#[from] tree_sitter::QueryError),
+    #[error("the injections query is invalid")]
+    InjectionsQuery(#[source] tree_sitter::QueryError),
+    /// An injections query that never says which node to parse finds nothing, which is a
+    /// mistake in the query file and not a language with no injections.
+    #[error("the injections query has no `@injection.content` capture, so it parses nothing")]
+    InjectionsNoContent,
     #[error("the ranges an overlay parses are not valid")]
     IncludedRanges(#[from] tree_sitter::IncludedRangesError),
     /// An overlay says it parses the nodes of a kind that the grammar it overlays doesn't have,

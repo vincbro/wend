@@ -323,6 +323,13 @@ grammar = "css"
 # be `{ command = "…" }`. A grammar whose name has a dot is written with quotes:
 # `[grammars."rust-1.99".git]`.
 #
+# `injections` is the query file (or a list of them) that finds the text of the grammar that
+# another language is written in, such as the fenced blocks of Markdown or the `<script>` of
+# HTML. It is the injections query that tree-sitter grammars ship, so a grammar says where it is
+# and nothing else. The language is looked up by what the text calls it: a language's tag, or a
+# name in its `names`. A language that isn't there, or whose grammar isn't built, stays plain
+# text. A grammar with no `injections` has none.
+#
 # `inherits = "name"` makes a grammar what another one is, with what it says laid over it, field
 # by field, and an item named with a `_` first is only for inheriting from. `_git` below carries
 # the build that every grammar uses, so a grammar says only where its repository is, and one that
@@ -362,6 +369,7 @@ url = "https://github.com/tree-sitter-grammars/tree-sitter-markdown"
 rev = "41ff24a6c775492c543b09228aeb98d1cd2b3a0f"
 build = "cd tree-sitter-markdown && tree-sitter build --wasm --output ../grammar.wasm"
 highlights = "tree-sitter-markdown/queries/highlights.scm"
+injections = "tree-sitter-markdown/queries/injections.scm"
 
 # The parser for what is inside a paragraph, from the same repository. It is for the ranges the
 # block parser marks as inline and is no language of its own.
@@ -370,6 +378,8 @@ inherits = "markdown"
 [grammars.markdown_inline.git]
 build = "cd tree-sitter-markdown-inline && tree-sitter build --wasm --output ../grammar.wasm"
 highlights = "tree-sitter-markdown-inline/queries/highlights.scm"
+# It inherits the injections of the block grammar, which name nodes that this one doesn't have
+injections = []
 
 [grammars.bash]
 inherits = "_git"
@@ -459,6 +469,7 @@ inherits = "_git"
 [grammars.html.git]
 url = "https://github.com/tree-sitter/tree-sitter-html"
 rev = "5a5ca8551a179998360b4a4ca2c0f366a35acc03"
+injections = "queries/injections.scm"
 
 [grammars.css]
 inherits = "_git"

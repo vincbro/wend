@@ -2,11 +2,11 @@ use std::{collections::HashMap, fmt, sync::Arc};
 
 use crop::Rope;
 use tree_sitter::{
-    Parser, Query, WasmStore,
+    Language, Parser, Query, WasmStore,
     wasmtime::{self, Engine},
 };
 
-use super::{Error, Grammar, Highlight, LanguageTag, Overlay, Result, Syntax, exports};
+use super::{Error, Grammar, Highlight, Injections, LanguageTag, Overlay, Result, Syntax, exports};
 
 /// The grammar of an overlay as `Loader::load` takes it: its compiled wasm, the source of its
 /// highlights, and the kinds of the nodes of the grammar it overlays that it parses.
@@ -50,13 +50,17 @@ impl Loader {
         tag: LanguageTag,
         wasm: &[u8],
         highlights: &[u8],
+        injections: &[u8],
         overlays: &[OverlaySource<'_>],
     ) -> Result<Arc<Grammar>> {
-        let mut grammar = self.compile(tag.clone(), wasm, highlights)?;
+        let mut grammar = self.compile(tag.clone(), wasm, highlights, injections)?;
         grammar.overlays = overlays
             .iter()
             .map(|source| self.overlay(&grammar, source))
             .collect::<Result<_>>()?;
+        if let Some(injections) = &mut grammar.injections {
+            injections.skip_overlays(overlays);
+        }
         let grammar = Arc::new(grammar);
         self.grammars.insert(tag, Arc::clone(&grammar));
         Ok(grammar)
@@ -78,7 +82,7 @@ impl Loader {
                 }
             })
             .collect::<Result<_>>()?;
-        let grammar = self.compile(source.tag.clone(), source.wasm, source.highlights)?;
+        let grammar = self.compile(source.tag.clone(), source.wasm, source.highlights, b"")?;
         Ok(Overlay {
             grammar: Arc::new(grammar),
             kinds,
@@ -86,7 +90,13 @@ impl Loader {
     }
 
     /// Loads one grammar, with no overlays.
-    fn compile(&mut self, tag: LanguageTag, wasm: &[u8], highlights: &[u8]) -> Result<Grammar> {
+    fn compile(
+        &mut self,
+        tag: LanguageTag,
+        wasm: &[u8],
+        highlights: &[u8],
+        injections: &[u8],
+    ) -> Result<Grammar> {
         let mut store = self
             .parser
             .take_wasm_store()
@@ -111,13 +121,34 @@ impl Loader {
             .map(|name| Highlight::from_capture(name))
             .collect();
 
+        let injections = Self::injections(&language, injections)?;
+
         Ok(Grammar {
             tag,
             language,
             query,
             captures,
+            injections,
             overlays: Box::default(),
         })
+    }
+
+    /// Compiles the injections query of a grammar, none when there is none.
+    fn injections(language: &Language, source: &[u8]) -> Result<Option<Injections>> {
+        if source.iter().all(u8::is_ascii_whitespace) {
+            return Ok(None);
+        }
+        let query =
+            Query::new(language, str::from_utf8(source)?).map_err(Error::InjectionsQuery)?;
+        let content = query
+            .capture_index_for_name("injection.content")
+            .ok_or(Error::InjectionsNoContent)?;
+        let language = query.capture_index_for_name("injection.language");
+        Ok(Some(Injections {
+            query,
+            content,
+            language,
+        }))
     }
 
     /// Returns the grammar loaded for `tag`, none until it was loaded.
@@ -153,7 +184,9 @@ mod tests {
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust_v2");
 
-        let grammar = loader.load(tag.clone(), &wasm, &highlights, &[]).unwrap();
+        let grammar = loader
+            .load(tag.clone(), &wasm, &highlights, b"", &[])
+            .unwrap();
 
         assert_eq!(grammar.tag(), &tag, "the language keeps its own name");
         assert!(loader.grammar(&tag).is_some());
@@ -169,13 +202,13 @@ mod tests {
 
         assert!(
             loader
-                .load(tag.clone(), b"not wasm", highlights, &[])
+                .load(tag.clone(), b"not wasm", highlights, b"", &[])
                 .is_err(),
             "bytes that aren't a grammar are an error"
         );
         assert!(
             loader
-                .load(tag.clone(), wasm, b"(not a query", &[])
+                .load(tag.clone(), wasm, b"(not a query", b"", &[])
                 .is_err(),
             "a query that doesn't parse is an error"
         );
@@ -184,7 +217,9 @@ mod tests {
             "nothing is remembered of a failed load"
         );
 
-        let grammar = loader.load(tag.clone(), wasm, highlights, &[]).unwrap();
+        let grammar = loader
+            .load(tag.clone(), wasm, highlights, b"", &[])
+            .unwrap();
         let mut buffer = Buffer::from("fn a() {}");
         buffer.set_language(Some(tag));
         buffer.attach(&grammar);
@@ -208,7 +243,7 @@ mod tests {
         }];
 
         let error = loader
-            .load(tag.clone(), &wasm, &highlights, &overlays)
+            .load(tag.clone(), &wasm, &highlights, b"", &overlays)
             .unwrap_err();
 
         assert!(
@@ -219,6 +254,41 @@ mod tests {
         assert!(
             loader.grammar(&LanguageTag::new("inner")).is_none(),
             "an overlay is part of the grammar it overlays and nothing alone"
+        );
+    }
+
+    #[test]
+    fn an_injections_query_is_compiled_with_the_grammar_and_must_say_the_content() {
+        let (wasm, highlights) =
+            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let mut loader = Loader::new().unwrap();
+        let tag = LanguageTag::new("rust");
+        let load = |loader: &mut Loader, injections: &[u8]| {
+            loader.load(tag.clone(), &wasm, &highlights, injections, &[])
+        };
+
+        assert!(
+            load(&mut loader, b"((string_content) @injection.content)").is_ok(),
+            "a query that finds the content is enough"
+        );
+        assert!(load(&mut loader, b"").is_ok(), "no injections is no query");
+        assert!(
+            load(&mut loader, b" \n").is_ok(),
+            "and a file that is only white space is none either"
+        );
+        assert!(
+            matches!(
+                load(&mut loader, b"(string_content) @other"),
+                Err(Error::InjectionsNoContent)
+            ),
+            "a query that never says what to parse finds nothing, which is a mistake"
+        );
+        assert!(
+            matches!(
+                load(&mut loader, b"(no_such_node) @injection.content"),
+                Err(Error::InjectionsQuery(_))
+            ),
+            "a query that doesn't fit the grammar is an error"
         );
     }
 
