@@ -15,6 +15,7 @@ pub mod layout;
 mod number;
 pub mod output;
 mod overlay;
+pub mod places;
 pub mod scratch;
 pub mod syntax;
 pub mod text_box;

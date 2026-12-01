@@ -4,6 +4,7 @@ use crate::{
     config::{Config, LanguageSettings},
     frame::{Area, Frame},
     input::{action::Action, key::Key},
+    places::Places,
     syntax::LanguageTag,
 };
 
@@ -45,10 +46,15 @@ pub enum Input {
     Resize(Area),
     Key(Key),
     /// What the file at `path` holds now, whether the editor asked for it or it changed. Which
-    /// language it is written in is the editor's to say, from the endings in the config.
+    /// language it is written in is the editor's to say, from the endings in the config. The
+    /// `path` is absolute and normal, the one `Output::Read` asked for or the frontend watches,
+    /// since the editor only reads the paths the user types, never the ones it is given. `line`
+    /// is the one `Output::Read` carried, which the frontend sends back with the file, so the
+    /// editor keeps nothing while it waits.
     File {
         path: Box<Path>,
         bytes: Box<[u8]>,
+        line: Option<usize>,
     },
     /// A frame from `Output::Frame`, handed back once it is on screen so the editor can
     /// draw into it again.
@@ -67,6 +73,9 @@ pub enum Input {
         tag: LanguageTag,
         grammar: Option<GrammarFiles>,
     },
+    /// Where the editor is in the file system: the root it works in and the home. The frontend
+    /// sends it first, since the editor never looks at the disk and so can't tell.
+    Places(Places),
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.
     Config(Box<Config>),

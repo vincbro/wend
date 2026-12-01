@@ -57,8 +57,6 @@ pub(super) struct Workspace {
     requested_grammars: HashSet<LanguageTag>,
     /// The languages the frontend answered for with no grammar, whose names stay plain text.
     unavailable_grammars: HashSet<LanguageTag>,
-    /// The file `open_at` asked for and the line to put the cursor on once it is shown.
-    show_at: Option<(Box<Path>, usize)>,
 }
 
 impl Workspace {
@@ -71,7 +69,6 @@ impl Workspace {
             settings: HashMap::new(),
             requested_grammars: HashSet::new(),
             unavailable_grammars: HashSet::new(),
-            show_at: None,
         }
     }
 
@@ -103,24 +100,6 @@ impl Workspace {
         let hidden_path = self.shown_path.replace(path);
         self.documents.push(Document::new(hidden_path, hidden));
         Ok(())
-    }
-
-    /// Remembers to put the cursor on `line` once the file at `path` is shown.
-    pub(super) fn show_at(&mut self, path: Box<Path>, line: usize) {
-        self.show_at = Some((path, line));
-    }
-
-    /// Returns the line `show_at` asked for in the file at `path`, once.
-    pub(super) fn take_line(&mut self, path: &Path) -> Option<usize> {
-        self.show_at
-            .take_if(|(wanted, _)| **wanted == *path)
-            .map(|(_, line)| line)
-    }
-
-    /// Forgets what was waited for from a read of `path` that failed: the file isn't coming,
-    /// so there is no line to go to.
-    pub(super) fn read_failed(&mut self, path: &Path) {
-        self.take_line(path);
     }
 
     /// Forgets that the grammar of `tag` was asked for, since it isn't coming and a buffer

@@ -72,6 +72,7 @@ fn editor(text: &str, cols: u16, rows: u16) -> Editor {
     let file = Input::File {
         path: Path::new("a.txt").into(),
         bytes: text.as_bytes().into(),
+        line: None,
     };
     exchange(&mut editor, file);
     editor
@@ -270,6 +271,7 @@ mod tests {
         let file = Input::File {
             path: Path::new(name).into(),
             bytes: text.as_bytes().into(),
+            line: None,
         };
         let outputs = exchange(&mut editor, file);
         (editor, outputs)
@@ -301,6 +303,7 @@ mod tests {
             Input::File {
                 path: Path::new("src/b.rs").into(),
                 bytes: b"fn b() {}".as_slice().into(),
+                line: None,
             },
         );
         assert!(
@@ -413,6 +416,7 @@ mod tests {
             Input::File {
                 path: Path::new("b.txt").into(),
                 bytes: b"abc".as_slice().into(),
+                line: None,
             },
         ));
 
@@ -493,6 +497,7 @@ mod tests {
         let file = Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
+            line: None,
         };
         let opened = send(&mut editor, file);
         assert_eq!(
@@ -520,6 +525,7 @@ mod tests {
         let file = Input::File {
             path: Path::new("a.rs").into(),
             bytes: b"fn main() {}".as_slice().into(),
+            line: None,
         };
         let plain = send(&mut editor, file);
         assert_eq!(
@@ -548,6 +554,7 @@ mod tests {
         Input::File {
             path: Path::new("a.rs").into(),
             bytes: b"fn main() {}".as_slice().into(),
+            line: None,
         }
     }
 
@@ -698,6 +705,7 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.md").into(),
             bytes: text.as_bytes().into(),
+            line: None,
         });
         editor.apply(markdown_language());
         let outputs = editor.drain_outputs().collect();
@@ -745,6 +753,7 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.md").into(),
             bytes: "```rust\nfn a() {}\n```\n".as_bytes().into(),
+            line: None,
         });
         editor.apply(rust_language());
         editor.drain_outputs().for_each(drop);
@@ -818,6 +827,7 @@ mod tests {
             Input::File {
                 path: Path::new("a.md").into(),
                 bytes: text.as_bytes().into(),
+                line: None,
             },
         );
         let loaded = send(&mut editor, markdown_language());
@@ -917,6 +927,7 @@ mod tests {
         let second = Input::File {
             path: Path::new("b.rs").into(),
             bytes: b"fn other() {}".as_slice().into(),
+            line: None,
         };
         let outputs = exchange(&mut editor, second);
 
@@ -1171,6 +1182,7 @@ mod tests {
         Input::File {
             path: Path::new(name).into(),
             bytes: b"fn main() {}".as_slice().into(),
+            line: None,
         }
     }
 }
@@ -1212,7 +1224,7 @@ mod search {
         outputs
             .iter()
             .filter_map(|output| match output {
-                Output::Read { path } => Some(path.display().to_string()),
+                Output::Read { path, .. } => Some(path.display().to_string()),
                 _ => None,
             })
             .collect()
@@ -1292,7 +1304,7 @@ mod search {
 
         let outputs = keys(&mut editor, "\n");
 
-        assert_eq!(read(&outputs), ["src/lib.rs"]);
+        assert_eq!(read(&outputs), ["/src/lib.rs"]);
         assert!(
             !text(&last_frame(outputs)).contains("README.md"),
             "the search is closed"
@@ -1322,7 +1334,7 @@ mod search {
 
         let outputs = answer(&mut editor, 3, "md");
 
-        assert_eq!(read(&outputs), ["README.md"]);
+        assert_eq!(read(&outputs), ["/README.md"]);
     }
 
     #[test]
@@ -1331,7 +1343,7 @@ mod search {
 
         let outputs = keys(&mut editor, "\u{1b}jj\n");
 
-        assert_eq!(read(&outputs), ["README.md"], "two rows down");
+        assert_eq!(read(&outputs), ["/README.md"], "two rows down");
     }
 
     #[test]
@@ -1381,7 +1393,12 @@ mod search {
             },
         );
         let outputs = keys(&mut editor, "\n");
-        assert_eq!(read(&outputs), ["a.txt"], "the file of the result");
+        assert_eq!(read(&outputs), ["/a.txt"], "the file of the result");
+        let asked_line = outputs.iter().find_map(|output| match output {
+            Output::Read { line, .. } => Some(*line),
+            _ => None,
+        });
+        assert_eq!(asked_line, Some(Some(3)), "the line goes with the request");
 
         let lines = "one\ntwo\nthree\nfour";
         let frame = last_frame(exchange(
@@ -1389,6 +1406,7 @@ mod search {
             Input::File {
                 path: Path::new("a.txt").into(),
                 bytes: lines.as_bytes().into(),
+                line: Some(3),
             },
         ));
 
@@ -1581,50 +1599,18 @@ mod find {
         assert!(
             outputs
                 .iter()
-                .any(|output| matches!(output, Output::Read { .. })),
-            "the file is read again"
+                .any(|output| matches!(output, Output::Read { line: Some(5), .. })),
+            "the file is read again, and the line goes with the request"
         );
         let frame = last_frame(exchange(
             &mut editor,
             Input::File {
                 path: Path::new("a.txt").into(),
                 bytes: numbered(10).as_bytes().into(),
+                line: Some(5),
             },
         ));
 
         assert_eq!(frame.cursor().expect("a cursor").row, 4, "the fifth line");
-    }
-
-    #[test]
-    fn a_file_that_fails_to_read_leaves_no_line_to_go_to() {
-        let mut editor = editor("abc", 40, 10);
-        exchange(
-            &mut editor,
-            Input::Action(Action::Editor(EditorAction::OpenAt {
-                path: Path::new("b.txt").into(),
-                line: 5,
-            })),
-        );
-        exchange(
-            &mut editor,
-            Input::Failed(Failure::Read {
-                path: Path::new("b.txt").into(),
-                reason: "gone".into(),
-            }),
-        );
-
-        let frame = last_frame(exchange(
-            &mut editor,
-            Input::File {
-                path: Path::new("b.txt").into(),
-                bytes: numbered(10).as_bytes().into(),
-            },
-        ));
-
-        assert_eq!(
-            frame.cursor().expect("a cursor").row,
-            0,
-            "the line was forgotten with the failed read"
-        );
     }
 }

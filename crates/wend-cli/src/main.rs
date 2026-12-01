@@ -1,6 +1,7 @@
 //! The `wend` binary: the terminal frontend for `wend-core`.
 
 use std::{
+    env,
     io::{self, Write},
     panic,
     path::PathBuf,
@@ -13,7 +14,11 @@ use crossterm::{event, terminal};
 use wend_core::{
     editor::Editor,
     frame::{Area, Frame},
-    input::{Failure, Input},
+    input::{
+        Failure, Input,
+        action::{Action, EditorAction},
+    },
+    places::Places,
 };
 
 use crate::{
@@ -103,6 +108,12 @@ fn edit(file: Option<String>) -> Result<()> {
     let area = Area::new(window.columns, window.rows);
     let mut editor = Editor::new(area, &config).context("failed to start the editor")?;
 
+    // First, since every path that comes after is read against where the editor is
+    let root = env::current_dir().context("failed to read the current folder")?;
+    let home = env::var_os("HOME").map(PathBuf::from);
+    input_tx
+        .send(Input::Places(Places::new(&root, home.as_deref())))
+        .context("the editor stopped before it was told where it is")?;
     // The editor draws when an input reaches it, so this makes the first frame, which a start
     // with no file would otherwise wait for a key to get
     input_tx
@@ -119,9 +130,11 @@ fn edit(file: Option<String>) -> Result<()> {
     // No file is a start with an unnamed buffer. A file that can't be read is said in the status
     // bar, as any other failure is, and doesn't end the editor.
     if let Some(file) = file {
-        router
-            .read(PathBuf::from(file).into_boxed_path())
-            .context("the files stopped before the file was asked for")?;
+        input_tx
+            .send(Input::Action(Action::Editor(EditorAction::Open(
+                PathBuf::from(file).into_boxed_path(),
+            ))))
+            .context("the editor stopped before the file was sent")?;
     }
 
     let editor_thread = thread::spawn(move || -> Result<()> {

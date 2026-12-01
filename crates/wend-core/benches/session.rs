@@ -81,6 +81,7 @@ fn opened(text: &str) -> (Editor, Frame) {
     let file = Input::File {
         path: Path::new("bench.txt").into(),
         bytes: text.as_bytes().into(),
+        line: None,
     };
     editor.apply(file);
     let frame = editor

@@ -20,8 +20,14 @@ pub(crate) struct Files {
 }
 
 enum Request {
-    Read(Box<Path>),
-    Write { path: Box<Path>, rope: Rope },
+    Read {
+        path: Box<Path>,
+        line: Option<usize>,
+    },
+    Write {
+        path: Box<Path>,
+        rope: Rope,
+    },
 }
 
 impl Files {
@@ -32,9 +38,10 @@ impl Files {
         Self { requests }
     }
 
-    /// Asks for the file at `path`, which comes back as `Input::File`, or `Input::Failed`.
-    pub(crate) fn read(&self, path: Box<Path>) -> Result<()> {
-        self.send(Request::Read(path))
+    /// Asks for the file at `path`, which comes back as `Input::File` with the same path and
+    /// `line`, or as `Input::Failed`. The path is the editor's, absolute and normal already.
+    pub(crate) fn read(&self, path: Box<Path>, line: Option<usize>) -> Result<()> {
+        self.send(Request::Read { path, line })
     }
 
     /// Asks for `rope` to be written to `path`. Only a failure comes back, as `Input::Failed`.
@@ -53,7 +60,7 @@ impl Files {
 fn serve(waiting: &mpsc::Receiver<Request>, input: &mpsc::Sender<Input>) {
     for request in waiting {
         let answer = match request {
-            Request::Read(path) => Some(read(path)),
+            Request::Read { path, line } => Some(read(path, line)),
             Request::Write { path, rope } => write(path, rope.chunks()),
         };
         let Some(answer) = answer else {
@@ -69,14 +76,14 @@ fn serve(waiting: &mpsc::Receiver<Request>, input: &mpsc::Sender<Input>) {
 /// Reads the file the editor asked for, as the input that answers it. A file that doesn't exist
 /// yet is an empty one with that path, which the first save creates. A file that can't be read
 /// is the user's to hear about, so it answers with the failure and the editor goes on.
-fn read(path: Box<Path>) -> Input {
+fn read(path: Box<Path>, line: Option<usize>) -> Input {
     let bytes = match fs::read(&path) {
         Ok(bytes) => Ok(bytes.into_boxed_slice()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Box::default()),
         Err(error) => Err(error),
     };
     match bytes {
-        Ok(bytes) => Input::File { path, bytes },
+        Ok(bytes) => Input::File { path, bytes, line },
         Err(error) => Input::Failed(Failure::Read {
             path,
             reason: error.to_string().into(),
@@ -156,7 +163,7 @@ mod tests {
         let files = Files::new(input);
 
         files.write(path.clone(), Rope::from("written")).unwrap();
-        files.read(path.clone()).unwrap();
+        files.read(path.clone(), None).unwrap();
 
         match answers.recv_timeout(PATIENCE).unwrap() {
             Input::File { bytes, .. } => assert_eq!(&*bytes, b"written"),
@@ -171,7 +178,7 @@ mod tests {
         let (input, answers) = mpsc::channel();
         let files = Files::new(input);
 
-        files.read(folder.join("new.txt").into()).unwrap();
+        files.read(folder.join("new.txt").into(), None).unwrap();
 
         match answers.recv_timeout(PATIENCE).unwrap() {
             Input::File { bytes, .. } => assert!(bytes.is_empty(), "the first save creates it"),
@@ -191,7 +198,7 @@ mod tests {
         files
             .write(folder.join("ok.txt").into(), Rope::from("x"))
             .unwrap();
-        files.read(folder.join("ok.txt").into()).unwrap();
+        files.read(folder.join("ok.txt").into(), None).unwrap();
 
         assert!(
             matches!(
@@ -215,7 +222,7 @@ mod tests {
         let files = Files::new(input);
 
         files.write(pipe.clone().into(), Rope::from("x")).unwrap();
-        files.read(folder.join("other.txt").into()).unwrap();
+        files.read(folder.join("other.txt").into(), None).unwrap();
         assert!(
             answers.recv_timeout(Duration::from_millis(200)).is_err(),
             "the read waits behind the write, in the order they came"

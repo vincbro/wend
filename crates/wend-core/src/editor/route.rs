@@ -87,6 +87,7 @@ impl Editor {
     fn perform_scratch(&mut self, action: &ScratchAction) -> Result<()> {
         match action {
             ScratchAction::Save(target) => {
+                let target = target.as_deref().map(|typed| self.places.absolute(typed));
                 let plan = self.workspace.save_plan(target.as_deref())?;
                 let Some(rope) = self.scratch.act(action, plan.is_copy) else {
                     return Ok(());
@@ -95,7 +96,7 @@ impl Editor {
                     self.workspace.name_shown(plan.path.clone());
                 }
                 // Said before the frontend writes, a write that fails replaces it with the error
-                let message = format!("saved {}", plan.path.display());
+                let message = format!("saved {}", self.places.shown(&plan.path));
                 self.status_bar.show(MessageKind::Info, &message);
                 self.outputs.push(Output::Write {
                     path: plan.path,
@@ -113,11 +114,14 @@ impl Editor {
 
     fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
         match action {
-            EditorAction::Open(path) => self.outputs.push(Output::Read { path: path.clone() }),
-            EditorAction::OpenAt { path, line } => {
-                self.workspace.show_at(path.clone(), *line);
-                self.outputs.push(Output::Read { path: path.clone() });
-            }
+            EditorAction::Open(path) => self.outputs.push(Output::Read {
+                path: self.places.absolute(path),
+                line: None,
+            }),
+            EditorAction::OpenAt { path, line } => self.outputs.push(Output::Read {
+                path: self.places.absolute(path),
+                line: Some(*line),
+            }),
             EditorAction::OpenCommandLine => {
                 self.close_overlay();
                 self.overlays.open_command(&self.config)?;
@@ -156,6 +160,7 @@ mod tests {
             action::{Scope, SearchKind, TextBoxAction},
             key::KeyCode,
         },
+        places::Places,
     };
 
     #[test]
@@ -175,15 +180,19 @@ mod tests {
     #[test]
     fn open_asks_the_frontend_to_read_the_file() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::Places(Places::new(
+            Path::new("/work"),
+            Some(Path::new("/home/x")),
+        )));
         let action = Action::parse(Scope::Scratch, "open src/main.rs").unwrap();
 
         editor.perform(&action);
 
         assert!(
             editor.drain_outputs().any(
-                |output| matches!(output, Output::Read { path } if &*path == Path::new("src/main.rs"))
+                |output| matches!(output, Output::Read { path, .. } if &*path == Path::new("/work/src/main.rs"))
             ),
-            "the path is what was typed"
+            "the path is absolute, from the root"
         );
     }
 
@@ -488,6 +497,7 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
+            line: None,
         });
 
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
@@ -507,6 +517,7 @@ mod tests {
         editor.apply(Input::File {
             path: Path::new("a.txt").into(),
             bytes: b"abc".as_slice().into(),
+            line: None,
         });
 
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
@@ -554,8 +565,8 @@ mod tests {
         assert_eq!(
             writes,
             vec![
-                (Path::new("new.txt").into(), "x".to_owned()),
-                (Path::new("new.txt").into(), "x".to_owned())
+                (Path::new("/new.txt").into(), "x".to_owned()),
+                (Path::new("/new.txt").into(), "x".to_owned())
             ],
             "the second save goes to the name it was given"
         );
@@ -565,8 +576,9 @@ mod tests {
     fn writing_a_named_document_to_another_path_is_a_copy() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.apply(Input::File {
-            path: Path::new("a.txt").into(),
+            path: Path::new("/a.txt").into(),
             bytes: b"abc".as_slice().into(),
+            line: None,
         });
         editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
         editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
@@ -575,10 +587,10 @@ mod tests {
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
 
         let writes = written(&mut editor);
-        assert_eq!(writes[0].0.as_ref(), Path::new("b.txt"));
+        assert_eq!(writes[0].0.as_ref(), Path::new("/b.txt"));
         assert_eq!(
             writes[1].0.as_ref(),
-            Path::new("a.txt"),
+            Path::new("/a.txt"),
             "the document kept its path"
         );
     }
@@ -587,8 +599,9 @@ mod tests {
     fn a_copy_leaves_the_document_dirty() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.apply(Input::File {
-            path: Path::new("a.txt").into(),
+            path: Path::new("/a.txt").into(),
             bytes: b"abc".as_slice().into(),
+            line: None,
         });
         editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
         editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
@@ -605,10 +618,11 @@ mod tests {
     #[test]
     fn writing_to_a_path_open_as_another_document_is_refused() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        for name in ["a.txt", "b.txt"] {
+        for name in ["/a.txt", "/b.txt"] {
             editor.apply(Input::File {
                 path: Path::new(name).into(),
                 bytes: b"abc".as_slice().into(),
+                line: None,
             });
         }
 
@@ -620,5 +634,82 @@ mod tests {
                 .is_some_and(|message| message.contains("already open"))
         );
         assert!(written(&mut editor).is_empty(), "nothing written");
+    }
+
+    fn places_in(root: &str) -> Input {
+        Input::Places(Places::new(Path::new(root), Some(Path::new("/home/x"))))
+    }
+
+    fn asked_to_read(editor: &mut Editor) -> Vec<Box<Path>> {
+        editor
+            .drain_outputs()
+            .filter_map(|output| match output {
+                Output::Read { path, .. } => Some(path),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_tilde_in_a_path_typed_is_the_home() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(places_in("/work"));
+
+        editor.perform(&Action::parse(Scope::Scratch, "open ~/notes/a.md").unwrap());
+
+        assert_eq!(
+            asked_to_read(&mut editor),
+            [Box::<Path>::from(Path::new("/home/x/notes/a.md"))]
+        );
+    }
+
+    #[test]
+    fn a_file_written_to_a_typed_path_is_the_one_opened_with_another_spelling() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(places_in("/work"));
+        editor.perform(&save_to("b.txt"));
+        let written_to = written(&mut editor);
+
+        editor.perform(&Action::parse(Scope::Scratch, "open /work/./src/../b.txt").unwrap());
+
+        assert_eq!(
+            asked_to_read(&mut editor),
+            [written_to[0].0.clone()],
+            "both spellings are one path, so there is one document"
+        );
+    }
+
+    #[test]
+    fn a_path_is_said_relative_to_the_root_when_it_is_in_it() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(places_in("/work"));
+        editor.apply(Input::File {
+            path: Path::new("/work/src/a.txt").into(),
+            bytes: b"abc".as_slice().into(),
+            line: None,
+        });
+
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        assert_eq!(editor.message(), Some("saved src/a.txt"), "in the root");
+
+        editor.apply(Input::Failed(Failure::Read {
+            path: Path::new("/home/x/notes.md").into(),
+            reason: "gone".into(),
+        }));
+        assert_eq!(
+            editor.message(),
+            Some("failed to read ~/notes.md: gone"),
+            "in the home"
+        );
+
+        editor.apply(Input::Failed(Failure::Write {
+            path: Path::new("/etc/hosts").into(),
+            reason: "denied".into(),
+        }));
+        assert_eq!(
+            editor.message(),
+            Some("failed to write /etc/hosts: denied"),
+            "anywhere else"
+        );
     }
 }

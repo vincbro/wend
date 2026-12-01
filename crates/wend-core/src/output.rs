@@ -13,9 +13,11 @@ pub enum Output {
         path: Box<Path>,
         rope: Rope,
     },
-    /// Asks the frontend to read the file at `path`, which it answers with `Input::File`.
+    /// Asks the frontend to read the file at `path`, which it answers with `Input::File`
+    /// carrying the same `line`, the one to put the cursor on once the file is shown.
     Read {
         path: Box<Path>,
+        line: Option<usize>,
     },
     /// The screen to draw. Send it back with `Input::Drawn` once it is drawn, the editor
     /// has no other frames to draw into.

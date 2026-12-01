@@ -1,4 +1,4 @@
-use std::{path::Path, sync::mpsc};
+use std::sync::mpsc;
 
 use anyhow::Result;
 use wend_core::{frame::Frame, input::Input, output::Output};
@@ -44,11 +44,6 @@ impl Router {
         }
     }
 
-    /// Asks for the file at `path`, as the editor does with `Output::Read`.
-    pub(crate) fn read(&self, path: Box<Path>) -> Result<()> {
-        self.files.read(path)
-    }
-
     /// Hands `output` to the thread that does what it asks, or gives back what the draw loop
     /// does itself.
     pub(crate) fn route(&mut self, output: Output) -> Result<Routed> {
@@ -56,7 +51,7 @@ impl Router {
             Output::Frame(frame) => return Ok(Routed::Frame(frame)),
             Output::Quit => return Ok(Routed::Quit),
             Output::Write { path, rope } => self.files.write(path, rope)?,
-            Output::Read { path } => self.files.read(path)?,
+            Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),
             Output::Shell { id, command } => self.shell.start(id, &command),
             Output::ShellStop { id } => self.shell.stop(id),
@@ -132,6 +127,7 @@ mod tests {
             },
             Output::Read {
                 path: folder.join("a.txt").into(),
+                line: None,
             },
             Output::Language {
                 tag: tag.clone(),

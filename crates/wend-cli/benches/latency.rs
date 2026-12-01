@@ -298,6 +298,7 @@ impl Session {
         session.deliver(Input::File {
             path: Path::new(kind.file()).into(),
             bytes: text.as_bytes().into(),
+            line: None,
         });
         session
     }
@@ -372,6 +373,7 @@ impl Session {
         self.deliver(Input::File {
             path: Path::new(self.file).into(),
             bytes: self.source.as_bytes().into(),
+            line: None,
         });
     }
 

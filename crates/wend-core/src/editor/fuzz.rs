@@ -148,6 +148,7 @@ impl Frontend {
             Call::File { path, bytes } => Input::File {
                 path: Path::new(PATHS[path]).into(),
                 bytes: bytes.into(),
+                line: None,
             },
             Call::Drawn(index) => {
                 if self.held.is_empty() {

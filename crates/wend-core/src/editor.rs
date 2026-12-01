@@ -7,6 +7,7 @@ use crate::{
     layout::{Canvas, Element},
     output::Output,
     overlay::Overlays,
+    places::Places,
     scratch::Scratch,
     syntax::Loader,
 };
@@ -42,6 +43,9 @@ pub struct Editor {
     overlays: Overlays,
     /// What the editor follows, kept for the text boxes of the windows it opens.
     config: Config,
+    /// The root and the home, which every path the user types is read against and every path the
+    /// editor says is shown by.
+    places: Places,
     outputs: Vec<Output>,
     /// What the scratch asked of the editor, kept so that its memory is reused.
     requests: Vec<Action>,
@@ -65,6 +69,7 @@ impl Editor {
             status_bar: StatusBar::new(),
             overlays: Overlays::default(),
             config: config.clone(),
+            places: Places::default(),
             outputs: vec![],
             requests: vec![],
             frame_pool: FramePool::new(FRAME_COUNT, area),
@@ -135,9 +140,8 @@ impl Editor {
             Input::Action(action) => self.try_perform(&action)?,
             Input::Key(key) => self.key_press(key),
             Input::Resize(area) => self.resize(area),
-            Input::File { path, bytes } => {
+            Input::File { path, bytes, line } => {
                 let language = self.config.languages.detect(&path).cloned();
-                let line = self.workspace.take_line(&path);
                 let asked_path = path.clone();
                 self.workspace.show_file(&mut self.scratch, path, &bytes)?;
                 if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
@@ -168,6 +172,7 @@ impl Editor {
                     self.fail(&Error::Syntax(error));
                 }
             }
+            Input::Places(places) => self.places = places,
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Failed(failure) => self.fail(&Error::Frontend(failure)),
             Input::SearchResults { id, text } => self.search_results(id, &text),
@@ -186,10 +191,6 @@ impl Editor {
         if let Error::Frontend(Failure::Language { tag, .. }) = &error {
             self.workspace.language_failed(tag);
         }
-        // The file isn't coming, so there is no line to go to
-        if let Error::Frontend(Failure::Read { path, .. }) = &error {
-            self.workspace.read_failed(path);
-        }
         if let Error::Frontend(Failure::Search { id, .. }) = error {
             self.overlays.search_failed(*id);
         }
@@ -197,7 +198,8 @@ impl Editor {
         if let Error::Frontend(Failure::Shell { id, .. }) = error {
             self.overlays.shell_failed(*id);
         }
-        self.status_bar.show(error.kind(), &error.describe());
+        self.status_bar
+            .show(error.kind(), &error.describe(&self.places));
     }
 
     /// Shows what the frontend found for search `id` in the search, if it is still open, and
@@ -616,6 +618,7 @@ mod tests {
         let file = |bytes: &[u8]| Input::File {
             path: path.clone(),
             bytes: bytes.into(),
+            line: None,
         };
 
         editor.apply(file(b"abc"));

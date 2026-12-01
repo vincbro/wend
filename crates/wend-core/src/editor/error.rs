@@ -4,6 +4,7 @@ use super::MessageKind;
 use crate::{
     buffer, config,
     input::{self, Failure},
+    places::Places,
     syntax, text_box,
 };
 
@@ -42,8 +43,21 @@ impl Error {
 
     /// Returns what a message says: the error and what caused it, since an error alone often
     /// only says what was being done.
-    pub(super) fn describe(&self) -> String {
-        let mut text = self.to_string();
+    ///
+    /// The paths in it are shown the way `places` says, not as the error holds them.
+    pub(super) fn describe(&self, places: &Places) -> String {
+        let mut text = match self {
+            Self::PathOpen(path) => {
+                format!("{} is already open as another document", places.shown(path))
+            }
+            Self::Frontend(Failure::Read { path, reason }) => {
+                format!("failed to read {}: {reason}", places.shown(path))
+            }
+            Self::Frontend(Failure::Write { path, reason }) => {
+                format!("failed to write {}: {reason}", places.shown(path))
+            }
+            other => other.to_string(),
+        };
         let mut source = self.source();
         while let Some(cause) = source {
             text.push_str(": ");
