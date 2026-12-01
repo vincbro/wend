@@ -131,6 +131,11 @@ foreground = "#bd93f9"
 [constructor]
 foreground = "#8be9fd"
 
+# Emphasized text in markup, like `*this*` in Markdown.
+# Example: modifiers = ["italic"].
+[emphasis]
+modifiers = ["italic"]
+
 # Escape sequences inside a string, like `\n`.
 # Example: foreground = "#ea83a5".
 [escape]
@@ -141,6 +146,12 @@ foreground = "#ff79c6"
 [function]
 foreground = "#50fa7b"
 
+# Headings in markup, like the text after the `#` of a Markdown heading.
+# Example: foreground = "#aca1cf", modifiers = ["bold"].
+[heading]
+foreground = "#ff79c6"
+modifiers = ["bold"]
+
 # Keywords, like `fn`, `let` and `match`.
 # Example: foreground = "#aca1cf", modifiers = ["bold"].
 [keyword]
@@ -150,6 +161,12 @@ foreground = "#ff79c6"
 # Example: foreground = "#e6b99d".
 [label]
 foreground = "#ffb86c"
+
+# Links in markup, like the address and the label of `[text](address)` in Markdown.
+# Example: foreground = "#e29eca", modifiers = ["underline"].
+[link]
+foreground = "#8be9fd"
+modifiers = ["underline"]
 
 # Operators, like `+` and `=>`.
 # Example: foreground = "#b4b4b9".
@@ -166,10 +183,20 @@ foreground = "#f8f8f2"
 [punctuation]
 foreground = "#f8f8f2"
 
+# Code and other raw text in markup, like a fenced block or `code` in Markdown.
+# Example: foreground = "#90b99f".
+[raw]
+foreground = "#f1fa8c"
+
 # String and character literals.
 # Example: foreground = "#90b99f".
 [string]
 foreground = "#f1fa8c"
+
+# Strongly emphasized text in markup, like `**this**` in Markdown.
+# Example: modifiers = ["bold"].
+[strong]
+modifiers = ["bold"]
 
 # Type names, like `String`.
 # Example: foreground = "#e29eca".

@@ -200,14 +200,19 @@ pub(crate) struct Theme {
     pub(crate) comment: Rule,
     pub(crate) constant: Rule,
     pub(crate) constructor: Rule,
+    pub(crate) emphasis: Rule,
     pub(crate) escape: Rule,
     pub(crate) function: Rule,
+    pub(crate) heading: Rule,
     pub(crate) keyword: Rule,
     pub(crate) label: Rule,
+    pub(crate) link: Rule,
     pub(crate) operator: Rule,
     pub(crate) property: Rule,
     pub(crate) punctuation: Rule,
+    pub(crate) raw: Rule,
     pub(crate) string: Rule,
+    pub(crate) strong: Rule,
     pub(crate) type_name: Rule,
     pub(crate) variable: Rule,
 }
@@ -265,14 +270,19 @@ impl Theme {
             Highlight::Comment => self.comment,
             Highlight::Constant => self.constant,
             Highlight::Constructor => self.constructor,
+            Highlight::Emphasis => self.emphasis,
             Highlight::Escape => self.escape,
             Highlight::Function => self.function,
+            Highlight::Heading => self.heading,
             Highlight::Keyword => self.keyword,
             Highlight::Label => self.label,
+            Highlight::Link => self.link,
             Highlight::Operator => self.operator,
             Highlight::Property => self.property,
             Highlight::Punctuation => self.punctuation,
+            Highlight::Raw => self.raw,
             Highlight::String => self.string,
+            Highlight::Strong => self.strong,
             Highlight::Type => self.type_name,
             Highlight::Variable => self.variable,
         }
@@ -561,6 +571,39 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_theme_draws_the_markup_kinds_apart_from_plain_text() {
+        let kinds = [
+            Highlight::Emphasis,
+            Highlight::Heading,
+            Highlight::Link,
+            Highlight::Raw,
+            Highlight::Strong,
+        ];
+        for name in built_in_names() {
+            let theme = Theme::built_in(name).unwrap();
+            let drawn = |content| {
+                theme.resolve(CellStyle {
+                    content,
+                    ..CellStyle::default()
+                })
+            };
+
+            for kind in kinds {
+                assert_ne!(
+                    drawn(Content::Text(kind)),
+                    drawn(Content::Plain),
+                    "{name}: {kind:?} looks like plain text"
+                );
+            }
+            assert_ne!(
+                drawn(Content::Text(Highlight::Emphasis)),
+                drawn(Content::Text(Highlight::Strong)),
+                "{name}: emphasis and strong look the same"
+            );
+        }
+    }
+
+    #[test]
     fn a_later_layer_wins_a_color_both_set() {
         let top = Rule::foreground(BLUE);
 
@@ -602,7 +645,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 29, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 34, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),
