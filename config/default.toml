@@ -207,6 +207,7 @@ tab_width = 2
 # rustfmt says what it would format the file with, and 100 columns of 4 are its defaults.
 [languages.rust]
 endings = [".rs"]
+names = ["rs"]
 grammar = "rust"
 max_width = { command = '(rustfmt --print-config current "$WEND_FILE" 2>/dev/null | sed -n "s/^max_width = //p" | grep .) || echo 100' }
 tab_width = { command = '(rustfmt --print-config current "$WEND_FILE" 2>/dev/null | sed -n "s/^tab_spaces = //p" | grep .) || echo 4' }
@@ -230,6 +231,7 @@ grammar = "json"
 [languages.markdown]
 inherits = "_prettier"
 endings = [".md", ".markdown"]
+names = ["md"]
 grammar = "markdown"
 overlays = [{ grammar = "markdown_inline", on = ["inline", "pipe_table_cell"] }]
 tab_width = 4
@@ -238,12 +240,14 @@ tab_width = 4
 [languages.bash]
 inherits = "_prettier"
 endings = [".sh", ".bash", ".zsh", ".bashrc", ".zshrc", ".profile"]
+names = ["sh", "shell", "zsh"]
 grammar = "bash"
 
 # ruff says what it would format the file with, and 88 columns of 4 are the defaults of ruff and
 # black.
 [languages.python]
 endings = [".py", ".pyi"]
+names = ["py"]
 grammar = "python"
 max_width = { command = '(ruff check --show-settings "$WEND_FILE" 2>/dev/null | sed -n "s/^formatter.line_width = //p" | grep .) || echo 88' }
 tab_width = { command = '(ruff check --show-settings "$WEND_FILE" 2>/dev/null | sed -n "s/^formatter.indent_width = //p" | grep .) || echo 4' }
@@ -251,11 +255,13 @@ tab_width = { command = '(ruff check --show-settings "$WEND_FILE" 2>/dev/null | 
 [languages.javascript]
 inherits = "_prettier"
 endings = [".js", ".mjs", ".cjs", ".jsx"]
+names = ["js", "jsx", "node"]
 grammar = "javascript"
 
 [languages.typescript]
 inherits = "_prettier"
 endings = [".ts", ".mts", ".cts"]
+names = ["ts"]
 grammar = "typescript"
 
 [languages.tsx]
@@ -266,11 +272,13 @@ grammar = "tsx"
 [languages.yaml]
 inherits = "_prettier"
 endings = [".yaml", ".yml"]
+names = ["yml"]
 grammar = "yaml"
 
 # gofmt has no line limit and indents with tabs, which it counts as 8 columns.
 [languages.go]
 endings = [".go"]
+names = ["golang"]
 grammar = "go"
 max_width = 100
 tab_width = 8
@@ -287,6 +295,7 @@ tab_width = { command = '(clang-format --assume-filename="$WEND_FILE" --dump-con
 [languages.cpp]
 inherits = "c"
 endings = [".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"]
+names = ["c++", "cxx"]
 grammar = "cpp"
 
 [languages.html]

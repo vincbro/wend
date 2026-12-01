@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4de2a4a03e126ec7659a66a53d36e8ad4210db36cbdc355502782a118e2ff761 # shrinks to languages = [Language { tag: "xa", endings: [], names: [] }, Language { tag: "XA", endings: [], names: [] }]

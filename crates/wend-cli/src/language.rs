@@ -44,6 +44,9 @@ struct Entry {
     /// The endings of its files, which the core reads.
     #[serde(default)]
     endings: Vec<Box<str>>,
+    /// What text may call it besides its tag, which the core reads.
+    #[serde(default)]
+    names: Box<[Box<str>]>,
     /// The grammar it is highlighted with, the language's own name when there is none.
     grammar: Option<Resolvable<String>>,
     /// The grammars that parse parts of its text, which go over the colors of its own.

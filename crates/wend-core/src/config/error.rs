@@ -40,6 +40,22 @@ pub enum Error {
     },
     #[error("the language `{0}` has an ending that is empty")]
     EmptyEnding(Box<str>),
+    #[error("the name `{name}` is claimed by both `{first}` and `{second}`, so take it out of one")]
+    NameClaimed {
+        name: Box<str>,
+        first: Box<str>,
+        second: Box<str>,
+    },
+    #[error(
+        "the language `{language}` has the name `{name}`, which is the language `{tag}`, so take it out"
+    )]
+    NameIsATag {
+        name: Box<str>,
+        language: Box<str>,
+        tag: Box<str>,
+    },
+    #[error("the language `{0}` has a name that is empty")]
+    EmptyName(Box<str>),
     #[error("in `[{collection}]`, `{name}` inherits from `{parent}`, which isn't there")]
     InheritsMissing {
         collection: &'static str,
