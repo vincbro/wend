@@ -164,8 +164,14 @@ proptest! {
         };
 
         for call in calls {
+            let before = (buffer.rope().clone(), buffer.version());
             model.run(call, &mut buffer);
             buffer.check_invariants();
+            prop_assert!(buffer.version() >= before.1, "the version never goes down");
+            prop_assert!(
+                buffer.version() > before.1 || *buffer.rope() == before.0,
+                "the version goes up with every change of the text"
+            );
             prop_assert_eq!(buffer.rope().to_string(), model.text.as_str(), "the text is what the edits made");
             prop_assert_eq!(
                 buffer.is_dirty(),

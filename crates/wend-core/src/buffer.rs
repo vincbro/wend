@@ -20,12 +20,16 @@ use crate::syntax::{Grammar, Highlight, LanguageTag, Loader, Syntax};
 ///
 /// After every public call the text is no longer than `MAX_LEN`, a buffer that isn't dirty
 /// holds exactly its clean text, and the syntax, when there is one, is of the grammar of the
-/// buffer's language. `check_invariants` checks them.
+/// buffer's language. The version only goes up, and goes up with every change of the text, which
+/// the fuzz test checks, since a check of the state alone can't see a change. `check_invariants`
+/// checks the rest.
 #[derive(Debug, Clone)]
 pub struct Buffer {
     rope: Rope,
     clean_rope: Rope,
     is_dirty: bool,
+    /// Goes up with every change of the text, see `version`.
+    version: u64,
     /// The language the text is written in, whether or not its grammar is loaded yet.
     language: Option<LanguageTag>,
     /// None for plain text, and until the grammar of `language` is attached.
@@ -117,6 +121,7 @@ impl Buffer {
         self.clean_rope = rope_builder.build();
         if !self.is_dirty {
             self.rope = self.clean_rope.clone();
+            self.version += 1;
             // The whole text is new, there is no edit for the tree to follow
             if let Some(syntax) = &mut self.syntax {
                 syntax.reset();
@@ -138,6 +143,7 @@ impl Buffer {
             clean_rope: rope.clone(),
             rope,
             is_dirty: false,
+            version: 0,
             language: None,
             syntax: None,
         };
@@ -148,6 +154,15 @@ impl Buffer {
     #[must_use]
     pub fn rope(&self) -> &Rope {
         &self.rope
+    }
+
+    /// A number that goes up with every change of the text: an edit, a revert of edits and an
+    /// update that replaces it. It never goes down, an undo included, since a language server
+    /// needs it to rise whichever way the text moved. A save leaves the text as it is, so it
+    /// leaves the version too. It counts changes in this buffer and means nothing to another.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.version
     }
 
     /// Returns whether the text differs from the last load or save.
@@ -188,15 +203,21 @@ impl Buffer {
         }
         self.rope.replace(range, text);
         self.is_dirty = true;
+        self.version += 1;
         self.check_invariants();
         change
     }
 
     /// Throws away every edit since the last load or save.
     pub fn revert(&mut self) {
+        // Nothing to undo, so the text stays and so does the version
+        if !self.is_dirty {
+            return;
+        }
         // Copy, not swap, a swap would make the edits the new clean state
         self.rope = self.clean_rope.clone();
         self.is_dirty = false;
+        self.version += 1;
         // The edits being undone weren't recorded, so the tree can't follow them back
         if let Some(syntax) = &mut self.syntax {
             syntax.reset();
@@ -333,6 +354,51 @@ mod tests {
         buffer.revert();
         assert_eq!(buffer.rope().to_string(), "abc");
         assert!(!buffer.is_dirty());
+    }
+
+    #[test]
+    fn the_version_goes_up_with_each_way_the_text_changes() {
+        let mut buffer = Buffer::from_bytes(b"abc").unwrap();
+        let mut last = buffer.version();
+        let mut rose = |buffer: &Buffer, what: &str| {
+            assert!(buffer.version() > last, "{what} changes the text");
+            last = buffer.version();
+        };
+
+        buffer.edit(3..3, "d");
+        rose(&buffer, "an edit");
+        buffer.revert();
+        rose(
+            &buffer,
+            "a revert of edits, the undo of a server's version too",
+        );
+        buffer.update(b"xyz").unwrap();
+        rose(&buffer, "an update of a text with no edits");
+    }
+
+    #[test]
+    fn the_version_stays_when_the_text_does() {
+        let mut buffer = Buffer::from_bytes(b"abc").unwrap();
+        buffer.edit(3..3, "d");
+        let version = buffer.version();
+
+        buffer.edit(1..1, "");
+        buffer.save();
+        buffer.revert();
+        assert_eq!(
+            buffer.version(),
+            version,
+            "an empty edit, a save and a revert of a clean text leave the text as it is"
+        );
+
+        buffer.edit(0..0, "x");
+        let version = buffer.version();
+        buffer.update(b"new").unwrap();
+        assert_eq!(
+            buffer.version(),
+            version,
+            "an update under unsaved edits only changes the clean text"
+        );
     }
 
     #[test]
