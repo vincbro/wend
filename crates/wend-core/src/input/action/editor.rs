@@ -21,6 +21,8 @@ pub enum EditorAction {
     OpenCommandLine,
     /// Opens the search, which lists what the frontend finds and opens the one picked.
     OpenSearch(SearchKind),
+    /// Opens the list that asks whether the folder the editor works in is trusted.
+    OpenTrust,
     /// Closes the overlay that has the keys.
     CloseOverlay,
     /// Runs the text as a command with the shell, and opens a window that shows what it prints.
@@ -72,6 +74,7 @@ impl EditorAction {
             Self::OpenTestOverlay => "open_test_overlay",
             Self::OpenCommandLine => "open_command_line",
             Self::OpenSearch(_) => "open_search",
+            Self::OpenTrust => "trust",
             Self::CloseOverlay => "close_overlay",
             Self::Shell(_) => "shell",
             Self::Quit => "quit",
@@ -87,6 +90,7 @@ impl EditorAction {
             Self::OpenCommandLine => "type a command",
             Self::OpenSearch(SearchKind::Files) => "search for a file",
             Self::OpenSearch(SearchKind::Text) => "search for text in the files",
+            Self::OpenTrust => "choose whether this folder is trusted",
             Self::CloseOverlay => "close the overlay",
             Self::Shell(_) => "run a command and show its output",
             Self::Quit => "quit",
@@ -100,6 +104,7 @@ impl EditorAction {
             "open_test_overlay" => Self::OpenTestOverlay,
             "open_command_line" => Self::OpenCommandLine,
             "open_search" => Self::OpenSearch(SearchKind::Files),
+            "trust" => Self::OpenTrust,
             "close_overlay" => Self::CloseOverlay,
             "quit" | "q" => Self::Quit,
             _ => return None,

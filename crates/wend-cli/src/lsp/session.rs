@@ -1,0 +1,456 @@
+//! What is said to one server and what it says, with no process attached.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    mem, process,
+};
+
+use anyhow::{Result, bail};
+use az::SaturatingAs;
+use lsp_types::{
+    ClientCapabilities, ClientInfo, ConfigurationParams, DidChangeConfigurationParams,
+    DidChangeTextDocumentParams, DidOpenTextDocumentParams, GeneralClientCapabilities,
+    InitializeParams, InitializedParams, PositionEncodingKind, TextDocumentContentChangeEvent,
+    TextDocumentItem, Uri, VersionedTextDocumentIdentifier, WindowClientCapabilities,
+    WorkspaceClientCapabilities, WorkspaceFolder,
+    notification::{
+        DidChangeConfiguration, DidChangeTextDocument, DidOpenTextDocument, Exit, Initialized,
+        Notification,
+    },
+    request::{
+        Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
+        WorkDoneProgressCreate, WorkspaceConfiguration, WorkspaceFoldersRequest,
+    },
+};
+use serde::Serialize;
+use serde_json::{Value, json};
+use wend_core::Rope;
+
+#[cfg(test)]
+mod fuzz;
+
+const INITIALIZE_ID: u64 = 1;
+const SHUTDOWN_ID: u64 = 2;
+
+/// The JSON-RPC code for a request whose method the receiver doesn't have.
+const METHOD_NOT_FOUND: i32 = -32601;
+
+/// The text of a document as the server should have it.
+#[derive(Debug, Clone)]
+pub(crate) struct Document {
+    pub(crate) language: Box<str>,
+    pub(crate) version: u64,
+    pub(crate) rope: Rope,
+}
+
+#[derive(Debug)]
+enum Phase {
+    /// `initialize` is sent and not answered. The newest of each document waits.
+    Starting(BTreeMap<Box<str>, (Uri, Document)>),
+    Running,
+    /// `shutdown` is sent, or the server never started. Nothing more is told to it.
+    Closing,
+}
+
+/// The conversation with one server. Each call adds the messages to send to `out`.
+///
+/// After every public call: a server that is starting was told of no document, and each held
+/// document is held under its own URI.
+#[derive(Debug)]
+pub(super) struct Session {
+    /// The name of the server in the config, which is the section it may ask settings by.
+    name: Box<str>,
+    folder: WorkspaceFolder,
+    settings: Value,
+    phase: Phase,
+    /// The URIs the server was sent `didOpen` for.
+    opened: BTreeSet<Box<str>>,
+}
+
+impl Session {
+    /// Starts the conversation, adding `initialize` to `out`.
+    pub(super) fn new(
+        name: &str,
+        root: Uri,
+        options: Option<Value>,
+        settings: Value,
+        out: &mut Vec<Value>,
+    ) -> Self {
+        let folder = WorkspaceFolder {
+            name: folder_name(root.as_str()).into(),
+            uri: root,
+        };
+        out.push(request(
+            INITIALIZE_ID,
+            Initialize::METHOD,
+            &initialize_params(&folder, options),
+        ));
+        let session = Self {
+            name: name.into(),
+            folder,
+            settings,
+            phase: Phase::Starting(BTreeMap::new()),
+            opened: BTreeSet::new(),
+        };
+        session.check_invariants();
+        session
+    }
+
+    pub(super) fn is_closing(&self) -> bool {
+        matches!(self.phase, Phase::Closing)
+    }
+
+    /// Tells the server what the document at `uri` holds now.
+    pub(super) fn sync(&mut self, uri: Uri, document: Document, out: &mut Vec<Value>) {
+        match &mut self.phase {
+            Phase::Starting(held) => {
+                held.insert(uri.as_str().into(), (uri, document));
+            }
+            Phase::Running => self.tell(uri, &document, out),
+            Phase::Closing => {}
+        }
+        self.check_invariants();
+    }
+
+    /// Takes a message from the server. An error is why the server can't be used, after which
+    /// the session is closing.
+    pub(super) fn receive(&mut self, message: &Value, out: &mut Vec<Value>) -> Result<()> {
+        let result = match (
+            message.get("method").and_then(Value::as_str),
+            message.get("id"),
+        ) {
+            (Some(method), Some(id)) => {
+                out.push(self.answer(id, method, &message["params"]));
+                Ok(())
+            }
+            (None, Some(id)) => self.response(id, message, out),
+            // Nothing the server says unasked is used yet
+            (_, None) => Ok(()),
+        };
+        self.check_invariants();
+        result
+    }
+
+    /// Asks the server to end. A server that is still starting is only told to exit.
+    pub(super) fn shutdown(&mut self, out: &mut Vec<Value>) {
+        match mem::replace(&mut self.phase, Phase::Closing) {
+            Phase::Starting(_) => out.push(notification(Exit::METHOD, &Value::Null)),
+            Phase::Running => out.push(request(SHUTDOWN_ID, Shutdown::METHOD, &Value::Null)),
+            Phase::Closing => {}
+        }
+        self.check_invariants();
+    }
+
+    fn response(&mut self, id: &Value, message: &Value, out: &mut Vec<Value>) -> Result<()> {
+        match (id.as_u64(), &self.phase) {
+            (Some(INITIALIZE_ID), Phase::Starting(_)) => self.initialized(message, out),
+            (Some(SHUTDOWN_ID), Phase::Closing) => {
+                out.push(notification(Exit::METHOD, &Value::Null));
+                Ok(())
+            }
+            // A late or made-up answer
+            _ => Ok(()),
+        }
+    }
+
+    fn initialized(&mut self, message: &Value, out: &mut Vec<Value>) -> Result<()> {
+        if let Err(err) = accepted(message) {
+            self.phase = Phase::Closing;
+            return Err(err);
+        }
+        out.push(notification(Initialized::METHOD, &InitializedParams {}));
+        if !self.settings.is_null() {
+            let params = DidChangeConfigurationParams {
+                settings: self.settings.clone(),
+            };
+            out.push(notification(DidChangeConfiguration::METHOD, &params));
+        }
+        if let Phase::Starting(held) = mem::replace(&mut self.phase, Phase::Running) {
+            for (uri, document) in held.into_values() {
+                self.tell(uri, &document, out);
+            }
+        }
+        Ok(())
+    }
+
+    fn tell(&mut self, uri: Uri, document: &Document, out: &mut Vec<Value>) {
+        let version = document.version.saturating_as::<i32>();
+        let text = document.rope.to_string();
+        if self.opened.insert(uri.as_str().into()) {
+            let params = DidOpenTextDocumentParams {
+                text_document: TextDocumentItem {
+                    uri,
+                    language_id: document.language.to_string(),
+                    version,
+                    text,
+                },
+            };
+            out.push(notification(DidOpenTextDocument::METHOD, &params));
+            return;
+        }
+        let params = DidChangeTextDocumentParams {
+            text_document: VersionedTextDocumentIdentifier { uri, version },
+            // A change with no range is the whole text
+            content_changes: vec![TextDocumentContentChangeEvent {
+                range: None,
+                range_length: None,
+                text,
+            }],
+        };
+        out.push(notification(DidChangeTextDocument::METHOD, &params));
+    }
+
+    /// The answer to what the server asks. A request is never left unanswered, since a server
+    /// may wait for it, and what it only registers is accepted, since an error stops some.
+    fn answer(&self, id: &Value, method: &str, params: &Value) -> Value {
+        let result = match method {
+            RegisterCapability::METHOD
+            | UnregisterCapability::METHOD
+            | WorkDoneProgressCreate::METHOD => Value::Null,
+            WorkspaceFoldersRequest::METHOD => json!([self.folder]),
+            WorkspaceConfiguration::METHOD => self.configuration(params),
+            _ => {
+                let error = json!({"code": METHOD_NOT_FOUND, "message": "method not found"});
+                return json!({"jsonrpc": "2.0", "id": id, "error": error});
+            }
+        };
+        json!({"jsonrpc": "2.0", "id": id, "result": result})
+    }
+
+    /// One value for each item asked for, in order.
+    fn configuration(&self, params: &Value) -> Value {
+        let Ok(params) = serde_json::from_value::<ConfigurationParams>(params.clone()) else {
+            return json!([]);
+        };
+        params
+            .items
+            .iter()
+            .map(|item| self.section(item.section.as_deref()))
+            .collect()
+    }
+
+    /// The settings under the dotted path `section`. The server's own name is all of them, when
+    /// they have no table of that name.
+    fn section(&self, section: Option<&str>) -> Value {
+        let Some(section) = section.filter(|section| !section.is_empty()) else {
+            return self.settings.clone();
+        };
+        let found = section
+            .split('.')
+            .try_fold(&self.settings, |value, key| value.get(key));
+        match found {
+            Some(value) => value.clone(),
+            None if section == &*self.name => self.settings.clone(),
+            None => Value::Null,
+        }
+    }
+
+    fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        let Phase::Starting(held) = &self.phase else {
+            return;
+        };
+        assert!(
+            self.opened.is_empty(),
+            "a server that hasn't started was told of no document"
+        );
+        assert!(
+            held.iter().all(|(key, (uri, _))| &**key == uri.as_str()),
+            "a document is held under its own URI"
+        );
+    }
+}
+
+/// Whether the answer to `initialize` is one to go on with.
+fn accepted(message: &Value) -> Result<()> {
+    if let Some(error) = message.get("error") {
+        let said = error["message"].as_str().unwrap_or("no reason given");
+        bail!("it refused to start: {said}");
+    }
+    let encoding = &message["result"]["capabilities"]["positionEncoding"];
+    match encoding.as_str() {
+        None | Some("utf-8" | "utf-16") => Ok(()),
+        Some(other) => bail!("it picked the position encoding {other}"),
+    }
+}
+
+fn initialize_params(folder: &WorkspaceFolder, options: Option<Value>) -> InitializeParams {
+    #[allow(deprecated, reason = "older servers only read `root_uri`")]
+    InitializeParams {
+        process_id: Some(process::id()),
+        root_uri: Some(folder.uri.clone()),
+        workspace_folders: Some(vec![folder.clone()]),
+        initialization_options: options,
+        client_info: Some(ClientInfo {
+            name: "wend".into(),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+        }),
+        capabilities: ClientCapabilities {
+            general: Some(GeneralClientCapabilities {
+                position_encodings: Some(vec![
+                    PositionEncodingKind::UTF8,
+                    PositionEncodingKind::UTF16,
+                ]),
+                ..GeneralClientCapabilities::default()
+            }),
+            window: Some(WindowClientCapabilities {
+                work_done_progress: Some(true),
+                ..WindowClientCapabilities::default()
+            }),
+            workspace: Some(WorkspaceClientCapabilities {
+                configuration: Some(true),
+                workspace_folders: Some(true),
+                ..WorkspaceClientCapabilities::default()
+            }),
+            ..ClientCapabilities::default()
+        },
+        ..InitializeParams::default()
+    }
+}
+
+/// The last part of a URI, which names its folder.
+fn folder_name(uri: &str) -> &str {
+    uri.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+}
+
+fn request(id: u64, method: &str, params: &impl Serialize) -> Value {
+    let mut message = notification(method, params);
+    message["id"] = id.into();
+    message
+}
+
+fn notification(method: &str, params: &impl Serialize) -> Value {
+    let params = serde_json::to_value(params).expect("the protocol's types are plain data");
+    if params.is_null() {
+        return json!({"jsonrpc": "2.0", "method": method});
+    }
+    json!({"jsonrpc": "2.0", "method": method, "params": params})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uri(text: &str) -> Uri {
+        text.parse().unwrap()
+    }
+
+    fn document(version: u64, text: &str) -> Document {
+        Document {
+            language: "rust".into(),
+            version,
+            rope: Rope::from(text),
+        }
+    }
+
+    fn started(settings: Value) -> (Session, Vec<Value>) {
+        let mut out = vec![];
+        let session = Session::new("ra", uri("file:///p"), None, settings, &mut out);
+        (session, out)
+    }
+
+    fn methods(out: &[Value]) -> Vec<&str> {
+        out.iter()
+            .map(|message| message["method"].as_str().unwrap_or("(answer)"))
+            .collect()
+    }
+
+    fn ready(session: &mut Session, out: &mut Vec<Value>) {
+        let answer = json!({"id": INITIALIZE_ID, "result": {"capabilities": {}}});
+        session.receive(&answer, out).unwrap();
+    }
+
+    #[test]
+    fn documents_wait_for_the_server_and_only_the_newest_of_each_is_sent() {
+        let (mut session, mut out) = started(Value::Null);
+        session.sync(uri("file:///p/a"), document(1, "a"), &mut out);
+        session.sync(uri("file:///p/a"), document(2, "ab"), &mut out);
+        assert_eq!(methods(&out), ["initialize"], "nothing before it answers");
+
+        out.clear();
+        ready(&mut session, &mut out);
+
+        assert_eq!(methods(&out), ["initialized", "textDocument/didOpen"]);
+        assert_eq!(out[1]["params"]["textDocument"]["text"], "ab");
+        assert_eq!(out[1]["params"]["textDocument"]["version"], 2);
+    }
+
+    #[test]
+    fn a_document_is_opened_once_and_then_changed_whole() {
+        let (mut session, mut out) = started(Value::Null);
+        ready(&mut session, &mut out);
+        out.clear();
+
+        session.sync(uri("file:///p/a"), document(1, "a"), &mut out);
+        session.sync(uri("file:///p/a"), document(2, "b"), &mut out);
+
+        assert_eq!(
+            methods(&out),
+            ["textDocument/didOpen", "textDocument/didChange"]
+        );
+        assert_eq!(out[1]["params"]["contentChanges"], json!([{"text": "b"}]));
+    }
+
+    #[test]
+    fn a_server_that_refuses_or_picks_another_encoding_is_not_used() {
+        for answer in [
+            json!({"id": INITIALIZE_ID, "error": {"code": 1, "message": "no"}}),
+            json!({"id": INITIALIZE_ID, "result": {"capabilities": {"positionEncoding": "utf-32"}}}),
+        ] {
+            let (mut session, mut out) = started(Value::Null);
+
+            assert!(session.receive(&answer, &mut out).is_err());
+            assert!(session.is_closing());
+        }
+    }
+
+    #[test]
+    fn the_requests_of_the_server_are_answered() {
+        let (mut session, mut out) = started(json!({"check": {"command": "clippy"}}));
+        out.clear();
+        let ask =
+            |method: &str, params: Value| json!({"id": "x", "method": method, "params": params});
+        let items = json!({"items": [{"section": "ra"}, {"section": "check.command"}, {"section": "other"}]});
+
+        for (method, params) in [
+            ("client/registerCapability", json!({"registrations": []})),
+            ("workspace/configuration", items),
+            ("workspace/applyEdit", json!({})),
+        ] {
+            session.receive(&ask(method, params), &mut out).unwrap();
+        }
+
+        assert_eq!(out[0], json!({"jsonrpc": "2.0", "id": "x", "result": null}));
+        assert_eq!(
+            out[1]["result"],
+            json!([{"check": {"command": "clippy"}}, "clippy", null])
+        );
+        assert_eq!(out[2]["error"]["code"], METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn shutting_down_asks_first_and_then_says_exit() {
+        let (mut session, mut out) = started(Value::Null);
+        ready(&mut session, &mut out);
+        out.clear();
+
+        session.shutdown(&mut out);
+        session.sync(uri("file:///p/a"), document(1, "a"), &mut out);
+        session
+            .receive(
+                &json!({"id": 7, "method": "client/registerCapability"}),
+                &mut out,
+            )
+            .unwrap();
+        session
+            .receive(&json!({"id": SHUTDOWN_ID, "result": null}), &mut out)
+            .unwrap();
+
+        assert_eq!(methods(&out), ["shutdown", "(answer)", "exit"]);
+    }
+}

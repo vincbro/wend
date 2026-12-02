@@ -25,6 +25,12 @@ impl Places {
         }
     }
 
+    /// The folder the user works in.
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// The absolute and normal spelling of `typed`, a path as a user writes it. A leading `~` is
     /// the home, a relative path starts at the root, and `.`, `..` and repeated slashes are
     /// taken out. No file is looked at, so a link is not followed and a file that isn't there

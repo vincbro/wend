@@ -1,0 +1,483 @@
+//! The language servers. A thread of its own owns them all, so starting one, or one that is
+//! slow, never holds up the screen.
+//!
+//! A server is started for a trusted root the first time a document under it is told, and one
+//! process serves every language that lists it there.
+
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::{Arc, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
+
+use serde_json::Value;
+use wend_core::{
+    config::{self, Server},
+    input::{Failure, Input},
+};
+
+use crate::{
+    language::Languages,
+    lsp::{
+        process::{Heard, Process},
+        session::Session,
+    },
+    trust::Trust,
+};
+
+mod framing;
+#[cfg(test)]
+mod fuzz;
+mod location;
+mod process;
+mod session;
+pub(crate) use session::Document;
+
+/// How long the servers have to end by themselves before they are killed.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
+
+enum Message {
+    Document { path: Arc<Path>, document: Document },
+    Heard { server: usize, heard: Heard },
+    Trust { folder: Box<Path>, trusted: bool },
+    Stop,
+}
+
+/// The handle on the thread of the servers. Dropping it ends them, and waits until they have.
+pub(crate) struct Lsp {
+    messages: mpsc::Sender<Message>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl Lsp {
+    pub(crate) fn new(languages: Languages, trust: Trust, input: mpsc::Sender<Input>) -> Self {
+        let (messages, waiting) = mpsc::channel();
+        let manager = Manager {
+            languages,
+            input,
+            messages: messages.clone(),
+            servers: Vec::new(),
+            trust,
+            documents: BTreeMap::new(),
+        };
+        Self {
+            messages,
+            thread: Some(thread::spawn(move || manager.serve(&waiting))),
+        }
+    }
+
+    /// Tells the server of `document`'s language what the file at `path` holds, starting it
+    /// first when it isn't running. A language with no server is nothing to do, and a root
+    /// that isn't trusted waits until it is.
+    pub(crate) fn document(&self, path: Arc<Path>, document: Document) {
+        // Only fails when the thread panicked, which has been printed
+        drop(self.messages.send(Message::Document { path, document }));
+    }
+}
+
+impl Lsp {
+    /// Trusts `folder` or stops trusting it. The servers that may now run are started, and the
+    /// ones that may no longer are killed.
+    pub(crate) fn trust(&self, folder: Box<Path>, trusted: bool) {
+        drop(self.messages.send(Message::Trust { folder, trusted }));
+    }
+}
+
+impl Drop for Lsp {
+    fn drop(&mut self) {
+        drop(self.messages.send(Message::Stop));
+        if let Some(thread) = self.thread.take() {
+            drop(thread.join());
+        }
+    }
+}
+
+/// A server that was started for a root.
+struct Slot {
+    name: Box<str>,
+    root: Box<Path>,
+    /// None once it failed or ended. It isn't started again.
+    running: Option<(Process, Session)>,
+    /// Whether it was killed because its root stopped being trusted. Another is started for
+    /// the root when it is trusted again.
+    revoked: bool,
+}
+
+/// Owns the servers, on its thread.
+///
+/// After every call: a server's number, which its reader says what it hears with, is its place
+/// in `servers`, so none is ever removed, no two that aren't revoked have the same name and
+/// root, and a server only runs in a trusted root.
+struct Manager {
+    languages: Languages,
+    input: mpsc::Sender<Input>,
+    /// For the readers of the servers to say what they hear.
+    messages: mpsc::Sender<Message>,
+    servers: Vec<Slot>,
+    trust: Trust,
+    /// The newest of each document that has a server, to tell one that starts later.
+    documents: BTreeMap<Arc<Path>, Document>,
+}
+
+impl Manager {
+    fn serve(mut self, waiting: &mpsc::Receiver<Message>) {
+        for message in waiting {
+            match message {
+                Message::Document { path, document } => self.sync(&path, document),
+                Message::Trust { folder, trusted } => self.set_trust(&folder, trusted),
+                Message::Heard { server, heard } => self.heard(server, heard),
+                Message::Stop => break,
+            }
+        }
+        self.stop(waiting);
+    }
+
+    fn sync(&mut self, path: &Arc<Path>, document: Document) {
+        // A copy shares the tables, and leaves `self` free to start the server
+        let languages = self.languages.clone();
+        let Some((name, server)) = languages.server_of(&document.language) else {
+            return;
+        };
+        let root = location::root(path, &server.roots);
+        self.documents.insert(Arc::clone(path), document.clone());
+        if !self.trust.covers(root) {
+            self.check_invariants();
+            return;
+        }
+        let known = self
+            .servers
+            .iter()
+            .position(|slot| !slot.revoked && &*slot.name == name && *slot.root == *root);
+        let index = known.unwrap_or_else(|| {
+            let running = self.start(self.servers.len(), name, server, root);
+            self.servers.push(Slot {
+                name: name.into(),
+                root: root.into(),
+                running,
+                revoked: false,
+            });
+            self.servers.len() - 1
+        });
+        if let Some((process, session)) = &mut self.servers[index].running {
+            let mut out = Vec::new();
+            session.sync(location::uri(path), document, &mut out);
+            send(process, out);
+        }
+        self.check_invariants();
+    }
+
+    fn set_trust(&mut self, folder: &Path, trusted: bool) {
+        // The documents whose servers may not be told of them yet
+        let waiting: Vec<_> = self
+            .documents
+            .iter()
+            .filter(|(path, document)| !self.is_allowed(path, document))
+            .map(|(path, document)| (Arc::clone(path), document.clone()))
+            .collect();
+        if let Err(err) = self.trust.set(folder, trusted) {
+            self.send_failure(Failure::Trust {
+                reason: err.to_string().into(),
+            });
+        }
+        for slot in &mut self.servers {
+            if !self.trust.covers(&slot.root) && slot.running.take().is_some() {
+                slot.revoked = true;
+            }
+        }
+        for (path, document) in waiting {
+            self.sync(&path, document);
+        }
+        self.check_invariants();
+    }
+
+    /// Whether the root of the server of `document` is trusted.
+    fn is_allowed(&self, path: &Path, document: &Document) -> bool {
+        self.languages
+            .server_of(&document.language)
+            .is_some_and(|(_, server)| self.trust.covers(location::root(path, &server.roots)))
+    }
+
+    /// Starts the server `name` as number `index`, saying why when it can't.
+    fn start(
+        &self,
+        index: usize,
+        name: &str,
+        server: &Server,
+        root: &Path,
+    ) -> Option<(Process, Session)> {
+        let messages = self.messages.clone();
+        let heard = move |heard| {
+            let message = Message::Heard {
+                server: index,
+                heard,
+            };
+            messages.send(message).is_ok()
+        };
+        let process = match Process::start(&server.command, &server.args, root, heard) {
+            Ok(process) => process,
+            Err(error) => {
+                self.failed(name, &format!("cannot run {}: {error}", server.command));
+                return None;
+            }
+        };
+        let mut out = Vec::new();
+        let session = Session::new(
+            name,
+            location::uri(root),
+            server.options.as_ref().map(json),
+            server.settings.as_ref().map(json).unwrap_or_default(),
+            &mut out,
+        );
+        send(&process, out);
+        Some((process, session))
+    }
+
+    fn heard(&mut self, server: usize, heard: Heard) {
+        let slot = &mut self.servers[server];
+        let Some((process, session)) = &mut slot.running else {
+            return;
+        };
+        let mut out = Vec::new();
+        let failure = match heard {
+            Heard::Message(message) => session
+                .receive(&message, &mut out)
+                .err()
+                .map(|err| err.to_string()),
+            Heard::Closed if session.is_closing() => return,
+            Heard::Closed => Some("it exited".to_owned()),
+        };
+        send(process, out);
+        if let Some(reason) = failure {
+            slot.running = None;
+            let name = slot.name.clone();
+            self.failed(&name, &reason);
+        }
+        self.check_invariants();
+    }
+
+    /// Asks every server to end, and kills the ones that haven't after a short wait.
+    fn stop(mut self, waiting: &mpsc::Receiver<Message>) {
+        for (process, session) in self
+            .servers
+            .iter_mut()
+            .filter_map(|slot| slot.running.as_mut())
+        {
+            let mut out = Vec::new();
+            session.shutdown(&mut out);
+            send(process, out);
+        }
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        while self.is_any_running() && Instant::now() < deadline {
+            // Short, since a server's output may end before its process does
+            if let Ok(Message::Heard { server, heard }) =
+                waiting.recv_timeout(Duration::from_millis(10))
+            {
+                self.heard(server, heard);
+            }
+        }
+        // Dropping the rest kills them
+    }
+
+    fn is_any_running(&mut self) -> bool {
+        self.servers
+            .iter_mut()
+            .filter_map(|slot| slot.running.as_mut())
+            .any(|(process, _)| !process.has_exited())
+    }
+
+    fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        for (index, slot) in self.servers.iter().enumerate() {
+            assert!(
+                slot.running.is_none() || self.trust.covers(&slot.root),
+                "a server only runs in a trusted root"
+            );
+            assert!(
+                slot.revoked
+                    || !self.servers[..index].iter().any(|other| !other.revoked
+                        && other.name == slot.name
+                        && other.root == slot.root),
+                "one server is started for a name and a root"
+            );
+        }
+    }
+
+    fn failed(&self, name: &str, reason: &str) {
+        self.send_failure(Failure::Server {
+            name: name.into(),
+            reason: reason.into(),
+        });
+    }
+
+    fn send_failure(&self, failure: Failure) {
+        // The editor is gone when this fails, and nobody is left to hear it
+        drop(self.input.send(Input::Failed(failure)));
+    }
+}
+
+fn send(process: &Process, out: Vec<Value>) {
+    for message in out {
+        process.send(message);
+    }
+}
+
+/// A value of the config as the server is sent it.
+fn json(value: &config::Value) -> Value {
+    use config::Value as Config;
+
+    match value {
+        Config::Boolean(value) => (*value).into(),
+        Config::Integer(value) => (*value).into(),
+        Config::Float(value) => (*value).into(),
+        Config::String(value) => (**value).into(),
+        Config::Array(values) => values.iter().map(json).collect(),
+        Config::Table(table) => table
+            .iter()
+            .map(|(key, value)| (key.to_string(), json(value)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use wend_core::{Rope, config::Config};
+
+    use super::*;
+    use crate::files::testing::folder;
+
+    /// The handle with one server, `script` run by `sh`, for the language `x`.
+    fn start(script: &str) -> (Lsp, mpsc::Receiver<Input>) {
+        let config = format!(
+            "[servers.fake]\ncommand = \"sh\"\nargs = [\"-c\", '''{script}''']\n\
+             [languages.x]\nservers = [\"fake\"]\n"
+        );
+        let grammars = Config::parse(&config).unwrap().grammars;
+        let languages = Languages::new(&config, grammars, None).unwrap();
+        let (input, answers) = mpsc::channel();
+        (Lsp::new(languages, everything(), input), answers)
+    }
+
+    /// Trust in every folder.
+    fn everything() -> Trust {
+        let mut trust = Trust::default();
+        trust.set(Path::new("/"), true).unwrap();
+        trust
+    }
+
+    fn document() -> Document {
+        Document {
+            language: "x".into(),
+            version: 1,
+            rope: Rope::from("the text"),
+        }
+    }
+
+    fn reason(answers: &mpsc::Receiver<Input>) -> String {
+        match answers.recv_timeout(Duration::from_secs(10)) {
+            Ok(Input::Failed(Failure::Server { reason, .. })) => reason.into(),
+            other => panic!("no failure of a server: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_server_that_exits_is_said_once_and_not_started_again() {
+        let folder = folder("lsp-exit");
+        let (lsp, answers) = start("exit 1");
+        let path: Arc<Path> = folder.join("a.x").into();
+
+        lsp.document(Arc::clone(&path), document());
+        assert_eq!(reason(&answers), "it exited");
+        lsp.document(path, document());
+
+        assert!(answers.recv_timeout(Duration::from_millis(300)).is_err());
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn nothing_starts_until_the_root_is_trusted() {
+        let config = "[servers.gone]\ncommand = \"wend-no-such-server\"\n\
+                      [languages.x]\nservers = [\"gone\"]\n";
+        let grammars = Config::parse(config).unwrap().grammars;
+        let (input, answers) = mpsc::channel();
+        let languages = Languages::new(config, grammars, None).unwrap();
+        let lsp = Lsp::new(languages, Trust::default(), input);
+
+        lsp.document(Path::new("/p/a.x").into(), document());
+        assert!(
+            answers.recv_timeout(Duration::from_millis(300)).is_err(),
+            "not even tried"
+        );
+        lsp.trust(Path::new("/p").into(), true);
+
+        assert!(
+            reason(&answers).starts_with("cannot run"),
+            "the document that waited starts it"
+        );
+    }
+
+    #[test]
+    fn a_server_that_is_not_installed_is_said() {
+        let config = "[servers.gone]\ncommand = \"wend-no-such-server\"\n\
+                      [languages.x]\nservers = [\"gone\"]\n";
+        let grammars = Config::parse(config).unwrap().grammars;
+        let (input, answers) = mpsc::channel();
+        let languages = Languages::new(config, grammars, None).unwrap();
+        let lsp = Lsp::new(languages, everything(), input);
+
+        lsp.document(Path::new("/a.x").into(), document());
+
+        assert!(reason(&answers).starts_with("cannot run wend-no-such-server"));
+    }
+
+    #[test]
+    fn a_server_that_refuses_to_start_is_said() {
+        let folder = folder("lsp-refused");
+        let body = r#"{"id":1,"error":{"message":"no"}}"#;
+        let (lsp, answers) = start(&format!(
+            "printf \"Content-Length: {}\\r\\n\\r\\n%s\" '{body}'; sleep 30",
+            body.len()
+        ));
+
+        lsp.document(folder.join("a.x").into(), document());
+
+        assert_eq!(reason(&answers), "it refused to start: no");
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_server_gets_the_text_after_it_answers_and_is_killed_when_it_stays() {
+        let folder = folder("lsp-text");
+        let log = folder.join("log");
+        let body = r#"{"id":1,"result":{"capabilities":{}}}"#;
+        // Answers `initialize`, keeps what it is sent, and never ends
+        let script = format!(
+            "printf \"Content-Length: {}\\r\\n\\r\\n%s\" '{body}'; cat > {}; sleep 30",
+            body.len(),
+            log.display()
+        );
+        let (lsp, answers) = start(&script);
+
+        lsp.document(folder.join("a.x").into(), document());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !fs::read_to_string(&log).is_ok_and(|said| said.contains("the text")) {
+            assert!(Instant::now() < deadline, "the text never came");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let stopping = Instant::now();
+        drop(lsp);
+
+        assert!(
+            stopping.elapsed() < Duration::from_secs(10),
+            "not waited for"
+        );
+        assert!(answers.try_recv().is_err(), "a stop is no failure");
+        drop(fs::remove_dir_all(folder));
+    }
+}

@@ -18,7 +18,7 @@ impl Editor {
         // An open overlay is first in line for the keys, and takes all of them
         if self.overlays.is_open() {
             let result = self.overlays.key_press(key, &mut self.requests);
-            self.outputs.extend(self.overlays.take_ask());
+            self.outputs.extend(self.overlays.take_output());
             if let Err(error) = result {
                 self.fail(&Error::Command(error));
             }
@@ -114,6 +114,12 @@ impl Editor {
         self.outputs.extend(self.overlays.close());
     }
 
+    pub(super) fn open_trust(&mut self) -> Result<()> {
+        self.close_overlay();
+        self.overlays.open_trust(&self.config, self.places.root())?;
+        Ok(())
+    }
+
     fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
         match action {
             EditorAction::Open(path) => self.outputs.push(Output::Read {
@@ -131,8 +137,9 @@ impl Editor {
             EditorAction::OpenSearch(kind) => {
                 self.close_overlay();
                 self.overlays.open_search(&self.config, *kind)?;
-                self.outputs.extend(self.overlays.take_ask());
+                self.outputs.extend(self.overlays.take_output());
             }
+            EditorAction::OpenTrust => self.open_trust()?,
             EditorAction::CloseOverlay => self.close_overlay(),
             EditorAction::OpenTestOverlay => {
                 self.close_overlay();
@@ -737,6 +744,48 @@ mod tests {
             editor.workspace.hidden_paths(),
             [None, Some(Path::new("/a.txt"))],
             "the unnamed document and the one that was hidden are still there"
+        );
+    }
+
+    /// What the editor in `/p` answers after `keys` in the list that asks about trust.
+    fn answered(keys: &[KeyCode]) -> Option<bool> {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::Places(Places::new(Path::new("/p"), None)));
+        editor.apply(Input::AskTrust);
+        for &code in keys {
+            press(&mut editor, code);
+        }
+        editor.drain_outputs().find_map(|output| match output {
+            Output::Trust { folder, trusted } if &*folder == Path::new("/p") => Some(trusted),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn enter_picks_the_trust_line_the_cursor_is_on_and_starts_on_no() {
+        assert_eq!(answered(&[KeyCode::Enter]), Some(false));
+        assert_eq!(answered(&[KeyCode::Char('j'), KeyCode::Enter]), Some(true));
+        assert_eq!(
+            answered(&[KeyCode::Esc, KeyCode::Enter]),
+            None,
+            "closing picks nothing"
+        );
+    }
+
+    #[test]
+    fn the_trust_command_opens_the_list_again() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+
+        press(&mut editor, KeyCode::Char(':'));
+        type_text(&mut editor, "trust");
+        press(&mut editor, KeyCode::Enter);
+        press(&mut editor, KeyCode::Enter);
+
+        assert!(
+            editor
+                .drain_outputs()
+                .any(|output| matches!(output, Output::Trust { .. })),
+            "the list was open and answered"
         );
     }
 }

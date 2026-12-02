@@ -11,7 +11,7 @@ pub use editor::EditorAction;
 mod overlay;
 pub use overlay::{
     CommandAction, FindAction, OverlayAction, OverlayKind, SearchAction, SearchKind,
-    TestOverlayAction,
+    TestOverlayAction, TrustAction,
 };
 mod scratch;
 pub use scratch::ScratchAction;

@@ -182,6 +182,7 @@ impl Editor {
                 }
             }
             Input::Places(places) => self.places = places,
+            Input::AskTrust => self.open_trust()?,
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Failed(failure) => self.fail(&Error::Frontend(failure)),
             Input::SearchResults { id, text } => self.search_results(id, &text),

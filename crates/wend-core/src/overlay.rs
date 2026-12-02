@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use crate::{
     config::{Config, Target},
     frame::Rect,
@@ -20,6 +22,8 @@ mod shell;
 pub(crate) use shell::ShellOverlay;
 mod test_overlay;
 pub(crate) use test_overlay::TestOverlay;
+mod trust;
+pub(crate) use trust::TrustOverlay;
 
 /// Which overlay is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +32,7 @@ enum Shown {
     Command,
     Search,
     Shell,
+    Trust,
 }
 
 /// The windows that float over the editor, at most one open at a time, which gets the keys and
@@ -46,6 +51,7 @@ pub(crate) struct Overlays {
     command: Option<Box<CommandLine>>,
     search: Option<Box<SearchOverlay>>,
     shell: Option<Box<ShellOverlay>>,
+    trust: Option<Box<TrustOverlay>>,
 }
 
 impl Overlays {
@@ -104,6 +110,16 @@ impl Overlays {
         Ok(shell.start(command))
     }
 
+    /// Opens the list that asks whether `folder` is trusted.
+    pub(crate) fn open_trust(&mut self, config: &Config, folder: &Path) -> Result<()> {
+        match &mut self.trust {
+            Some(trust) => trust.reopen(folder),
+            None => self.trust = Some(Box::new(TrustOverlay::new(config, folder)?)),
+        }
+        self.shown = Some(Shown::Trust);
+        Ok(())
+    }
+
     /// Adds what command `id` printed to its window. Returns the output that stops the command,
     /// when it printed more than the window keeps.
     pub(crate) fn shell_print(&mut self, id: u64, text: &str) -> Option<Output> {
@@ -147,14 +163,20 @@ impl Overlays {
                     overlay.key_press(key, requests);
                 }
             }
+            (Some(Shown::Trust), ..) => {
+                if let Some(overlay) = &mut self.trust {
+                    overlay.key_press(key, requests);
+                }
+            }
             _ => {}
         }
         Ok(())
     }
 
-    /// The search the open overlay wants the frontend to run, if it has one.
-    pub(crate) fn take_ask(&mut self) -> Option<Output> {
-        self.search.as_mut()?.take_ask()
+    /// What an overlay has for the frontend: a search to run, or an answer about trust.
+    pub(crate) fn take_output(&mut self) -> Option<Output> {
+        let search = self.search.as_mut().and_then(|search| search.take_ask());
+        search.or_else(|| self.trust.as_mut()?.take_answer())
     }
 
     /// Does an action of an overlay's own group. One of another overlay's group is dropped.
@@ -190,6 +212,7 @@ impl Overlays {
             Target::Overlay(input::action::OverlayKind::Command),
             Target::Overlay(input::action::OverlayKind::Search),
             Target::Overlay(input::action::OverlayKind::Shell),
+            Target::Overlay(input::action::OverlayKind::Trust),
         ] {
             config.keys.trees(target)?;
         }
@@ -205,12 +228,18 @@ impl Overlays {
         if let Some(shell) = &mut self.shell {
             shell.set_config(config)?;
         }
+        if let Some(trust) = &mut self.trust {
+            trust.set_config(config)?;
+        }
         Ok(())
     }
 
     /// Draws the open overlay, if there is one, over the whole of `bounds`. Every overlay is in a
     /// pane, placed where its layout says, so none draws a border of its own.
     pub(crate) fn render(&mut self, bounds: Rect, canvas: &mut Canvas<'_>) {
+        if let (Some(Shown::Trust), Some(overlay)) = (self.shown, &mut self.trust) {
+            framed(&mut **overlay, bounds, canvas);
+        }
         match (
             self.shown,
             &mut self.test,
@@ -239,6 +268,7 @@ impl Overlays {
                 Some(Shown::Command) => self.command.is_some(),
                 Some(Shown::Search) => self.search.is_some(),
                 Some(Shown::Shell) => self.shell.is_some(),
+                Some(Shown::Trust) => self.trust.is_some(),
             },
             "an overlay is built before it is opened, so the open one is in its slot"
         );
@@ -253,6 +283,9 @@ impl Overlays {
         }
         if let Some(shell) = &self.shell {
             shell.check_invariants();
+        }
+        if let Some(trust) = &self.trust {
+            trust.check_invariants();
         }
     }
 }

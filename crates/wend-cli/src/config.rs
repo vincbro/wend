@@ -31,6 +31,21 @@ fn cache_root() -> Option<PathBuf> {
     Some(directory.join("wend"))
 }
 
+/// The file the trusted folders are saved in: `$XDG_DATA_HOME/wend/trusted`, or under
+/// `~/.local/share`. Not the cache, which is for what can be made again.
+pub(crate) fn trust_file() -> Option<Box<Path>> {
+    // A relative folder would be read from where wend is started, where a project could put a
+    // list of its own
+    let absolute = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|directory| directory.is_absolute())
+    };
+    let directory =
+        absolute("XDG_DATA_HOME").or_else(|| Some(absolute("HOME")?.join(".local/share")))?;
+    Some(directory.join("wend").join("trusted").into())
+}
+
 /// Where wend keeps the grammars it builds, which the editor reads.
 pub(crate) fn cache_directory() -> Option<PathBuf> {
     Some(cache_root()?.join("grammars"))

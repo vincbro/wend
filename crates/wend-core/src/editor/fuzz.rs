@@ -39,6 +39,8 @@ enum Call {
     /// Sends bytes that aren't a grammar. Loading the real one takes about 450 ms, so the
     /// tests of the buffer and of `load_language` cover that.
     BadLanguage,
+    /// Asks whether the folder is trusted, so keys then go to the list.
+    AskTrust,
     /// The answer to a request for the grammar of text inside a file, which the frontend gives
     /// for a language that was asked for or not: none, or bytes that aren't a grammar.
     Grammar {
@@ -117,6 +119,7 @@ fn call() -> impl Strategy<Value = Call> {
             prop::option::of(collection::vec(any::<u8>(), 0..16))
         )
             .prop_map(|(tag, bytes)| Call::Grammar { tag, bytes }),
+        1 => Just(Call::AskTrust),
         2 => (0..5usize, 0..PATHS.len(), text_box_fuzz::text())
             .prop_map(|(kind, path, reason)| Call::Failed { kind, path, reason }),
         2 => (1..=4u64, text_box_fuzz::text())
@@ -201,6 +204,7 @@ impl Frontend {
                     overlays: Box::default(),
                 }),
             },
+            Call::AskTrust => Input::AskTrust,
             Call::BadLanguage => Input::Language {
                 tag: LanguageTag::new("rust"),
                 grammar: Some(GrammarFiles {

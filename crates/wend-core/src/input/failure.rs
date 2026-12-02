@@ -29,4 +29,10 @@ pub enum Failure {
     /// The command `id`, asked for with `Output::Shell`, could not be started.
     #[error("cannot run the command: {reason}")]
     Shell { id: u64, reason: Box<str> },
+    /// What the user picked about trust could not be saved, so it only holds until the end.
+    #[error("cannot save what is trusted: {reason}")]
+    Trust { reason: Box<str> },
+    /// A language server could not be started, or stopped. It isn't started again.
+    #[error("language server {name}: {reason}")]
+    Server { name: Box<str>, reason: Box<str> },
 }

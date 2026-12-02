@@ -329,6 +329,7 @@ impl Session {
                 | Output::Search { .. }
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }
+                | Output::Trust { .. }
                 | Output::Quit => {}
             }
             self.outputs.extend(self.editor.drain_outputs());

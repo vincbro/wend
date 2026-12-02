@@ -324,6 +324,17 @@ impl TextBox {
             .to_owned()
     }
 
+    #[must_use]
+    pub(crate) fn head_line(&self) -> usize {
+        let rope = self.buffer.rope();
+        let line = rope.line_of_byte(self.selection.head());
+        if line >= rope.line_len() {
+            rope.line_len()
+        } else {
+            line
+        }
+    }
+
     /// Returns where the head is in the frame, scrolling first so it is on screen, none if
     /// the area is empty. The area comes from the terminal, which can report no size at all.
     pub fn cursor_position(&mut self) -> Option<CellPosition> {

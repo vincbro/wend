@@ -76,6 +76,9 @@ pub enum Input {
     /// Where the editor is in the file system: the root it works in and the home. The frontend
     /// sends it first, since the editor never looks at the disk and so can't tell.
     Places(Places),
+    /// Asks the user whether the folder of `Places` is trusted, which is answered with
+    /// `Output::Trust` when they pick.
+    AskTrust,
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.
     Config(Box<Config>),

@@ -76,6 +76,7 @@ impl Keys {
             Target::Overlay(OverlayKind::Search) => Some(&self.search),
             Target::Overlay(OverlayKind::Find) => Some(&self.find),
             Target::Overlay(OverlayKind::Shell) => Some(&self.shell),
+            Target::Overlay(OverlayKind::Trust) => Some(&self.trust),
         }
     }
 }

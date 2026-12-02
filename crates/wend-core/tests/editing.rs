@@ -13,6 +13,7 @@ use wend_core::{
         key::{Key, KeyCode},
     },
     output::Output,
+    places::Places,
     syntax::{Highlight, LanguageTag},
 };
 
@@ -1810,5 +1811,34 @@ mod documents {
             Some("rust".to_owned()),
             "the ending says it, as the config has it"
         );
+    }
+}
+
+#[cfg(test)]
+mod trust {
+    use super::*;
+
+    #[test]
+    fn the_folder_is_trusted_only_by_picking_yes() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        exchange(
+            &mut editor,
+            Input::Places(Places::new(Path::new("/work"), None)),
+        );
+        let mut answer = |keys: &str| {
+            let mut outputs = exchange(&mut editor, Input::AskTrust);
+            for c in keys.chars() {
+                outputs.extend(exchange(&mut editor, key_input(c)));
+            }
+            outputs.into_iter().find_map(|output| match output {
+                Output::Trust { folder, trusted } => Some((folder, trusted)),
+                _ => None,
+            })
+        };
+        let work: Box<Path> = Path::new("/work").into();
+
+        assert_eq!(answer("\n"), Some((work.clone(), false)), "starts on no");
+        assert_eq!(answer("j\n"), Some((work, true)));
+        assert_eq!(answer("\u{1b}"), None, "closing answers nothing");
     }
 }

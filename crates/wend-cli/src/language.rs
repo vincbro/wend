@@ -19,7 +19,7 @@ use std::{
 use anyhow::Context;
 use serde::{Deserialize, de::IntoDeserializer};
 use wend_core::{
-    config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable, Servers},
+    config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable, Server, Servers},
     input::{Failure, GrammarFiles, Input, OverlayFiles},
     syntax::LanguageTag,
 };
@@ -66,6 +66,7 @@ struct Entry {
 pub(crate) struct Languages {
     entries: Arc<BTreeMap<String, Entry>>,
     grammars: Arc<Grammars>,
+    servers: Arc<Servers>,
     /// Where `wend grammar build` puts the grammars it builds, none without a home folder.
     cache: Option<PathBuf>,
 }
@@ -107,8 +108,15 @@ impl Languages {
         Ok(Self {
             entries: Arc::new(entries),
             grammars: Arc::new(grammars),
+            servers: Arc::new(servers),
             cache,
         })
+    }
+
+    /// The server the language `tag` is shown with and its name, which is the first it lists.
+    pub(crate) fn server_of(&self, tag: &str) -> Option<(&str, &Server)> {
+        let name = self.entries.get(tag)?.servers.first()?;
+        Some((name, self.servers.get(name)?))
     }
 
     /// The grammars each language uses, as the tool that builds them needs to know it: the name
@@ -508,6 +516,19 @@ mod tests {
 
     const PYTHON: &str = "[languages.python]\nendings = [\".py\"]\n\
          [grammars.python.git]\nurl = \"https://x/python\"\nrev = \"abc123\"\nbuild = \"make\"\nwasm = \"x.wasm\"\nhighlights = \"h.scm\"\n";
+
+    #[test]
+    fn a_language_is_shown_with_the_first_server_it_lists() {
+        let config = "[servers.one]\ncommand = \"1\"\n[servers.two]\ncommand = \"2\"\n\
+                      [languages.x]\nservers = [\"two\", \"one\"]\n";
+        let grammars = Config::parse(config).unwrap().grammars;
+        let languages = Languages::new(config, grammars, None).unwrap();
+
+        let (name, server) = languages.server_of("x").unwrap();
+
+        assert_eq!((name, &*server.command), ("two", "2"));
+        assert!(languages.server_of("unknown").is_none(), "no such language");
+    }
 
     #[test]
     fn a_grammar_that_was_built_is_read_from_the_cache_at_its_commit() {

@@ -4,7 +4,7 @@ use std::{
     env,
     io::{self, Write},
     panic,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc,
     thread,
 };
@@ -23,8 +23,10 @@ use wend_core::{
 
 use crate::{
     files::Files,
+    lsp::Lsp,
     router::{Routed, Router},
     screen::TerminalGuard,
+    trust::Trust,
 };
 
 mod args;
@@ -34,6 +36,7 @@ mod files;
 mod grammar;
 mod input;
 mod language;
+mod lsp;
 mod process;
 mod resolve;
 mod router;
@@ -41,6 +44,7 @@ mod screen;
 mod search;
 mod shell;
 mod theme;
+mod trust;
 
 fn main() -> Result<()> {
     let command = args::parse_args()?;
@@ -93,11 +97,15 @@ fn edit(file: Option<String>) -> Result<()> {
 
     let (output_tx, output_rx) = mpsc::channel();
     let (input_tx, input_rx) = mpsc::channel();
+    let root = env::current_dir().context("failed to read the current folder")?;
+    let trust = Trust::load(config::trust_file());
+    let is_trusted = trust.covers(&root);
     // Everything that isn't drawing is on a thread of its own, behind the router
     let mut router = Router::new(
         Files::new(input_tx.clone()),
         search::Search::new(&config.search, input_tx.clone()),
         shell::Shell::new(input_tx.clone()),
+        Lsp::new(languages.clone(), trust, input_tx.clone()),
         languages,
         input_tx.clone(),
     );
@@ -108,34 +116,7 @@ fn edit(file: Option<String>) -> Result<()> {
     let area = Area::new(window.columns, window.rows);
     let mut editor = Editor::new(area, &config).context("failed to start the editor")?;
 
-    // First, since every path that comes after is read against where the editor is
-    let root = env::current_dir().context("failed to read the current folder")?;
-    let home = env::var_os("HOME").map(PathBuf::from);
-    input_tx
-        .send(Input::Places(Places::new(&root, home.as_deref())))
-        .context("the editor stopped before it was told where it is")?;
-    // The editor draws when an input reaches it, so this makes the first frame, which a start
-    // with no file would otherwise wait for a key to get
-    input_tx
-        .send(Input::Resize(area))
-        .context("the editor stopped before it was sized")?;
-    // Said in the status bar with the first frame, since the editor starts on the defaults
-    if !problems.is_empty() {
-        input_tx
-            .send(Input::Failed(Failure::Config {
-                reason: problems.join("; ").into(),
-            }))
-            .context("the editor stopped before the config problem was sent")?;
-    }
-    // No file is a start with an unnamed buffer. A file that can't be read is said in the status
-    // bar, as any other failure is, and doesn't end the editor.
-    if let Some(file) = file {
-        input_tx
-            .send(Input::Action(Action::Editor(EditorAction::Open(
-                PathBuf::from(file).into_boxed_path(),
-            ))))
-            .context("the editor stopped before the file was sent")?;
-    }
+    send_start(&input_tx, area, &root, is_trusted, &problems, file)?;
 
     let editor_thread = thread::spawn(move || -> Result<()> {
         // The inputs waiting, kept between batches so it only grows when a burst is bigger
@@ -204,6 +185,51 @@ fn edit(file: Option<String>) -> Result<()> {
         editor_thread
             .join()
             .map_err(|_| anyhow!("the editor thread panicked"))??;
+    }
+
+    Ok(())
+}
+
+/// Sends what the editor is started with, in the order it has to get it.
+fn send_start(
+    input_tx: &mpsc::Sender<Input>,
+    area: Area,
+    root: &Path,
+    is_trusted: bool,
+    problems: &[String],
+    file: Option<String>,
+) -> Result<()> {
+    // First, since every path that comes after is read against where the editor is
+    let home = env::var_os("HOME").map(PathBuf::from);
+    input_tx
+        .send(Input::Places(Places::new(root, home.as_deref())))
+        .context("the editor stopped before it was told where it is")?;
+    // The editor draws when an input reaches it, so this makes the first frame, which a start
+    // with no file would otherwise wait for a key to get
+    input_tx
+        .send(Input::Resize(area))
+        .context("the editor stopped before it was sized")?;
+    if !is_trusted {
+        input_tx
+            .send(Input::AskTrust)
+            .context("the editor stopped before it asked about trust")?;
+    }
+    // Said in the status bar with the first frame, since the editor starts on the defaults
+    if !problems.is_empty() {
+        input_tx
+            .send(Input::Failed(Failure::Config {
+                reason: problems.join("; ").into(),
+            }))
+            .context("the editor stopped before the config problem was sent")?;
+    }
+    // No file is a start with an unnamed buffer. A file that can't be read is said in the status
+    // bar, as any other failure is, and doesn't end the editor.
+    if let Some(file) = file {
+        input_tx
+            .send(Input::Action(Action::Editor(EditorAction::Open(
+                PathBuf::from(file).into_boxed_path(),
+            ))))
+            .context("the editor stopped before the file was sent")?;
     }
 
     Ok(())

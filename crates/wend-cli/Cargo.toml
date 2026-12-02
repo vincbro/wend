@@ -12,14 +12,18 @@ categories = ["text-editors", "command-line-utilities"]
 
 [dependencies]
 anyhow.workspace = true
+az.workspace = true
 crossterm.workspace = true
 lexopt.workspace = true
+lsp-types.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 toml_edit.workspace = true
 wend-core.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+proptest.workspace = true
 
 [lints]
 workspace = true

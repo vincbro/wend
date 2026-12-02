@@ -146,6 +146,15 @@ x = "select_row" # select the screen row the cursor is on
 [keys.shell.normal]
 "<esc>" = "close_overlay" # close the window and stop the command
 
+# What the list that asks whether a folder is trusted binds over the shared keys. It must keep a
+# binding that closes it, which leaves things as they were.
+[keys.trust.normal]
+"<esc>" = "close_overlay" # close without choosing
+"<enter>" = "pick_trust"  # choose the line the cursor is on
+
+[keys.trust.select]
+"<enter>" = "pick_trust" # choose the line the cursor is on
+
 [search]
 # What finds the results the search lists, run by `sh -c` for each query. Each prints one result
 # per line, and gets the query in the environment variable `WEND_QUERY`, which is never written

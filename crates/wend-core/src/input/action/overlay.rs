@@ -8,6 +8,8 @@ pub enum OverlayKind {
     Find,
     /// The window that shows what a command prints.
     Shell,
+    /// The list that asks whether a folder is trusted.
+    Trust,
 }
 
 /// What the search looks for.
@@ -46,6 +48,7 @@ pub enum OverlayAction {
     Command(CommandAction),
     Search(SearchAction),
     Find(FindAction),
+    Trust(TrustAction),
 }
 
 /// What the test overlay does. It has no actions yet, so there is no value of this type.
@@ -63,6 +66,13 @@ pub enum CommandAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchAction {
     /// Closes the search and opens the file on the line the results' cursor is on.
+    Pick,
+}
+
+/// What the list that asks about trust does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustAction {
+    /// Answers with the line the cursor is on and closes the list.
     Pick,
 }
 
@@ -85,6 +95,7 @@ impl OverlayAction {
             Self::Search(SearchAction::Pick) => "pick_result",
             Self::Find(FindAction::Confirm) => "confirm_find",
             Self::Find(FindAction::Close) => "close_find",
+            Self::Trust(TrustAction::Pick) => "pick_trust",
         }
     }
 
@@ -96,6 +107,7 @@ impl OverlayAction {
             Self::Search(SearchAction::Pick) => "open the file on the line picked",
             Self::Find(FindAction::Confirm) => "keep the match selected",
             Self::Find(FindAction::Close) => "close the search",
+            Self::Trust(TrustAction::Pick) => "answer with the line picked",
         }
     }
 
@@ -107,12 +119,14 @@ impl OverlayAction {
             (OverlayKind::Search, "pick_result") => Some(Self::Search(SearchAction::Pick)),
             (OverlayKind::Find, "confirm_find") => Some(Self::Find(FindAction::Confirm)),
             (OverlayKind::Find, "close_find") => Some(Self::Find(FindAction::Close)),
+            (OverlayKind::Trust, "pick_trust") => Some(Self::Trust(TrustAction::Pick)),
             (
                 OverlayKind::Test
                 | OverlayKind::Command
                 | OverlayKind::Search
                 | OverlayKind::Find
-                | OverlayKind::Shell,
+                | OverlayKind::Shell
+                | OverlayKind::Trust,
                 _,
             ) => None,
         }

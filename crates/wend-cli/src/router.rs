@@ -3,7 +3,13 @@ use std::sync::mpsc;
 use anyhow::Result;
 use wend_core::{frame::Frame, input::Input, output::Output};
 
-use crate::{files::Files, language::Languages, search::Search, shell::Shell};
+use crate::{
+    files::Files,
+    language::Languages,
+    lsp::{Document, Lsp},
+    search::Search,
+    shell::Shell,
+};
 
 /// What the draw loop does with an output once the router has seen it. Everything that isn't
 /// drawing is already on the thread that does it.
@@ -23,6 +29,7 @@ pub(crate) struct Router {
     files: Files,
     search: Search,
     shell: Shell,
+    lsp: Lsp,
     languages: Languages,
     input: mpsc::Sender<Input>,
 }
@@ -32,6 +39,7 @@ impl Router {
         files: Files,
         search: Search,
         shell: Shell,
+        lsp: Lsp,
         languages: Languages,
         input: mpsc::Sender<Input>,
     ) -> Self {
@@ -39,6 +47,7 @@ impl Router {
             files,
             search,
             shell,
+            lsp,
             languages,
             input,
         }
@@ -50,8 +59,24 @@ impl Router {
         match output {
             Output::Frame(frame) => return Ok(Routed::Frame(frame)),
             Output::Quit => return Ok(Routed::Quit),
-            // No language server is run yet, so nothing wants what a document holds
-            Output::Document { .. } => {}
+            Output::Document {
+                path,
+                language,
+                version,
+                rope,
+                ..
+            } => {
+                // A file of no language has no server
+                if let Some(language) = language {
+                    let document = Document {
+                        language: language.as_str().into(),
+                        version,
+                        rope,
+                    };
+                    self.lsp.document(path, document);
+                }
+            }
+            Output::Trust { folder, trusted } => self.lsp.trust(folder, trusted),
             Output::Write { path, rope } => self.files.write(path, rope)?,
             Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),
@@ -66,16 +91,24 @@ impl Router {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, iter, time::Duration};
+    use std::{fs, iter, path::Path, time::Duration};
 
     use wend_core::{
-        Rope, config::Config, frame::Area, input::action::SearchKind, syntax::LanguageTag,
+        Rope,
+        buffer::Changes,
+        config::Config,
+        frame::Area,
+        input::{Failure, action::SearchKind},
+        syntax::LanguageTag,
     };
 
     use super::*;
-    use crate::files::{
-        Files,
-        testing::{folder, pipe},
+    use crate::{
+        files::{
+            Files,
+            testing::{folder, pipe},
+        },
+        trust::Trust,
     };
 
     fn start(input: &mpsc::Sender<Input>) -> Router {
@@ -84,6 +117,11 @@ mod tests {
             Files::new(input.clone()),
             Search::new(&config.search, input.clone()),
             Shell::new(input.clone()),
+            Lsp::new(
+                Languages::new("", Config::default().grammars, None).unwrap(),
+                Trust::default(),
+                input.clone(),
+            ),
             Languages::new("", config.grammars, None).unwrap(),
             input.clone(),
         )
@@ -164,5 +202,43 @@ mod tests {
         // Let the write end, and the thread of the files goes on
         fs::read(&pipe).unwrap();
         drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn documents_and_trust_answers_reach_the_servers() {
+        let config = "[servers.gone]\ncommand = \"wend-no-such-server\"\n\
+                      [languages.x]\nservers = [\"gone\"]\n";
+        let grammars = Config::parse(config).unwrap().grammars;
+        let languages = Languages::new(config, grammars, None).unwrap();
+        let (input, answers) = mpsc::channel();
+        let mut router = Router::new(
+            Files::new(input.clone()),
+            Search::new(&Config::default().search, input.clone()),
+            Shell::new(input.clone()),
+            Lsp::new(languages.clone(), Trust::default(), input.clone()),
+            languages,
+            input.clone(),
+        );
+        let document = Output::Document {
+            path: Path::new("/p/a.x").into(),
+            language: Some(LanguageTag::new("x")),
+            version: 1,
+            rope: Rope::from("x"),
+            changes: Changes::Replaced,
+        };
+        assert!(is_handed(&router.route(document).unwrap()));
+        let trust = Output::Trust {
+            folder: Path::new("/p").into(),
+            trusted: true,
+        };
+        assert!(is_handed(&router.route(trust).unwrap()));
+
+        assert!(
+            matches!(
+                answers.recv_timeout(Duration::from_secs(10)),
+                Ok(Input::Failed(Failure::Server { .. }))
+            ),
+            "the server of the document was tried once its folder was trusted"
+        );
     }
 }

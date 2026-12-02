@@ -62,7 +62,10 @@ impl TestOverlay {
                 Action::Overlay(OverlayAction::Test(action)) => match *action {},
                 // The overlay's table can't bind the groups of the scratch, of a text box or of other overlays
                 Action::Overlay(
-                    OverlayAction::Command(_) | OverlayAction::Search(_) | OverlayAction::Find(_),
+                    OverlayAction::Command(_)
+                    | OverlayAction::Search(_)
+                    | OverlayAction::Find(_)
+                    | OverlayAction::Trust(_),
                 )
                 | Action::Scratch(_)
                 | Action::TextBox(_) => {}
