@@ -3,6 +3,7 @@
 
 mod canvas;
 pub use canvas::Canvas;
+pub(crate) mod divider;
 mod element;
 pub use element::Element;
 mod pane;

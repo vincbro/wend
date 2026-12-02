@@ -5,13 +5,13 @@ use crop::Rope;
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Cell, CellPosition, Content, Grapheme, Rect, Style},
+    frame::{Area, Rect},
     input::{
         Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size},
+    layout::{Canvas, Element, Fit, Layout, Size, divider},
     output::Output,
     text_box::{Result, TextBox, input_box::InputBox},
 };
@@ -236,7 +236,7 @@ impl Element for SearchOverlay {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         let (query, below) = rect.split_top(InputBox::HEIGHT);
         let (divider, results) = below.split_top(1);
-        draw_divider(divider, canvas);
+        divider::draw(divider, canvas);
         if self.query.has_focus() {
             canvas.child(&mut self.results, results);
             canvas.child(&mut self.query, query);
@@ -244,20 +244,5 @@ impl Element for SearchOverlay {
             canvas.child(&mut self.query, query);
             canvas.child(&mut self.results, results);
         }
-    }
-}
-
-/// Draws a line along `rect`, between the query and the results.
-fn draw_divider(rect: Rect, canvas: &mut Canvas<'_>) {
-    let cell = Cell {
-        grapheme: Grapheme::from_char('─'),
-        style: Style {
-            content: Content::Border,
-            ..Style::default()
-        },
-        ..Cell::default()
-    };
-    for col in rect.col..rect.col + rect.area.cols {
-        canvas.write(CellPosition::new(col, rect.row), cell);
     }
 }
