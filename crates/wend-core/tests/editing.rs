@@ -13,7 +13,6 @@ use wend_core::{
         key::{Key, KeyCode},
     },
     output::Output,
-    places::Places,
     syntax::{Highlight, LanguageTag},
 };
 
