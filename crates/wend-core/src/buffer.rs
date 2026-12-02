@@ -1,9 +1,9 @@
-use std::{ops, sync::Arc};
+use std::{mem, ops, sync::Arc};
 
 use crop::{Rope, RopeBuilder};
 
 mod change;
-pub use change::Change;
+pub use change::{Change, Changes};
 mod error;
 pub use error::{Error, Result};
 #[cfg(test)]
@@ -30,6 +30,11 @@ pub struct Buffer {
     is_dirty: bool,
     /// Goes up with every change of the text, see `version`.
     version: u64,
+    /// The edits since `take_changes`, none when `is_replaced`.
+    changes: Vec<Change>,
+    /// Whether the text changed in a way that `changes` can't say. True until the first
+    /// `take_changes`, since nothing has been told of a text before then.
+    is_replaced: bool,
     /// The language the text is written in, whether or not its grammar is loaded yet.
     language: Option<LanguageTag>,
     /// None for plain text, and until the grammar of `language` is attached.
@@ -122,6 +127,7 @@ impl Buffer {
         if !self.is_dirty {
             self.rope = self.clean_rope.clone();
             self.version += 1;
+            self.replaced();
             // The whole text is new, there is no edit for the tree to follow
             if let Some(syntax) = &mut self.syntax {
                 syntax.reset();
@@ -144,6 +150,8 @@ impl Buffer {
             rope,
             is_dirty: false,
             version: 0,
+            changes: vec![],
+            is_replaced: true,
             language: None,
             syntax: None,
         };
@@ -163,6 +171,39 @@ impl Buffer {
     #[must_use]
     pub fn version(&self) -> u64 {
         self.version
+    }
+
+    /// Says what happened to the text since this was last called, or since the buffer was made,
+    /// and starts again from here.
+    pub fn take_changes(&mut self) -> Changes {
+        let changes = if self.is_replaced {
+            self.is_replaced = false;
+            Changes::Replaced
+        } else {
+            // The list goes to another thread, so it can't be lent and keeps no memory here
+            Changes::Edits(mem::take(&mut self.changes).into_boxed_slice())
+        };
+        self.check_invariants();
+        changes
+    }
+
+    /// Notes `change` for `take_changes`, or gives up listing them when there are too many to be
+    /// worth sending.
+    fn record(&mut self, change: Change) {
+        if self.is_replaced {
+            return;
+        }
+        if self.changes.len() >= MAX_CHANGES {
+            self.replaced();
+            return;
+        }
+        self.changes.push(change);
+    }
+
+    /// Notes that the text changed in a way no list of edits says.
+    fn replaced(&mut self) {
+        self.is_replaced = true;
+        self.changes.clear();
     }
 
     /// Returns whether the text differs from the last load or save.
@@ -204,6 +245,7 @@ impl Buffer {
         self.rope.replace(range, text);
         self.is_dirty = true;
         self.version += 1;
+        self.record(change);
         self.check_invariants();
         change
     }
@@ -218,6 +260,7 @@ impl Buffer {
         self.rope = self.clean_rope.clone();
         self.is_dirty = false;
         self.version += 1;
+        self.replaced();
         // The edits being undone weren't recorded, so the tree can't follow them back
         if let Some(syntax) = &mut self.syntax {
             syntax.reset();
@@ -264,6 +307,14 @@ impl Buffer {
                  update bring the two texts together"
             );
         }
+        assert!(
+            self.changes.len() <= MAX_CHANGES,
+            "record gives up listing past the most that are listed"
+        );
+        assert!(
+            !self.is_replaced || self.changes.is_empty(),
+            "a replaced text has no edits to list"
+        );
         if let Some(syntax) = &self.syntax {
             syntax.check_invariants();
             assert!(
@@ -274,6 +325,10 @@ impl Buffer {
         }
     }
 }
+
+/// How many edits a buffer lists for `take_changes` before it only says the text was replaced,
+/// so a buffer nobody asks about doesn't keep a list that only grows.
+const MAX_CHANGES: usize = 256;
 
 /// The longest text a buffer takes in. The wrap stores byte offsets as `u32`, with one to
 /// spare for the slot after the last byte.

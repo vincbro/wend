@@ -1,12 +1,14 @@
 //! Drives an editor the way a frontend does, with random inputs, and checks its invariants
 //! after each one (S-INVARIANTS).
 
-use std::{cell::RefCell, num::NonZeroUsize, path::Path};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
 
+use crop::Rope;
 use proptest::{collection, prelude::*};
 
 use super::{Editor, FRAME_COUNT};
 use crate::{
+    buffer::Changes,
     config::{Config, LanguageSettings},
     frame::{Area, Frame},
     input::{
@@ -129,16 +131,50 @@ fn call() -> impl Strategy<Value = Call> {
     ]
 }
 
+/// What the frontend was last told of a document, which is all a language server would know.
+struct Told {
+    version: u64,
+    rope: Rope,
+}
+
 /// The editor, and the frames the frontend is drawing.
 struct Frontend {
     editor: Editor,
     area: Area,
     held: Vec<Frame>,
+    /// The documents the editor said it holds, by path.
+    told: HashMap<Arc<Path>, Told>,
 }
 
 impl Frontend {
-    fn run(&mut self, call: Call) {
-        let input = match call {
+    /// Does what `calls` say as one batch, or one input when there is one.
+    fn run_all(&mut self, calls: Vec<Call>) {
+        let single = calls.len() == 1;
+        let mut inputs: Vec<Input> = calls
+            .into_iter()
+            .filter_map(|call| self.input(call))
+            .collect();
+        let failed = single && matches!(inputs.first(), Some(Input::Failed(_)));
+        match <[Input; 1]>::try_from(inputs) {
+            Ok([input]) => self.editor.apply(input),
+            Err(mut many) => {
+                self.editor.apply_batch(&mut many);
+                inputs = many;
+                assert!(inputs.is_empty(), "a batch is taken whole");
+            }
+        }
+        // Only one input is certain to leave its message, a later one in a batch may clear it
+        assert!(
+            !failed || self.editor.message().is_some(),
+            "a failure the frontend reports is said in the status bar"
+        );
+        self.collect_outputs();
+        self.check_told();
+    }
+
+    /// The input a call stands for, none when there is nothing to hand over.
+    fn input(&mut self, call: Call) -> Option<Input> {
+        Some(match call {
             Call::Key(key) => Input::Key(key),
             Call::Action(action) => Input::Action(action),
             Call::Resize(area) => {
@@ -152,7 +188,7 @@ impl Frontend {
             },
             Call::Drawn(index) => {
                 if self.held.is_empty() {
-                    return;
+                    return None;
                 }
                 Input::Drawn(self.held.swap_remove(index % self.held.len()))
             }
@@ -205,38 +241,93 @@ impl Frontend {
                 padding,
             } => {
                 let mut config = Config::default();
-                config.text.tab_width = NonZeroUsize::new(tab_width).unwrap();
+                config.text.tab_width = NonZeroUsize::new(tab_width)?;
                 config.scroll.margin = margin;
                 config.line_numbers.min_digits = min_digits;
                 config.line_numbers.padding = padding;
                 Input::Config(Box::new(config))
             }
-        };
-        let failed = matches!(input, Input::Failed(_));
-        self.editor.apply(input);
-        assert!(
-            !failed || self.editor.message().is_some(),
-            "a failure the frontend reports is said in the status bar"
-        );
-        self.collect_frames();
+        })
     }
 
-    /// Takes the frames the editor sent out, the way the frontend would draw them.
-    fn collect_frames(&mut self) {
-        for output in self.editor.drain_outputs() {
-            if let Output::Frame(frame) = output {
-                assert_eq!(
-                    frame.area(),
-                    self.area,
-                    "a frame sent out is as big as the terminal"
-                );
-                self.held.push(frame);
+    /// Takes what the editor sent out, the way the frontend would: the frames it draws, and
+    /// the documents a server would be told of.
+    fn collect_outputs(&mut self) {
+        for output in self.editor.drain_outputs().collect::<Vec<_>>() {
+            match output {
+                Output::Frame(frame) => {
+                    assert_eq!(
+                        frame.area(),
+                        self.area,
+                        "a frame sent out is as big as the terminal"
+                    );
+                    self.held.push(frame);
+                }
+                Output::Document {
+                    path,
+                    version,
+                    rope,
+                    changes,
+                    ..
+                } => self.take_document(path, version, rope, &changes),
+                _ => {}
             }
         }
         assert!(
             self.held.len() <= FRAME_COUNT,
             "only the frames the pool made are ever out"
         );
+    }
+}
+
+impl Frontend {
+    /// Checks what a document says of itself against what was said before, and keeps it.
+    fn take_document(&mut self, path: Arc<Path>, version: u64, rope: Rope, changes: &Changes) {
+        match (self.told.get(&path), changes) {
+            (None, Changes::Edits(_)) => {
+                panic!("the first time a document is told it is the whole text, got {changes:?}")
+            }
+            (Some(before), _) => {
+                assert!(
+                    version >= before.version,
+                    "the version never goes down, {} then {version}",
+                    before.version
+                );
+                // The end of the old text goes where the edits put it, so their lengths say
+                // how long the new text is
+                if let Changes::Edits(edits) = changes {
+                    let end = edits
+                        .iter()
+                        .fold(before.rope.byte_len(), |end, edit| edit.map_pos(end));
+                    assert_eq!(
+                        end,
+                        rope.byte_len(),
+                        "the edits take the text told before to the length of this one"
+                    );
+                    assert!(
+                        version > before.version || edits.is_empty(),
+                        "an edit raises the version"
+                    );
+                }
+            }
+            (None, Changes::Replaced) => {}
+        }
+        self.told.insert(path, Told { version, rope });
+    }
+
+    /// Checks that the frontend knows every document as it is now, since the editor tells it
+    /// before a call returns, so a server is never behind what is shown.
+    fn check_told(&self) {
+        for (path, rope) in self.editor.workspace.texts(&self.editor.scratch) {
+            let told = self.told.get(path).map(|told| &told.rope);
+            assert!(
+                told == Some(rope),
+                "{} was told as it is now, got {:?}, holds {:?}",
+                path.display(),
+                told.map(ToString::to_string),
+                rope.to_string()
+            );
+        }
     }
 }
 
@@ -263,16 +354,17 @@ proptest! {
     #[test]
     fn no_sequence_of_inputs_breaks_the_invariants(
         area in text_box_fuzz::area(),
-        calls in collection::vec(call(), 0..40),
+        batches in collection::vec(collection::vec(call(), 1..5), 0..16),
     ) {
         let loader = LOADER.take().unwrap_or_else(|| Loader::new().unwrap());
         let mut frontend = Frontend {
             editor: Editor::with_loader(area, &Config::default(), loader).unwrap(),
             area,
             held: vec![],
+            told: HashMap::new(),
         };
-        for call in calls {
-            frontend.run(call);
+        for batch in batches {
+            frontend.run_all(batch);
             frontend.editor.check_invariants();
         }
         LOADER.set(Some(frontend.editor.workspace.into_loader()));

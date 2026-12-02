@@ -209,6 +209,7 @@ tab_width = 2
 endings = [".rs"]
 names = ["rs"]
 grammar = "rust"
+servers = ["rust-analyzer"]
 max_width = { command = '(rustfmt --print-config current "$WEND_FILE" 2>/dev/null | sed -n "s/^max_width = //p" | grep .) || echo 100' }
 tab_width = { command = '(rustfmt --print-config current "$WEND_FILE" 2>/dev/null | sed -n "s/^tab_spaces = //p" | grep .) || echo 4' }
 
@@ -476,3 +477,18 @@ inherits = "_git"
 [grammars.css.git]
 url = "https://github.com/tree-sitter/tree-sitter-css"
 rev = "dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f"
+
+# The language servers a language can list in `servers`. A server is run by the frontend, and
+# only when a file of a language that lists it is shown, so one that isn't installed is a
+# message in the status bar and nothing else.
+#
+# `command` is the program (found in the `PATH` unless it has a slash) and `args` are what it
+# is started with. `roots` are the names of the files that mark the root of a project: the
+# topmost folder above the file that has one is where the server runs, so a workspace is one
+# server and not one for each member. `options` is what the server is sent when it starts, and
+# `settings` what it is told when it asks for its configuration, each a table as the server
+# documents it. `inherits = "name"` works as it does for languages.
+[servers.rust-analyzer]
+command = "rust-analyzer"
+args = []
+roots = ["Cargo.toml", "rust-project.json"]

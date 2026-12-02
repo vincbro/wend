@@ -15,6 +15,7 @@ mod keys;
 mod languages;
 mod notation;
 mod resolvable;
+mod servers;
 mod settings;
 pub use actions::Actions;
 pub use chord::{Chord, Stroke};
@@ -23,6 +24,7 @@ pub use grammars::{Build, Files, Git, Grammar, Grammars, Mode, Part, Source};
 pub use keys::{Bindings, KeyTrees, Keys, Leader, Overrides, Target};
 pub use languages::Languages;
 pub use resolvable::Resolvable;
+pub use servers::{Server, Servers, Value};
 pub use settings::{LanguageSettings, LineNumbers, Scroll, Search, Text};
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
@@ -30,7 +32,7 @@ pub use settings::{LanguageSettings, LineNumbers, Scroll, Search, Text};
 pub const DEFAULT: &str = include_str!("../../../config/default.toml");
 
 /// The settings of the editor.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The name of the theme the frontend draws with. The core only carries it.
@@ -44,6 +46,8 @@ pub struct Config {
     pub languages: Languages,
     /// Where the grammars the languages are highlighted with come from.
     pub grammars: Grammars,
+    /// The language servers a language may list, which the frontend runs.
+    pub servers: Servers,
 }
 
 impl Default for Config {
@@ -67,7 +71,7 @@ pub fn merged(text: &str) -> Result<DocumentMut> {
     let mut document: DocumentMut = DEFAULT.parse()?;
     let file: DocumentMut = text.parse()?;
     merge(document.as_table_mut(), file.into_table());
-    for collection in ["languages", "grammars"] {
+    for collection in ["languages", "grammars", "servers"] {
         if let Some(Item::Table(items)) = document.as_table_mut().get_mut(collection) {
             inherit::resolve(collection, items)?;
         }
@@ -117,6 +121,36 @@ mod tests {
             "it binds keys"
         );
         assert!(config.keys.insert.contains_key(&chord("<esc>")));
+    }
+
+    #[test]
+    fn the_default_config_has_rust_analyzer_and_a_file_may_change_a_field_of_it() {
+        let default = Config::default();
+        let server = default.servers.get("rust-analyzer").unwrap();
+        assert_eq!(&*server.command, "rust-analyzer");
+        assert_eq!(
+            &*server.roots,
+            ["Cargo.toml".into(), "rust-project.json".into()]
+        );
+
+        let config = Config::parse("[servers.rust-analyzer]\nargs = [\"-v\"]\n").unwrap();
+        let changed = config.servers.get("rust-analyzer").unwrap();
+        assert_eq!(&*changed.args, ["-v".into()], "the field is the file's");
+        assert_eq!(&*changed.command, "rust-analyzer", "the rest stays");
+    }
+
+    #[test]
+    fn a_server_inherits_from_another_and_a_template_is_not_a_server() {
+        let config = Config::parse(
+            "[servers._base]\ncommand = \"base\"\nroots = [\".git\"]\n\
+             [servers.child]\ninherits = \"_base\"\nargs = [\"x\"]\n",
+        )
+        .unwrap();
+
+        let child = config.servers.get("child").unwrap();
+        assert_eq!(&*child.command, "base", "taken from the parent");
+        assert_eq!(&*child.args, ["x".into()], "its own");
+        assert!(config.servers.get("_base").is_none(), "only for inheriting");
     }
 
     #[test]

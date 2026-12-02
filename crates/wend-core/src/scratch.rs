@@ -3,7 +3,7 @@ use std::{num::NonZeroUsize, sync::Arc};
 use crop::Rope;
 
 use crate::{
-    buffer::Buffer,
+    buffer::{Buffer, Changes},
     config::{Config, LineNumbers, Target},
     frame::{CellPosition, Rect},
     input::{
@@ -74,6 +74,11 @@ impl Scratch {
     #[must_use]
     pub fn buffer(&self) -> &Buffer {
         self.text_box.buffer()
+    }
+
+    /// What happened to the shown text since this was last called, see `Buffer::take_changes`.
+    pub fn take_changes(&mut self) -> Changes {
+        self.text_box.take_changes()
     }
 
     /// Feeds `key` to the text box's keys, see `TextBox::key_press`.

@@ -50,6 +50,8 @@ impl Router {
         match output {
             Output::Frame(frame) => return Ok(Routed::Frame(frame)),
             Output::Quit => return Ok(Routed::Quit),
+            // No language server is run yet, so nothing wants what a document holds
+            Output::Document { .. } => {}
             Output::Write { path, rope } => self.files.write(path, rope)?,
             Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),

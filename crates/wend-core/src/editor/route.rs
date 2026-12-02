@@ -98,6 +98,8 @@ impl Editor {
                 // Said before the frontend writes, a write that fails replaces it with the error
                 let message = format!("saved {}", self.places.shown(&plan.path));
                 self.status_bar.show(MessageKind::Info, &message);
+                // Before the write, so what a server is told is what is on disk
+                self.sync_documents();
                 self.outputs.push(Output::Write {
                     path: plan.path,
                     rope,
@@ -710,6 +712,31 @@ mod tests {
             editor.message(),
             Some("failed to write /etc/hosts: denied"),
             "anywhere else"
+        );
+    }
+
+    #[test]
+    fn bytes_that_are_not_text_leave_a_document_that_is_open_where_it_was() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        for name in ["/a.txt", "/b.txt"] {
+            editor.apply(Input::File {
+                path: Path::new(name).into(),
+                bytes: b"abc".as_slice().into(),
+                line: None,
+            });
+        }
+
+        editor.apply(Input::File {
+            path: Path::new("/a.txt").into(),
+            bytes: b"\xff".as_slice().into(),
+            line: None,
+        });
+
+        assert!(editor.message().is_some(), "the user is told");
+        assert_eq!(
+            editor.workspace.hidden_paths(),
+            [None, Some(Path::new("/a.txt"))],
+            "the unnamed document and the one that was hidden are still there"
         );
     }
 }

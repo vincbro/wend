@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use crop::Rope;
 
-use crate::{frame::Frame, input::action::SearchKind, syntax::LanguageTag};
+use crate::{buffer::Changes, frame::Frame, input::action::SearchKind, syntax::LanguageTag};
 
 /// What the editor asks of the frontend.
 #[derive(Debug)]
@@ -18,6 +18,21 @@ pub enum Output {
     Read {
         path: Box<Path>,
         line: Option<usize>,
+    },
+    /// Tells the frontend what the document at `path` holds now, for a language server. The first
+    /// one for a path opens it, and each one after it comes when the text or the language of the
+    /// document changed since the last. `version` goes up with every change of the text and never
+    /// down. `rope` is the whole text (a copy shares its nodes), and `changes` is what happened
+    /// since the last one, for a server that takes only the difference. It is sent before
+    /// anything that depends on it, such as a write, and at the end of the batch that changed it,
+    /// so what a server is told is never behind what is shown. A document with no path is never
+    /// sent, and a document is never closed.
+    Document {
+        path: Arc<Path>,
+        language: Option<LanguageTag>,
+        version: u64,
+        rope: Rope,
+        changes: Changes,
     },
     /// The screen to draw. Send it back with `Input::Drawn` once it is drawn, the editor
     /// has no other frames to draw into.

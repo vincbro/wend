@@ -22,6 +22,7 @@ enum Call {
     SetLanguage(Option<&'static str>),
     Attach,
     Reparse,
+    TakeChanges,
 }
 
 /// The text of an edit: mostly what any text box takes, and often code with strings in it, so
@@ -52,6 +53,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => language.prop_map(Call::SetLanguage),
         1 => Just(Call::Attach),
         1 => Just(Call::Reparse),
+        2 => Just(Call::TakeChanges),
     ]
 }
 
@@ -114,6 +116,7 @@ impl Model {
                 self.text.replace_range(start..end, &text);
                 self.is_dirty |= start != end || !text.is_empty();
             }
+            Call::TakeChanges => drop(buffer.take_changes()),
             Call::Revert => {
                 buffer.revert();
                 self.text.clone_from(&self.clean);

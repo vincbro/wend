@@ -87,6 +87,7 @@ impl Editor {
     /// and goes on, so a frontend can't end the editor with one.
     pub fn apply(&mut self, input: Input) {
         self.apply_one(input);
+        self.sync_documents();
         self.draw_if_stale();
     }
 
@@ -98,6 +99,7 @@ impl Editor {
         for input in inputs.drain(..) {
             self.apply_one(input);
         }
+        self.sync_documents();
         self.draw_if_stale();
     }
 
@@ -108,6 +110,12 @@ impl Editor {
             self.fail(&error);
         }
         self.is_stale |= changed;
+    }
+
+    /// Tells the frontend of every document that changed, ahead of the frame and of anything
+    /// else that is said after it.
+    fn sync_documents(&mut self) {
+        self.workspace.sync(&mut self.scratch, &mut self.outputs);
     }
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
@@ -139,7 +147,8 @@ impl Editor {
         match input {
             Input::Action(action) => self.try_perform(&action)?,
             Input::Key(key) => self.key_press(key),
-            Input::Resize(area) => self.resize(area),
+            // Not `resize`, which checks the editor is drawn, and in a batch it is not yet
+            Input::Resize(area) => self.fit_to(area),
             Input::File { path, bytes, line } => {
                 let language = self.config.languages.detect(&path).cloned();
                 let asked_path = path.clone();
@@ -288,10 +297,16 @@ impl Editor {
 
     /// Fits the editor to a new terminal size.
     pub fn resize(&mut self, area: Area) {
+        self.fit_to(area);
+        self.check_invariants();
+    }
+
+    /// Fits the editor to `area` and leaves the checks to the caller, since the editor is out
+    /// of date between the inputs of a batch.
+    fn fit_to(&mut self, area: Area) {
         self.area = area;
         self.fit_scratch();
         self.frame_pool.resize(area);
-        self.check_invariants();
     }
 
     /// Gives the scratch the rect its layout works out to, the same way a draw does, so the keys

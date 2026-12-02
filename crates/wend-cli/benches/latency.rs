@@ -324,6 +324,7 @@ impl Session {
                     self.editor.apply(Input::Grammar { tag, grammar });
                 }
                 Output::Write { .. }
+                | Output::Document { .. }
                 | Output::Read { .. }
                 | Output::Search { .. }
                 | Output::Shell { .. }

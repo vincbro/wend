@@ -10,6 +10,7 @@ use crate::{
     buffer::Buffer,
     config::{LanguageSettings, Languages},
     input::GrammarFiles,
+    output::Output,
     scratch::Scratch,
     syntax::{self, Grammar, LanguageTag, Loader, OverlaySource},
     text_box,
@@ -57,6 +58,27 @@ pub(super) struct Workspace {
     requested_grammars: HashSet<LanguageTag>,
     /// The languages the frontend answered for with no grammar, whose names stay plain text.
     unavailable_grammars: HashSet<LanguageTag>,
+    /// What each file was last sent as, with `Output::Document`.
+    sent: HashMap<Arc<Path>, Sent>,
+}
+
+/// What a document was when `Output::Document` last told the frontend of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Sent {
+    version: u64,
+    language: Option<LanguageTag>,
+}
+
+/// Notes that the document at `path` is now `now`. Returns the path to send it with, none when
+/// that is what was sent last. A path is allocated the first time only.
+fn note_sent(sent: &mut HashMap<Arc<Path>, Sent>, path: &Path, now: &Sent) -> Option<Arc<Path>> {
+    let path = match sent.get_key_value(path) {
+        Some((_, last)) if last == now => return None,
+        Some((known, _)) => Arc::clone(known),
+        None => path.into(),
+    };
+    sent.insert(Arc::clone(&path), now.clone());
+    Some(path)
 }
 
 impl Workspace {
@@ -69,6 +91,7 @@ impl Workspace {
             settings: HashMap::new(),
             requested_grammars: HashSet::new(),
             unavailable_grammars: HashSet::new(),
+            sent: HashMap::new(),
         }
     }
 
@@ -90,9 +113,9 @@ impl Workspace {
             .position(|document| document.path() == Some(&*path))
         {
             Some(index) => {
-                let (_, mut buffer) = self.documents.swap_remove(index).into_parts();
-                buffer.update(bytes)?;
-                buffer
+                // Before it leaves the list, so bytes that can't be taken don't lose the document
+                self.documents[index].update(bytes)?;
+                self.documents.swap_remove(index).into_parts().1
             }
             None => Buffer::from_bytes(bytes)?,
         };
@@ -100,6 +123,48 @@ impl Workspace {
         let hidden_path = self.shown_path.replace(path);
         self.documents.push(Document::new(hidden_path, hidden));
         Ok(())
+    }
+
+    /// Puts an `Output::Document` in `outputs` for every document with a path that changed, in
+    /// its text or its language, since the frontend was last told of it, the shown one and the
+    /// ones that aren't. A document is told of once for each change, and the first time for
+    /// every one.
+    pub(super) fn sync(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) {
+        if let Some(path) = self.shown_path.as_deref() {
+            let buffer = scratch.buffer();
+            let now = Sent {
+                version: buffer.version(),
+                language: buffer.language().cloned(),
+            };
+            if let Some(path) = note_sent(&mut self.sent, path, &now) {
+                outputs.push(Output::Document {
+                    path,
+                    language: now.language,
+                    version: now.version,
+                    rope: buffer.rope().clone(),
+                    changes: scratch.take_changes(),
+                });
+            }
+        }
+        for document in &mut self.documents {
+            let Some(path) = document.path() else {
+                continue;
+            };
+            let now = Sent {
+                version: document.buffer().version(),
+                language: document.buffer().language().cloned(),
+            };
+            let Some(path) = note_sent(&mut self.sent, path, &now) else {
+                continue;
+            };
+            outputs.push(Output::Document {
+                path,
+                language: now.language,
+                version: now.version,
+                rope: document.buffer().rope().clone(),
+                changes: document.take_changes(),
+            });
+        }
     }
 
     /// Forgets that the grammar of `tag` was asked for, since it isn't coming and a buffer
@@ -335,6 +400,10 @@ impl Workspace {
         }
 
         assert!(
+            self.sent.keys().all(|path| paths.contains(&&**path)),
+            "a document is only sent while it is open, and none is ever closed"
+        );
+        assert!(
             self.requested_languages
                 .iter()
                 .all(|tag| !self.settings.contains_key(tag)),
@@ -355,6 +424,19 @@ impl Workspace {
     /// Gives back the loader, so the next editor of a fuzz run starts without making one.
     pub(super) fn into_loader(self) -> Loader {
         self.loader
+    }
+
+    /// The text of every document that has a path, the shown one and the others.
+    pub(super) fn texts<'a>(&'a self, scratch: &'a Scratch) -> Vec<(&'a Path, &'a crop::Rope)> {
+        let shown = self
+            .shown_path
+            .as_deref()
+            .map(|path| (path, scratch.buffer().rope()));
+        let hidden = self
+            .documents
+            .iter()
+            .filter_map(|document| Some((document.path()?, document.buffer().rope())));
+        shown.into_iter().chain(hidden).collect()
     }
 
     /// The paths of the documents that are not shown.

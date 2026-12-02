@@ -19,7 +19,7 @@ use std::{
 use anyhow::Context;
 use serde::{Deserialize, de::IntoDeserializer};
 use wend_core::{
-    config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable},
+    config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable, Servers},
     input::{Failure, GrammarFiles, Input, OverlayFiles},
     syntax::LanguageTag,
 };
@@ -52,6 +52,10 @@ struct Entry {
     /// The grammars that parse parts of its text, which go over the colors of its own.
     #[serde(default)]
     overlays: Box<[Overlay]>,
+    /// The language servers it is shown with, by the name of their `[servers]` table. Only the
+    /// first is used for now.
+    #[serde(default)]
+    servers: Box<[Box<str>]>,
     max_width: Option<Resolvable<u64>>,
     tab_width: Option<Resolvable<u64>>,
 }
@@ -88,6 +92,18 @@ impl Languages {
             }
         };
         check_overlays(&entries, &grammars)?;
+        let servers = match document.get("servers") {
+            None => Servers::default(),
+            Some(table) => {
+                let value = table
+                    .clone()
+                    .into_value()
+                    .map_err(|_| anyhow::anyhow!("`servers` is not a table"))?;
+                Servers::deserialize(value.into_deserializer())
+                    .context("a `[servers.<name>]` table is wrong")?
+            }
+        };
+        check_servers(&entries, &servers)?;
         Ok(Self {
             entries: Arc::new(entries),
             grammars: Arc::new(grammars),
@@ -356,6 +372,20 @@ fn check_overlays(entries: &BTreeMap<String, Entry>, grammars: &Grammars) -> any
             anyhow::ensure!(
                 !overlay.on.is_empty(),
                 "the overlay `{name}` of the language `{tag}` says no kind of node to parse in `on`"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Says which language lists a server that `servers` doesn't have, which would only show as no
+/// diagnostics and no reason why.
+fn check_servers(entries: &BTreeMap<String, Entry>, servers: &Servers) -> anyhow::Result<()> {
+    for (tag, entry) in entries {
+        for name in &entry.servers {
+            anyhow::ensure!(
+                servers.get(name).is_some(),
+                "the language `{tag}` lists the server `{name}`, which the config doesn't have"
             );
         }
     }
@@ -920,6 +950,36 @@ mod tests {
             &inputs[1],
             Input::Failed(Failure::Settings { .. })
         ));
+    }
+
+    #[test]
+    fn a_language_that_lists_a_server_the_config_does_not_have_is_an_error() {
+        let text = "[languages.x]\nendings = [\".x\"]\nservers = [\"nope\"]\n";
+        let error = Languages::new(text, Config::default().grammars, None).unwrap_err();
+
+        assert!(
+            format!("{error:#}").contains("lists the server `nope`"),
+            "the language and the name are said, got {error:#}"
+        );
+    }
+
+    #[test]
+    fn a_language_may_list_a_server_the_config_has() {
+        let text = "[servers.mine]\ncommand = \"mine\"\n\
+                    [languages.x]\nendings = [\".x\"]\nservers = [\"mine\"]\n";
+
+        assert!(Languages::new(text, Config::default().grammars, None).is_ok());
+        assert!(
+            Languages::new("", Config::default().grammars, None).is_ok(),
+            "the default config lists rust-analyzer for rust, and has it"
+        );
+    }
+
+    #[test]
+    fn a_server_with_a_setting_nobody_knows_is_an_error() {
+        let text = "[servers.mine]\ncommand = \"mine\"\nroot = [\"x\"]\n";
+
+        assert!(Languages::new(text, Config::default().grammars, None).is_err());
     }
 
     #[test]

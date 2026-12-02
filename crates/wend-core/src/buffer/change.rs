@@ -1,3 +1,14 @@
+/// What happened to a text since the last time it was asked, as a language server wants it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changes {
+    /// The text is not what it was, or nothing says how it got here: a file that was just
+    /// loaded, a revert, or too many edits to list. The whole text is what there is to go by.
+    Replaced,
+    /// The edits since, in the order they were made, each one as the text stood after the ones
+    /// before it. None means the text is as it was.
+    Edits(Box<[Change]>),
+}
+
 /// Describes a single edit, so positions held outside the buffer can follow it.
 ///
 /// It only holds lengths, the text itself lives in the buffer.

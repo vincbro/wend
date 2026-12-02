@@ -1,6 +1,9 @@
 use std::{path::Path, sync::Arc};
 
-use crate::{buffer::Buffer, syntax::Grammar};
+use crate::{
+    buffer::{self, Buffer, Changes},
+    syntax::Grammar,
+};
 
 /// A buffer and the file it came from, which a buffer doesn't know. A document without a path
 /// was never loaded from one.
@@ -21,6 +24,16 @@ impl Document {
 
     pub(super) fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// Takes in the new contents of the file, see `Buffer::update`.
+    pub(super) fn update(&mut self, bytes: &[u8]) -> buffer::Result<()> {
+        self.buffer.update(bytes)
+    }
+
+    /// What happened to the text since this was last called, see `Buffer::take_changes`.
+    pub(super) fn take_changes(&mut self) -> Changes {
+        self.buffer.take_changes()
     }
 
     /// Gives the buffer `grammar`, see `Buffer::attach`.

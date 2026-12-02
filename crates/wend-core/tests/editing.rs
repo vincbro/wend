@@ -13,6 +13,7 @@ use wend_core::{
         key::{Key, KeyCode},
     },
     output::Output,
+    places::Places,
     syntax::{Highlight, LanguageTag},
 };
 
@@ -1612,5 +1613,203 @@ mod find {
         ));
 
         assert_eq!(frame.cursor().expect("a cursor").row, 4, "the fifth line");
+    }
+}
+
+#[cfg(test)]
+mod documents {
+    use std::path::Path;
+
+    use wend_core::{
+        buffer::Changes,
+        config::Config,
+        editor::Editor,
+        frame::Area,
+        input::{
+            Input,
+            action::{Action, Scope},
+            key::{Key, KeyCode},
+        },
+        output::Output,
+    };
+
+    use super::{editor, exchange};
+
+    /// What the frontend was told of documents: the path, the version and what happened.
+    fn told(outputs: &[Output]) -> Vec<(String, u64, Changes)> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                Output::Document {
+                    path,
+                    version,
+                    changes,
+                    ..
+                } => Some((path.display().to_string(), *version, changes.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn key(c: char) -> Input {
+        Input::Key(Key::new(KeyCode::Char(c)))
+    }
+
+    fn file(path: &str, text: &str) -> Input {
+        Input::File {
+            path: Path::new(path).into(),
+            bytes: text.as_bytes().into(),
+            line: None,
+        }
+    }
+
+    #[test]
+    fn a_file_that_arrives_is_told_whole_once() {
+        let mut editor = editor("abc", 20, 3);
+        let outputs = exchange(&mut editor, Input::Resize(Area::new(20, 4)));
+
+        assert!(
+            told(&outputs).is_empty(),
+            "nothing changed, so nothing is said"
+        );
+
+        let outputs = exchange(&mut editor, file("b.txt", "x"));
+        assert_eq!(
+            told(&outputs),
+            [("b.txt".to_owned(), 0, Changes::Replaced)],
+            "the first time is the whole text"
+        );
+    }
+
+    #[test]
+    fn an_edit_is_told_with_its_version_and_what_changed() {
+        let mut editor = editor("abc", 20, 3);
+        exchange(&mut editor, key('i'));
+
+        let outputs = exchange(&mut editor, key('x'));
+
+        let [(path, version, changes)] = told(&outputs).try_into().unwrap();
+        assert_eq!(path, "a.txt");
+        assert_eq!(version, 1, "one edit since the file was loaded");
+        assert!(
+            matches!(&changes, Changes::Edits(edits) if edits.len() == 1),
+            "the one edit, got {changes:?}"
+        );
+        let Changes::Edits(edits) = changes else {
+            unreachable!("matched above")
+        };
+        assert_eq!(
+            edits[0].map_pos(0),
+            1,
+            "an insert of one byte at the start, which moves a position there past it"
+        );
+    }
+
+    #[test]
+    fn a_batch_is_told_once_with_every_edit_in_order() {
+        let mut editor = editor("abc", 20, 3);
+        let mut batch = vec![key('i'), key('x'), key('y'), key('z')];
+        editor.apply_batch(&mut batch);
+        let outputs: Vec<Output> = editor.drain_outputs().collect();
+
+        let told = told(&outputs);
+        assert_eq!(told.len(), 1, "one document for the batch");
+        assert_eq!(told[0].1, 3, "after the three edits");
+        assert!(matches!(&told[0].2, Changes::Edits(edits) if edits.len() == 3));
+        let document = outputs
+            .iter()
+            .position(|output| matches!(output, Output::Document { .. }))
+            .unwrap();
+        let frame = outputs
+            .iter()
+            .position(|output| matches!(output, Output::Frame(_)))
+            .unwrap();
+        assert!(
+            document < frame,
+            "what is said of the text comes before the frame"
+        );
+    }
+
+    #[test]
+    fn a_revert_says_the_text_was_replaced() {
+        let mut editor = editor("abc", 20, 3);
+        exchange(&mut editor, key('i'));
+        exchange(&mut editor, key('x'));
+        exchange(&mut editor, Input::Key(Key::new(KeyCode::Esc)));
+
+        let outputs = exchange(&mut editor, key('u'));
+
+        let [(_, version, changes)] = told(&outputs).try_into().unwrap();
+        assert_eq!(version, 2, "the revert is a change too");
+        assert_eq!(changes, Changes::Replaced);
+    }
+
+    #[test]
+    fn a_buffer_with_no_path_is_never_told() {
+        let mut editor = Editor::new(Area::new(20, 4), &Config::default()).unwrap();
+        exchange(&mut editor, key('i'));
+
+        let outputs = exchange(&mut editor, key('x'));
+
+        assert!(told(&outputs).is_empty(), "there is no path to say it by");
+    }
+
+    #[test]
+    fn a_save_is_told_of_the_text_before_it_is_written() {
+        let mut editor = editor("abc", 20, 3);
+        let mut batch = vec![
+            key('i'),
+            key('x'),
+            Input::Action(Action::parse(Scope::Scratch, "write").unwrap()),
+        ];
+        editor.apply_batch(&mut batch);
+        let outputs: Vec<Output> = editor.drain_outputs().collect();
+
+        let document = outputs
+            .iter()
+            .position(|output| matches!(output, Output::Document { .. }))
+            .expect("the text is told");
+        let write = outputs
+            .iter()
+            .position(|output| matches!(output, Output::Write { .. }))
+            .expect("the text is written");
+        assert!(
+            document < write,
+            "a server never hears of the save before the text"
+        );
+        assert_eq!(told(&outputs).len(), 1, "and it isn't told twice");
+    }
+
+    #[test]
+    fn a_document_that_is_hidden_is_told_of_its_changes_too() {
+        let mut editor = editor("abc", 20, 3);
+        let mut batch = vec![key('i'), key('x'), file("b.txt", "other")];
+        editor.apply_batch(&mut batch);
+        let outputs: Vec<Output> = editor.drain_outputs().collect();
+
+        let mut paths: Vec<_> = told(&outputs).into_iter().map(|(path, ..)| path).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            ["a.txt", "b.txt"],
+            "the one left behind is told as well"
+        );
+    }
+
+    #[test]
+    fn the_language_of_a_file_goes_with_it() {
+        let mut editor = editor("abc", 20, 3);
+
+        let outputs = exchange(&mut editor, file("src/a.rs", "fn a() {}"));
+
+        let language = outputs.iter().find_map(|output| match output {
+            Output::Document { language, .. } => Some(language.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            language.flatten().map(|tag| tag.as_str().to_owned()),
+            Some("rust".to_owned()),
+            "the ending says it, as the config has it"
+        );
     }
 }

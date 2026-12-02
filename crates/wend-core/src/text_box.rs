@@ -1,7 +1,7 @@
 use std::{mem, num::NonZeroUsize, sync::Arc};
 
 use crate::{
-    buffer::Buffer,
+    buffer::{Buffer, Changes},
     config::{Config, Target},
     frame::{CellPosition, Rect},
     input::{
@@ -176,6 +176,11 @@ impl TextBox {
     #[must_use]
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// What happened to the text since this was last called, see `Buffer::take_changes`.
+    pub fn take_changes(&mut self) -> Changes {
+        self.buffer.take_changes()
     }
 
     /// Sets the language of the shown buffer, see `Buffer::set_language`. It leaves the text
