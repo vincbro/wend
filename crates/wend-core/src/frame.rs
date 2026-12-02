@@ -47,6 +47,19 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// Whether `other` puts the same on screen, whatever layers drew it.
+    #[cfg(debug_assertions)]
+    pub(crate) fn looks_like(&self, other: &Self) -> bool {
+        let drawn = |cell: &Cell| (cell.grapheme, cell.style, cell.covered);
+        self.area == other.area
+            && self.cursor() == other.cursor()
+            && self
+                .cells
+                .iter()
+                .map(drawn)
+                .eq(other.cells.iter().map(drawn))
+    }
+
     /// Creates a frame of blank cells.
     #[must_use]
     pub fn new(area: Area, cursor: Option<CellPosition>) -> Self {

@@ -3,7 +3,7 @@ use std::path::Path;
 use proptest::prelude::*;
 
 use super::*;
-use crate::{frame::Frame, input::key::KeyCode, layout::Canvas};
+use crate::{frame::Frame, input::key::KeyCode, layout::Canvas, overlay::Overlay};
 
 const FOLDERS: [&str; 3] = ["/p", "/a/very/long/folder/漢字/e\u{301}", "/line\nbreak"];
 
@@ -35,7 +35,8 @@ proptest! {
     fn only_a_pick_on_the_second_line_of_the_folder_asked_about_trusts(
         calls in prop::collection::vec(call(), 0..40),
     ) {
-        let mut overlay = TrustOverlay::new(&Config::default(), Path::new(FOLDERS[0])).unwrap();
+        let mut overlay = TrustOverlay::new(&Config::default()).unwrap();
+        overlay.open(Path::new(FOLDERS[0]));
         let mut folder = FOLDERS[0];
         // Whether any key but Enter was pressed since the folder was asked about
         let mut moved = false;
@@ -45,9 +46,9 @@ proptest! {
             match call {
                 Call::Key(code) => {
                     moved |= code != KeyCode::Enter;
-                    overlay.key_press(Key::new(code), &mut requests);
+                    overlay.key_press(Key::new(code), &mut requests).unwrap();
                     let line = overlay.choices.head_line();
-                    if let Some(Output::Trust { folder: about, trusted }) = overlay.take_answer() {
+                    if let Some(Output::Trust { folder: about, trusted }) = overlay.take_output() {
                         prop_assert_eq!(&*about, Path::new(folder));
                         prop_assert_eq!(trusted, line == 1);
                         prop_assert!(moved || !trusted, "Enter alone never trusts");
@@ -56,7 +57,7 @@ proptest! {
                 Call::Reopen(at) => {
                     folder = FOLDERS[at];
                     moved = false;
-                    overlay.reopen(Path::new(folder));
+                    overlay.open(Path::new(folder));
                 }
                 Call::Draw(cols, rows) => {
                     let area = Area::new(cols, rows);

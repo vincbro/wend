@@ -258,6 +258,10 @@ impl Scratch {
 }
 
 impl Element for Scratch {
+    fn is_dirty(&self) -> bool {
+        self.text_box.is_dirty()
+    }
+
     /// Takes all the room it is given, and centers the text in it itself.
     fn layout(&self) -> Layout {
         Layout::FILL

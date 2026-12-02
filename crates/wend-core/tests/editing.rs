@@ -966,8 +966,14 @@ mod tests {
             "the right window is next to it: {window_row}"
         );
 
-        let frame = press(&mut editor, "ihello");
-        assert_eq!(row_text(&frame, 0), "abc", "no key was typed into the text");
+        let outputs: Vec<Output> = "ihello"
+            .chars()
+            .flat_map(|c| exchange(&mut editor, key_input(c)))
+            .collect();
+        assert!(
+            outputs.is_empty(),
+            "no key reaches the text, so there is nothing to draw: {outputs:?}"
+        );
         assert_eq!(editor.mode(), Mode::Normal, "and not to the editor's mode");
 
         let frame = press(&mut editor, "\u{1b}");
@@ -1840,5 +1846,140 @@ mod trust {
         assert_eq!(answer("\n"), Some((work.clone(), false)), "starts on no");
         assert_eq!(answer("j\n"), Some((work, true)));
         assert_eq!(answer("\u{1b}"), None, "closing answers nothing");
+    }
+}
+
+#[cfg(test)]
+mod growable {
+    use super::*;
+
+    /// The rows of `frame` as text.
+    fn screen(frame: &Frame) -> Vec<String> {
+        (0..frame.area().rows)
+            .map(|row| {
+                frame
+                    .row(row)
+                    .iter()
+                    .filter(|cell| !cell.covered)
+                    .map(|cell| cell.grapheme.as_str_sanitize())
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The first row of the topmost float, and how many rows it takes.
+    fn float(frame: &Frame) -> (usize, usize) {
+        let rows = screen(frame);
+        let top = rows
+            .iter()
+            .position(|row| row.contains('┌'))
+            .expect("a float");
+        let bottom = rows
+            .iter()
+            .position(|row| row.contains('└'))
+            .expect("a float");
+        (top, bottom - top + 1)
+    }
+
+    fn press(editor: &mut Editor, keys: &str) -> Frame {
+        let outputs = keys
+            .chars()
+            .flat_map(|c| exchange(editor, key_input(c)))
+            .collect();
+        last_frame(outputs)
+    }
+
+    #[test]
+    fn the_search_grows_and_shrinks_with_what_is_found_and_keeps_its_top() {
+        let mut editor = Editor::new(Area::new(80, 40), &Config::default()).unwrap();
+        let empty = last_frame(exchange(
+            &mut editor,
+            Input::Action(Action::Editor(EditorAction::OpenSearch(SearchKind::Files))),
+        ));
+        let mut found = |lines: usize| {
+            let text = "a.txt\n".repeat(lines);
+            float(&last_frame(exchange(
+                &mut editor,
+                Input::SearchResults {
+                    id: 1,
+                    text: text.into(),
+                },
+            )))
+        };
+        let top = float(&empty).0;
+
+        assert_eq!(float(&empty), (top, 3), "only the query");
+        assert_eq!(found(2), (top, 6), "the line and two results");
+        assert_eq!(found(40), (top, 14), "at most ten results");
+        assert_eq!(found(0), (top, 3));
+    }
+
+    #[test]
+    fn the_command_line_grows_as_its_text_wraps() {
+        let mut editor = Editor::new(Area::new(20, 20), &Config::default()).unwrap();
+
+        let short = float(&press(&mut editor, ":abc"));
+        let long = float(&press(&mut editor, "defghijklmnop"));
+
+        assert_eq!(short.1, 3);
+        assert!(long.1 > 3, "got {long:?}");
+        assert_eq!(long.0, short.0, "the top stays");
+    }
+
+    #[test]
+    fn a_long_folder_is_shown_whole_in_the_question_about_it() {
+        let mut editor = Editor::new(Area::new(40, 20), &Config::default()).unwrap();
+        let folder = format!("/{}/the-end", "a".repeat(60));
+        exchange(
+            &mut editor,
+            Input::Places(Places::new(Path::new(&folder), None)),
+        );
+
+        let frame = last_frame(exchange(&mut editor, Input::AskTrust));
+
+        let shown: String = screen(&frame)
+            .iter()
+            .map(|row| row.trim_matches(|c| " │↩".contains(c)).to_owned())
+            .collect();
+        assert!(shown.contains("the-end?"), "got {shown}");
+    }
+}
+
+#[cfg(test)]
+mod frames {
+    use super::*;
+
+    fn drawn(outputs: &[Output]) -> bool {
+        outputs
+            .iter()
+            .any(|output| matches!(output, Output::Frame(_)))
+    }
+
+    #[test]
+    fn what_changes_nothing_on_screen_draws_no_frame() {
+        let mut editor = Editor::new(Area::new(20, 5), &Config::default()).unwrap();
+        let first = exchange(&mut editor, Input::Resize(Area::new(20, 5)));
+        assert!(drawn(&first), "the first frame");
+
+        for input in [
+            Input::ShellExit {
+                id: 9,
+                status: None,
+            },
+            Input::SearchResults {
+                id: 9,
+                text: "a".into(),
+            },
+            Input::Places(Places::new(Path::new("/p"), None)),
+        ] {
+            let outputs = exchange(&mut editor, input);
+            assert!(
+                !drawn(&outputs),
+                "nothing that is shown changed: {outputs:?}"
+            );
+        }
+
+        let typed = exchange(&mut editor, key_input('i'));
+        assert!(drawn(&typed), "the mode changed");
     }
 }

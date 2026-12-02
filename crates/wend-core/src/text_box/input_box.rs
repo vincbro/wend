@@ -16,6 +16,8 @@ use crate::{
 /// After every public call the text is one line, and the box has the keys exactly while it is in
 /// insert mode, which is also how it starts. `check_invariants` checks the text box it holds.
 ///
+/// Its one line wraps, and it says how many rows that takes, for an owner that grows with it.
+///
 /// It draws no border and fills what it is given. Who owns the box puts it in a pane, or in an
 /// overlay, which has one, and decides where it goes and what its keys run.
 #[derive(Debug, Clone)]
@@ -25,13 +27,14 @@ pub(crate) struct InputBox {
 }
 
 impl InputBox {
-    /// The rows of an input box, which is the one of its line.
-    pub(crate) const HEIGHT: u16 = 1;
+    /// The most rows an input box grows to.
+    pub(crate) const MAX_ROWS: u16 = 5;
 
     /// Fails when the keys of `config` for `target` can't make key trees.
     pub(crate) fn new(config: &Config, target: Target, prompt: &'static str) -> Result<Self> {
         let mut text_box = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
         text_box.limit_lines(NonZeroUsize::MIN);
+        text_box.set_growable();
         text_box.set_mode(Mode::Insert);
         Ok(Self { prompt, text_box })
     }
@@ -82,8 +85,20 @@ impl InputBox {
 }
 
 impl Element for InputBox {
+    fn is_dirty(&self) -> bool {
+        self.text_box.is_dirty()
+    }
+
     fn layout(&self) -> Layout {
         Layout::FILL
+    }
+
+    fn rows(&mut self, cols: u16, max: u16) -> u16 {
+        let cols = cols.saturating_sub(number::exact(self.prompt.chars().count()));
+        self.text_box
+            .rows(cols, max.min(Self::MAX_ROWS))
+            .max(1)
+            .min(max)
     }
 
     /// Writes the prompt, then the text box takes the rest of the row.

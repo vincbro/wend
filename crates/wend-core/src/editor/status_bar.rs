@@ -15,12 +15,13 @@ pub(super) enum MessageKind {
 }
 
 /// The bottom row of the editor, which shows the text it was last updated with, or a message
-/// instead of it while there is one.
+/// instead of it while there is one. A change to what it shows marks it dirty until it is drawn.
 #[derive(Debug)]
 pub(super) struct StatusBar {
     text: String,
     message: String,
     kind: MessageKind,
+    is_dirty: bool,
 }
 
 impl StatusBar {
@@ -29,11 +30,16 @@ impl StatusBar {
             text: String::new(),
             message: String::new(),
             kind: MessageKind::Error,
+            is_dirty: true,
         }
     }
 
     /// Makes `content` the text the row shows.
     pub(super) fn update(&mut self, content: &str) {
+        if self.text == content {
+            return;
+        }
+        self.is_dirty = true;
         self.text.clear();
         self.text.push_str(content);
     }
@@ -51,12 +57,14 @@ impl StatusBar {
 
     /// Shows `message` in place of the text, until the next `clear_message`.
     pub(super) fn show(&mut self, kind: MessageKind, message: &str) {
+        self.is_dirty = true;
         self.kind = kind;
         self.message.clear();
         self.message.push_str(message);
     }
 
     pub(super) fn clear_message(&mut self) {
+        self.is_dirty |= !self.message.is_empty();
         self.message.clear();
     }
 
@@ -71,6 +79,10 @@ impl StatusBar {
 }
 
 impl Element for StatusBar {
+    fn is_dirty(&self) -> bool {
+        self.is_dirty
+    }
+
     fn layout(&self) -> Layout {
         Layout::Dock {
             edge: Edge::Bottom,
@@ -79,6 +91,7 @@ impl Element for StatusBar {
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.is_dirty = false;
         // The mode is plain text, a message is drawn as what it says
         let content = match (self.message.is_empty(), self.kind) {
             (true, _) => Content::Plain,

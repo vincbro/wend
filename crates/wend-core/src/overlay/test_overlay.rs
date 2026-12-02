@@ -1,9 +1,10 @@
-use super::keymap::Keymap;
+use super::{Overlay, keymap::Keymap};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
+        self,
         action::{Action, OverlayAction, OverlayKind},
         key::Key,
     },
@@ -20,7 +21,7 @@ const RIGHT: &str = "the right window\nnext to the left one";
 /// Two windows side by side in a float, to try arranging windows in an overlay until the
 /// file picker needs it.
 ///
-/// It owns its keys, built when it opens from the shared tables with `[keys.test.<mode>]` laid
+/// It owns its keys, built from the shared tables with `[keys.test.<mode>]` laid
 /// over them. It has no modes, so it reads the normal one.
 ///
 /// Both windows are views, so what holds for a view holds for them. `check_invariants` checks
@@ -44,17 +45,12 @@ impl TestOverlay {
             keymap: Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?),
         })
     }
+}
 
-    /// Follows `config` from now on: the keys of the overlay and of both windows.
-    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.keymap = Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?);
-        self.left.inner_mut().set_config(config)?;
-        self.right.inner_mut().set_config(config)
-    }
-
+impl Overlay for TestOverlay {
     /// Runs what `key` is bound to: the actions of the overlay's own group, and the editor's
     /// added to `requests`, which this clears first.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
         requests.clear();
         for action in self.keymap.press(key) {
             match action {
@@ -71,12 +67,18 @@ impl TestOverlay {
                 | Action::TextBox(_) => {}
             }
         }
+        Ok(())
     }
-}
 
-impl TestOverlay {
+    /// Follows `config` from now on: the keys of the overlay and of both windows.
+    fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.keymap = Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?);
+        self.left.inner_mut().set_config(config)?;
+        self.right.inner_mut().set_config(config)
+    }
+
     /// Checks the rules of both windows. Debug builds only.
-    pub(crate) fn check_invariants(&self) {
+    fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
@@ -88,6 +90,10 @@ impl TestOverlay {
 }
 
 impl Element for TestOverlay {
+    fn is_dirty(&self) -> bool {
+        self.left.is_dirty() || self.right.is_dirty()
+    }
+
     fn layout(&self) -> Layout {
         Layout::Float(Fit::centered(Size::Percent(80), Size::Percent(60)))
     }

@@ -14,6 +14,7 @@ use crate::{
         action::TextBoxAction,
         key::{Key, KeyCode, Modifiers},
     },
+    layout::Element,
 };
 
 /// One public call on a text box, with its arguments.
@@ -26,6 +27,9 @@ enum Call {
     OpenBuffer(String),
     /// What `Motion::Match` looks for, and what a prompt searches from.
     Query(String, usize),
+    Freeze(bool),
+    /// Grows the box to its text, as the owner of one that is sized by it does.
+    Grow(u16),
 }
 
 impl Call {
@@ -33,7 +37,11 @@ impl Call {
     fn is_owners(&self) -> bool {
         matches!(
             self,
-            Self::Update(_) | Self::OpenBuffer(_) | Self::Query(..)
+            Self::Update(_)
+                | Self::OpenBuffer(_)
+                | Self::Query(..)
+                | Self::Freeze(_)
+                | Self::Grow(_)
         )
     }
 
@@ -41,6 +49,18 @@ impl Call {
         match self {
             Self::Perform(action) => view.perform(action),
             Self::Resize(rect) => view.resize(rect),
+            Self::Freeze(is_frozen) => view.set_frozen(is_frozen),
+            Self::Grow(max) => {
+                view.set_growable();
+                let rect = view.rect();
+                let rows = view.rows(rect.area.cols, max);
+                assert!(rows <= max, "never more than asked for");
+                view.resize(Rect::new(
+                    rect.col,
+                    rect.row,
+                    Area::new(rect.area.cols, rows),
+                ));
+            }
             Self::CursorPosition => {
                 view.cursor_position();
             }
@@ -156,6 +176,8 @@ fn call() -> impl Strategy<Value = Call> {
         8 => text_box_action().prop_map(Call::Perform),
         2 => rect().prop_map(Call::Resize),
         1 => Just(Call::CursorPosition),
+        1 => any::<bool>().prop_map(Call::Freeze),
+        1 => (0..12_u16).prop_map(Call::Grow),
         1 => text().prop_map(Call::Update),
         1 => text().prop_map(Call::OpenBuffer),
         2 => (prop::sample::select(vec!["a", "b", "é", "ab", "漢", "A", " ", "word", ""]), 0..80usize)

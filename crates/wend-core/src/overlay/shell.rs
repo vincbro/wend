@@ -1,9 +1,10 @@
+use super::Overlay;
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        Mode,
+        self, Mode,
         action::{Action, OverlayKind},
         key::Key,
     },
@@ -113,21 +114,6 @@ impl ShellOverlay {
         output
     }
 
-    /// Follows `config` from now on, see `TextBox::set_config`.
-    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.output.set_config(config)
-    }
-
-    /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
-    /// first.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
-        self.output.key_press(key, requests);
-        // The text is the command's, so there is nothing to type
-        if self.output.mode() == Mode::Insert {
-            self.output.set_mode(Mode::Normal);
-        }
-    }
-
     /// Ends the text with `line` on a line of its own.
     fn end_line(&mut self, line: &str) {
         let output = &mut self.output;
@@ -146,9 +132,41 @@ impl ShellOverlay {
         drop(output.open_buffer(Buffer::new()));
         output.set_mode(Mode::Normal);
     }
+}
+
+/// The largest index up to `limit` that `text` can be cut at without splitting a character.
+fn floor_boundary(text: &str, limit: usize) -> usize {
+    let mut at = limit.min(text.len());
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
+}
+
+impl Overlay for ShellOverlay {
+    /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
+    /// first.
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+        self.output.key_press(key, requests);
+        // The text is the command's, so there is nothing to type
+        if self.output.mode() == Mode::Insert {
+            self.output.set_mode(Mode::Normal);
+        }
+        Ok(())
+    }
+
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.output.set_config(config)
+    }
+
+    /// The command of a closed window is stopped, since nobody reads what it prints.
+    fn close(&mut self) -> Option<Output> {
+        self.stop()
+    }
 
     /// Checks the rules of the box. Debug builds only.
-    pub(crate) fn check_invariants(&self) {
+    fn check_invariants(&self) {
         let output = &self.output;
         output.check_invariants();
         assert!(
@@ -166,16 +184,11 @@ impl ShellOverlay {
     }
 }
 
-/// The largest index up to `limit` that `text` can be cut at without splitting a character.
-fn floor_boundary(text: &str, limit: usize) -> usize {
-    let mut at = limit.min(text.len());
-    while !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    at
-}
-
 impl Element for ShellOverlay {
+    fn is_dirty(&self) -> bool {
+        self.output.is_dirty()
+    }
+
     fn layout(&self) -> Layout {
         Layout::Float(Fit::centered(Size::Percent(80), Size::Percent(70)))
     }

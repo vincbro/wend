@@ -36,8 +36,21 @@ impl<Inner: Element> Pane<Inner> {
 }
 
 impl<Inner: Element> Element for Pane<Inner> {
+    fn is_dirty(&self) -> bool {
+        self.inner.is_dirty()
+    }
+
     fn layout(&self) -> Layout {
         self.layout
+    }
+
+    /// The rows of what it holds and of the border around it.
+    fn rows(&mut self, cols: u16, max: u16) -> u16 {
+        let border = 2 * Self::BORDER;
+        let inner = self
+            .inner
+            .rows(cols.saturating_sub(border), max.saturating_sub(border));
+        inner.saturating_add(border).min(max)
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
@@ -95,6 +108,10 @@ mod tests {
     struct Letter;
 
     impl Element for Letter {
+        fn is_dirty(&self) -> bool {
+            true
+        }
+
         fn layout(&self) -> Layout {
             Layout::FILL
         }

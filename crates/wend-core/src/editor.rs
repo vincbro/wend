@@ -51,6 +51,9 @@ pub struct Editor {
     requests: Vec<Action>,
     frame_pool: FramePool,
     is_stale: bool,
+    /// The last frame sent, to check that a frame that is skipped would have been the same.
+    #[cfg(debug_assertions)]
+    sent: Option<Frame>,
 }
 
 impl Editor {
@@ -67,13 +70,15 @@ impl Editor {
             workspace: Workspace::new(loader),
             scratch,
             status_bar: StatusBar::new(),
-            overlays: Overlays::default(),
+            overlays: Overlays::new(config)?,
             config: config.clone(),
             places: Places::default(),
             outputs: vec![],
             requests: vec![],
             frame_pool: FramePool::new(FRAME_COUNT, area),
-            is_stale: false,
+            is_stale: true,
+            #[cfg(debug_assertions)]
+            sent: None,
         };
         editor.fit_scratch();
         editor.check_invariants();
@@ -105,7 +110,11 @@ impl Editor {
 
     /// Applies `input` and leaves the drawing to the caller.
     fn apply_one(&mut self, input: Input) {
-        let changed = !matches!(input, Input::Drawn(_));
+        // What changes the elements is for them to say, these change what they can't know of
+        let changed = matches!(
+            input,
+            Input::Resize(_) | Input::Config(_) | Input::Language { .. } | Input::Grammar { .. }
+        );
         if let Err(error) = self.try_apply(input) {
             self.fail(&error);
         }
@@ -120,9 +129,13 @@ impl Editor {
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
     fn draw_if_stale(&mut self) {
-        if self.is_stale
-            && let Some(mut frame) = self.frame_pool.take()
-        {
+        let is_stale = self.is_stale
+            || self.status_bar.is_dirty()
+            || self.scratch.is_dirty()
+            || self.overlays.is_dirty();
+        if !is_stale {
+            self.check_nothing_to_draw();
+        } else if let Some(mut frame) = self.frame_pool.take() {
             // Cleared first, so the editor is never out of date with a frame in hand
             self.is_stale = false;
             // Parsed only when a frame is drawn, so a batch of inputs costs one parse
@@ -136,11 +149,36 @@ impl Editor {
                 }
                 Err(error) => self.fail(&Error::TextBox(error)),
             }
-            self.update_frame(&mut frame);
+            self.draw(&mut frame);
+            #[cfg(debug_assertions)]
+            self.sent.clone_from(&Some(frame.clone()));
             self.outputs.push(Output::Frame(frame));
+        } else {
+            // Waits for a frame, even when what said so is gone by the time there is one
+            self.is_stale = true;
         }
+        assert!(
+            !self.is_stale || self.frame_pool.is_empty(),
+            "apply draws a stale editor as soon as a frame is spare"
+        );
         // Checked whether or not the inputs worked, a failure leaves the editor consistent too
         self.check_invariants();
+    }
+
+    /// In a debug build, draws the frame that is about to be skipped and checks it is the one
+    /// last sent, so a change that no element tells of is found here and not on screen.
+    #[cfg_attr(not(debug_assertions), allow(clippy::unused_self))]
+    fn check_nothing_to_draw(&mut self) {
+        #[cfg(debug_assertions)]
+        if let Some(sent) = self.sent.take() {
+            let mut frame = sent.clone();
+            self.draw(&mut frame);
+            assert!(
+                frame.looks_like(&sent),
+                "an element that changes says it is dirty, so a skipped frame is the one on screen"
+            );
+            self.sent = Some(sent);
+        }
     }
 
     fn try_apply(&mut self, input: Input) -> Result<()> {
@@ -182,7 +220,7 @@ impl Editor {
                 }
             }
             Input::Places(places) => self.places = places,
-            Input::AskTrust => self.open_trust()?,
+            Input::AskTrust => self.open_trust(),
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Failed(failure) => self.fail(&Error::Frontend(failure)),
             Input::SearchResults { id, text } => self.search_results(id, &text),
@@ -278,8 +316,16 @@ impl Editor {
     }
 
     /// Draws the whole editor into `frame`, reusing its cells. What it shows from before is
-    /// blanked first.
+    /// blanked first. The frame is the caller's, so the next `apply` sends one of its own even
+    /// when nothing changed.
     pub fn update_frame(&mut self, frame: &mut Frame) {
+        self.draw(frame);
+        // The frame is the caller's and never sent, so the screen is still owed one
+        self.is_stale = true;
+    }
+
+    /// Draws what the editor shows into `frame`, which leaves no element dirty.
+    fn draw(&mut self, frame: &mut Frame) {
         let bounds = Rect::new(0, 0, self.area);
         let mut canvas = Canvas::root(frame);
         // The status bar docks first, so the scratch gets the rows that are left
@@ -355,10 +401,6 @@ impl Editor {
             self.scratch.rect(),
             self.scratch_rect(),
             "new and resize fit the scratch to what the status bar leaves"
-        );
-        assert!(
-            !self.is_stale || self.frame_pool.is_empty(),
-            "apply draws a stale editor as soon as a frame is spare"
         );
     }
 }

@@ -31,7 +31,7 @@ impl<'frame> Canvas<'frame> {
     /// one that fills what is left.
     pub fn child(&mut self, child: &mut impl Element, free: Rect) -> Rect {
         let layout = child.layout();
-        let (placed, left_over) = layout.place(free, self.clip);
+        let (placed, left_over) = layout.place_element(free, self.clip, child);
         let mut canvas = Canvas {
             frame: &mut *self.frame,
             clip: placed.intersection(self.clip),
@@ -75,6 +75,10 @@ mod tests {
     }
 
     impl Element for Fill {
+        fn is_dirty(&self) -> bool {
+            true
+        }
+
         fn layout(&self) -> Layout {
             self.layout
         }
@@ -154,6 +158,10 @@ mod tests {
     }
 
     impl Element for Stray {
+        fn is_dirty(&self) -> bool {
+            true
+        }
+
         fn layout(&self) -> Layout {
             self.layout
         }
@@ -213,6 +221,10 @@ mod tests {
     }
 
     impl Element for Cursor {
+        fn is_dirty(&self) -> bool {
+            true
+        }
+
         fn layout(&self) -> Layout {
             self.layout
         }

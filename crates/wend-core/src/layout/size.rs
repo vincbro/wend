@@ -9,6 +9,9 @@ pub enum Size {
     Fixed(u16),
     /// This much of the space, in percent. More than 100 is 100.
     Percent(u8),
+    /// As many rows as the element says it needs, at most `max`, which `Element::rows` is asked
+    /// for. Only rows can be sized this way: for columns it is `Fixed(max)`.
+    Content { max: u16 },
 }
 
 impl Size {
@@ -17,7 +20,7 @@ impl Size {
     pub(super) fn resolve(self, available: u16) -> u16 {
         match self {
             Self::Fill => available,
-            Self::Fixed(cells) => cells.min(available),
+            Self::Fixed(cells) | Self::Content { max: cells } => cells.min(available),
             Self::Percent(percent) => {
                 let cells = u32::from(available) * u32::from(percent.min(100)) / 100;
                 number::exact(cells)

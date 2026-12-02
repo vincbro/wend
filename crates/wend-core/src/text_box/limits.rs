@@ -18,6 +18,8 @@ pub(super) struct Limits {
     /// The text the owner last gave a read-only box, none for one that can be changed. Keys and
     /// actions are refused when they would change the text, so only the owner changes it.
     read_only: Option<Rope>,
+    /// Whether the box ignores everything that would change how it is drawn.
+    is_frozen: bool,
 }
 
 /// Returns how many lines `rope` shows, which is one more than its line breaks.
@@ -36,6 +38,14 @@ impl Limits {
 
     pub(super) fn set_line_limit(&mut self, limit: NonZeroUsize) {
         self.line_limit = Some(limit);
+    }
+
+    pub(super) fn is_frozen(&self) -> bool {
+        self.is_frozen
+    }
+
+    pub(super) fn set_frozen(&mut self, is_frozen: bool) {
+        self.is_frozen = is_frozen;
     }
 
     pub(super) fn is_read_only(&self) -> bool {

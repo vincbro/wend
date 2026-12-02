@@ -55,7 +55,11 @@ enum ColumnPolicy {
 /// After every public call both ends of the selection sit on grapheme starts, the head
 /// is on screen and `desired_col` is inside the width. A read-only box holds the text its owner
 /// last gave it, whatever keys it was given. While the prompt that searches the text is open it
-/// holds the keys, and the selection it goes back to is kept. `check_invariants` checks them.
+/// holds the keys, and the selection it goes back to is kept. A frozen box has no prompt open.
+/// A growable box is scrolled to the top while all of its text fits. Every change to what is
+/// drawn marks the box dirty, which only drawing it, or `mark_drawn`, takes back.
+/// `check_invariants` checks them, but for the last, which `Editor` checks on the frames it
+/// skips.
 #[derive(Debug, Clone)]
 pub struct TextBox {
     buffer: Buffer,
@@ -79,6 +83,8 @@ pub struct TextBox {
     searching: Searching,
 
     mode: Mode,
+    /// Whether anything that is drawn may have changed since it was.
+    is_dirty: bool,
     /// The keys of who the box is for and the combo being typed, so each text box answers to
     /// its own keys.
     keymap: Keymap,
@@ -104,6 +110,7 @@ impl TextBox {
             searching: Searching::default(),
 
             mode: Mode::Normal,
+            is_dirty: true,
             keymap: Keymap::new(&config.keys, target)?,
         };
         // `resize` does nothing for the rect the text box already has
@@ -117,13 +124,35 @@ impl TextBox {
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
+        self.is_dirty |= self.mode != mode;
         self.mode = mode;
+    }
+
+    /// Makes the box ignore everything that would change how it is drawn, its keys and actions
+    /// for motions, scrolling, modes, edits and find, and draw no cursor or selection. What its
+    /// keys run for others still reaches them, and its owner can still change the text.
+    pub fn set_frozen(&mut self, is_frozen: bool) {
+        if is_frozen {
+            self.close_find();
+        }
+        self.limits.set_frozen(is_frozen);
+        self.is_dirty = true;
+        self.check_invariants();
+    }
+
+    /// Says the box is sized by its text, see `Element::rows`, so it stays at the top while all
+    /// of the text fits.
+    pub(crate) fn set_growable(&mut self) {
+        self.viewport.set_growable();
+        self.set_selection(self.selection, ColumnPolicy::Keep);
+        self.check_invariants();
     }
 
     /// Feeds `key` to the text box's keys and runs the actions of the text box's own group. The
     /// others are added to `requests` for their owners to run, which this clears first.
     pub fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
         requests.clear();
+        self.is_dirty = true;
         if self.find.is_some() {
             self.find_key_press(key, requests);
             return;
@@ -133,6 +162,7 @@ impl TextBox {
         let pressed = self.keymap.press_copied(self.mode, key);
         for action in &pressed {
             match action {
+                Action::TextBox(_) if self.limits.is_frozen() => {}
                 Action::TextBox(TextBoxAction::InsertTyped) => self.insert_typed(key),
                 Action::TextBox(action) => self.perform(*action),
                 Action::Editor(_) | Action::Scratch(_) | Action::Overlay(_) => {
@@ -152,6 +182,10 @@ impl TextBox {
 
     /// Does what `action` says to the text, the selection or the mode.
     pub fn perform(&mut self, action: TextBoxAction) {
+        if self.limits.is_frozen() {
+            return;
+        }
+        self.is_dirty = true;
         match action {
             TextBoxAction::Motion(motion) => {
                 self.move_selection(motion, matches!(self.mode, Mode::Select));
@@ -187,12 +221,14 @@ impl TextBox {
     /// alone, so the wrap and the selection stay as they are.
     pub fn set_language(&mut self, language: Option<LanguageTag>) {
         self.buffer.set_language(language);
+        self.is_dirty = true;
         self.check_invariants();
     }
 
     /// Gives the shown buffer `grammar`, see `Buffer::attach`.
     pub(crate) fn attach(&mut self, grammar: &Arc<Grammar>) {
         self.buffer.attach(grammar);
+        self.is_dirty = true;
         self.check_invariants();
     }
 
@@ -205,6 +241,7 @@ impl TextBox {
     /// Says which grammar the language `name` is written with, see `Buffer::resolve_injection`.
     pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
         self.buffer.resolve_injection(name, grammar);
+        self.is_dirty = true;
         self.check_invariants();
     }
 
@@ -335,6 +372,12 @@ impl TextBox {
         }
     }
 
+    /// Says what it holds is up to date on screen, for the draw and for an owner that leaves it
+    /// out of one.
+    pub(crate) fn mark_drawn(&mut self) {
+        self.is_dirty = false;
+    }
+
     /// Returns where the head is in the frame, scrolling first so it is on screen, none if
     /// the area is empty. The area comes from the terminal, which can report no size at all.
     pub fn cursor_position(&mut self) -> Option<CellPosition> {
@@ -359,6 +402,7 @@ impl TextBox {
     /// The only way the selection changes. Snaps both ends to graphemes, scrolls so the
     /// head is visible and updates the column up and down aim for.
     fn set_selection(&mut self, selection: Selection, policy: ColumnPolicy) {
+        self.is_dirty = true;
         self.selection = Selection::new(
             self.grapheme_start(selection.anchor()),
             self.grapheme_start(selection.head()),
@@ -449,6 +493,10 @@ impl TextBox {
         }
 
         self.buffer.check_invariants();
+        assert!(
+            !self.limits.is_frozen() || self.find.is_none(),
+            "freezing closes the prompt, and a frozen box opens none"
+        );
         if let Some(find) = &self.find {
             find.check_invariants();
         }
@@ -896,6 +944,68 @@ pub(crate) mod tests {
             text_box.buffer.rope().to_string(),
             "a\nbc",
             "the second break is refused"
+        );
+    }
+
+    #[test]
+    fn a_frozen_box_does_not_move_and_shows_no_cursor_until_it_is_thawed() {
+        let mut text_box = text_box("one\ntwo", 20, 5);
+        text_box.set_frozen(true);
+
+        for action in every_action() {
+            text_box.perform(action);
+        }
+        let frame = rendered(&mut text_box);
+
+        assert_eq!(text_box.buffer().rope().to_string(), "one\ntwo");
+        assert_eq!(
+            (text_box.mode(), text_box.selection.head()),
+            (Mode::Normal, 0)
+        );
+        assert!(!text_box.is_finding(), "find is ignored too");
+        assert_eq!(frame.cursor(), None);
+        assert!(
+            frame
+                .iter()
+                .all(|(_, cell)| cell.style.cursor.is_none() && !cell.style.line),
+            "nothing of the selection is drawn"
+        );
+
+        text_box.set_frozen(false);
+        text_box.perform(TextBoxAction::Motion(Motion::Vertical(Direction::Forward)));
+        assert_eq!(text_box.selection.head(), 4, "it moves again");
+    }
+
+    #[test]
+    fn a_box_says_the_rows_its_wrapped_text_takes() {
+        let mut text_box = text_box("aaaaaaaa", 4, 1);
+
+        let rows = text_box.rows(4, 10);
+        text_box.resize(Rect::new(0, 0, Area::new(4, 10)));
+
+        assert_eq!(
+            usize::from(rows),
+            text_box.rows_with_text(),
+            "as it lays out"
+        );
+        assert!(rows > 1, "the one line wraps");
+        assert_eq!(text_box.rows(4, 2), 2, "never more than asked for");
+        assert_eq!(text_box.rows(20, 10), 1);
+        assert_eq!(text_box.rows(0, 10), 0, "nothing fits");
+    }
+
+    #[test]
+    fn a_growable_box_that_fits_its_text_keeps_the_first_line_on_top() {
+        let mut text_box = text_box("a\nb\nc", 10, 1);
+        text_box.set_growable();
+        text_box.perform(TextBoxAction::Motion(Motion::File(Direction::Forward)));
+
+        text_box.resize(Rect::new(0, 0, Area::new(10, 3)));
+
+        assert_eq!(
+            text_box.head_position().map(|pos| pos.row),
+            Some(2),
+            "the margin doesn't push the first line out"
         );
     }
 }

@@ -6,7 +6,7 @@ use crate::{
         action::{Action, FindAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Layout, Pane},
+    layout::{Canvas, Element, Layout, Pane},
 };
 
 /// What stands before the query.
@@ -27,11 +27,13 @@ pub(super) struct FindPrompt {
     /// What the text was last searched for, to see when it changed.
     searched: String,
     confirmed: bool,
+    /// The rows of the prompt, which grows with its query: its line and the border around it.
+    height: u16,
 }
 
 impl FindPrompt {
-    /// The rows of the prompt: its line and the border around it.
-    const HEIGHT: u16 = InputBox::HEIGHT + 2 * Pane::<InputBox>::BORDER;
+    /// The most rows the prompt grows to.
+    const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Pane::<InputBox>::BORDER;
 }
 
 impl TextBox {
@@ -40,6 +42,7 @@ impl TextBox {
         if !self.searching.is_searchable() || self.find.is_some() {
             return;
         }
+        self.is_dirty = true;
         // The config was checked when it was set, and that built the keys of this target too
         let Ok(input) = InputBox::new(&self.config, Target::Overlay(OverlayKind::Find), PROMPT)
         else {
@@ -51,7 +54,9 @@ impl TextBox {
             scroll: self.viewport.wrap().scroll_offset(),
             searched: String::new(),
             confirmed: false,
+            height: 0,
         }));
+        self.fit_find();
     }
 
     /// Feeds `key` to the prompt, and searches again when the query changed. The actions the
@@ -80,6 +85,8 @@ impl TextBox {
             find.searched.clone_from(&text);
         }
         let origin = find.origin;
+        // Before the search, which keeps its match clear of the prompt
+        self.fit_find();
         if close {
             self.close_find();
         } else if changed {
@@ -89,10 +96,11 @@ impl TextBox {
 
     /// Closes the prompt. A confirmed one keeps the match selected and the query for `n` and
     /// `p`, and any other puts the selection back.
-    fn close_find(&mut self) {
+    pub(super) fn close_find(&mut self) {
         let Some(find) = self.find.take() else {
             return;
         };
+        self.is_dirty = true;
         if find.confirmed {
             self.set_query(&find.searched);
         } else {
@@ -105,8 +113,8 @@ impl TextBox {
 
     /// The rect the prompt takes along the bottom, over the text, none while it is closed.
     pub(super) fn prompt_rect(&self) -> Option<Rect> {
-        self.find.as_ref()?;
-        Some(self.rect.split_bottom(FindPrompt::HEIGHT).0)
+        let height = self.find.as_ref()?.height;
+        Some(self.rect.split_bottom(height).0)
     }
 
     #[must_use]
@@ -151,8 +159,18 @@ impl TextBox {
         }
     }
 
+    /// Gives the prompt the rows its query takes in the box as it is now.
+    fn fit_find(&mut self) {
+        let area = self.rect.area;
+        if let Some(find) = self.find.as_deref_mut() {
+            find.height = find.input.rows(area.cols, FindPrompt::MAX_HEIGHT);
+        }
+    }
+
     /// Draws the prompt into its rect.
     pub(super) fn render_find(&mut self, canvas: &mut Canvas<'_>) {
+        // The box may have been resized since the last key
+        self.fit_find();
         let Some(rect) = self.prompt_rect() else {
             return;
         };
@@ -166,5 +184,32 @@ impl FindPrompt {
     /// Checks the rules of the prompt's text box. Debug builds only.
     pub(super) fn check_invariants(&self) {
         self.input.inner().check_invariants();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        input::{action::TextBoxAction, key::KeyCode},
+        text_box::tests,
+    };
+
+    #[test]
+    fn the_prompt_grows_as_its_query_wraps() {
+        let mut text_box = tests::text_box("abc", 10, 20);
+        text_box.set_searchable(true);
+        text_box.perform(TextBoxAction::Find);
+        let short = text_box.prompt_rect().unwrap();
+
+        let mut requests = vec![];
+        for c in "abcdefghijklmnop".chars() {
+            text_box.key_press(Key::new(KeyCode::Char(c)), &mut requests);
+        }
+        let long = text_box.prompt_rect().unwrap();
+
+        assert_eq!(short.area.rows, 3, "a line and the border");
+        assert!(long.area.rows > 3, "got {long:?}");
+        assert_eq!(long.row + long.area.rows, 20, "it grows upward");
     }
 }

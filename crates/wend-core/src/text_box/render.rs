@@ -2,15 +2,23 @@ use std::{mem, ops};
 
 use super::{Highlighter, Selection, Slot, SlotPosition, TextBox, Wrap};
 use crate::{
-    frame::{Cell, Content, Grapheme, Rect, Style},
+    frame::{Area, Cell, Content, Grapheme, Rect, Style},
     input::Mode,
     layout::{Canvas, Element, Layout},
 };
 
 impl Element for TextBox {
+    fn is_dirty(&self) -> bool {
+        self.is_dirty
+    }
+
     /// Takes all the room it is given.
     fn layout(&self) -> Layout {
         Layout::FILL
+    }
+
+    fn rows(&mut self, cols: u16, max: u16) -> u16 {
+        self.viewport.rows_of(&self.buffer, Area::new(cols, max))
     }
 
     /// Writes the text box's cells into `canvas`, and puts the cursor where the head is.
@@ -46,6 +54,12 @@ impl Element for TextBox {
                 &selected,
             );
             cell.style.line = row_on_line.1;
+            if self.limits.is_frozen() {
+                cell.style = Style {
+                    content: cell.style.content,
+                    ..Style::default()
+                };
+            }
             // Tails are blanks, only the glyph itself has a color
             if let Slot::Glyph(glyph) = slot
                 && let Some(highlight) = highlighter.at(glyph.start())
@@ -54,13 +68,14 @@ impl Element for TextBox {
             }
             canvas.write(Self::cell_position(rect, pos), cell);
         }
-        if let Some(cursor) = cursor {
+        if let Some(cursor) = cursor.filter(|_| !self.limits.is_frozen()) {
             canvas.set_cursor(cursor);
         }
 
         drop(highlighter);
         self.open_highlights = open;
         self.render_find(canvas);
+        self.mark_drawn();
     }
 }
 

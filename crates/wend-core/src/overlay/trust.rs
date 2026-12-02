@@ -1,11 +1,12 @@
 use std::path::Path;
 
+use super::Overlay;
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        Mode,
+        self, Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, TrustAction},
         key::Key,
     },
@@ -16,6 +17,13 @@ use crate::{
 
 #[cfg(test)]
 mod fuzz;
+
+/// The most rows the question grows to, which holds a long folder.
+const PROMPT_ROWS: u16 = 8;
+
+/// The tallest the overlay gets: the question, a line, the choices, which may wrap in a narrow
+/// terminal, and the border.
+const MAX_HEIGHT: u16 = PROMPT_ROWS + 1 + 4 + 2;
 
 /// The list, one choice to a line. The lines are short and leave the folder out, since a line
 /// that wrapped would take more than one step down to leave.
@@ -41,13 +49,15 @@ pub(crate) struct TrustOverlay {
 }
 
 impl TrustOverlay {
-    pub(crate) fn new(config: &Config, folder: &Path) -> Result<Self> {
+    /// Builds a question that is closed. `open` says which folder it is about.
+    pub(crate) fn new(config: &Config) -> Result<Self> {
         let mut choices = TextBox::new(
             Rect::new(0, 0, Area::new(0, 0)),
             config,
             Target::Overlay(OverlayKind::Trust),
         )?;
         choices.set_read_only(true);
+        choices.set_growable();
 
         let mut prompt = TextBox::new(
             Rect::new(0, 0, Area::new(0, 0)),
@@ -55,18 +65,18 @@ impl TrustOverlay {
             Target::Overlay(OverlayKind::Trust),
         )?;
         prompt.set_read_only(true);
-        let mut overlay = Self {
+        prompt.set_growable();
+        prompt.set_frozen(true);
+        Ok(Self {
             prompt,
             choices,
-            folder: folder.into(),
+            folder: Path::new("").into(),
             answer: None,
-        };
-        overlay.reopen(folder);
-        Ok(overlay)
+        })
     }
 
     /// Asks about `folder`, with the cursor on "NO".
-    pub(crate) fn reopen(&mut self, folder: &Path) {
+    pub(crate) fn open(&mut self, folder: &Path) {
         self.folder = folder.into();
         self.answer = None;
         let prompt = format!("Do you trust {}?", self.folder.to_string_lossy());
@@ -75,16 +85,12 @@ impl TrustOverlay {
         drop(self.choices.open_buffer(Buffer::from(CHOICES)));
         self.choices.set_mode(Mode::Normal);
     }
+}
 
-    /// Follows `config` from now on, see `TextBox::set_config`.
-    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.prompt.set_config(config)?;
-        self.choices.set_config(config)
-    }
-
+impl Overlay for TrustOverlay {
     /// Feeds `key` to the list and leaves the editor's requests in `requests`, which this clears
-    /// first. A pick is kept for `take_answer` and asks for the overlay to be closed.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
+    /// first. A pick is kept for `take_output` and asks for the overlay to be closed.
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
         self.choices.key_press(key, requests);
         // There is nothing to type
         if self.choices.mode() == Mode::Insert {
@@ -99,15 +105,22 @@ impl TrustOverlay {
             });
             requests.push(Action::Editor(EditorAction::CloseOverlay));
         }
+        Ok(())
+    }
+
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.prompt.set_config(config)?;
+        self.choices.set_config(config)
     }
 
     /// The answer to give the frontend, if one was picked.
-    pub(crate) fn take_answer(&mut self) -> Option<Output> {
+    fn take_output(&mut self) -> Option<Output> {
         self.answer.take()
     }
 
     /// Checks the rules of both boxes. Debug builds only.
-    pub(crate) fn check_invariants(&self) {
+    fn check_invariants(&self) {
         self.prompt.check_invariants();
         assert!(self.prompt.is_read_only(), "the question is never typed in");
         let choices = &self.choices;
@@ -121,13 +134,27 @@ impl TrustOverlay {
 }
 
 impl Element for TrustOverlay {
+    fn is_dirty(&self) -> bool {
+        self.prompt.is_dirty() || self.choices.is_dirty()
+    }
+
     fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(Size::Percent(80), Size::Fixed(6)))
+        Layout::Float(Fit::centered(
+            Size::Percent(80),
+            Size::Content { max: MAX_HEIGHT },
+        ))
+    }
+
+    fn rows(&mut self, cols: u16, max: u16) -> u16 {
+        let prompt = self.prompt.rows(cols, max.min(PROMPT_ROWS));
+        let choices = self.choices.rows(cols, max);
+        prompt.saturating_add(1 + choices).min(max)
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let (top, bottom) = rect.split_top(2);
-        let (divider, top) = top.split_bottom(1);
+        let rows = self.prompt.rows(rect.area.cols, PROMPT_ROWS);
+        let (top, below) = rect.split_top(rows);
+        let (divider, bottom) = below.split_top(1);
         divider::draw(divider, canvas);
         canvas.child(&mut self.prompt, top);
         canvas.child(&mut self.choices, bottom);

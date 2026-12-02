@@ -72,7 +72,10 @@ impl Editor {
     /// target that asked.
     fn perform_owned(&mut self, action: &Action) -> Result<()> {
         match action {
-            Action::Editor(action) => self.perform_editor(action),
+            Action::Editor(action) => {
+                self.perform_editor(action);
+                Ok(())
+            }
             Action::Scratch(action) => self.perform_scratch(action),
             // Nothing asks the editor to run the others
             Action::TextBox(_) | Action::Overlay(_) => Ok(()),
@@ -114,13 +117,12 @@ impl Editor {
         self.outputs.extend(self.overlays.close());
     }
 
-    pub(super) fn open_trust(&mut self) -> Result<()> {
+    pub(super) fn open_trust(&mut self) {
         self.close_overlay();
-        self.overlays.open_trust(&self.config, self.places.root())?;
-        Ok(())
+        self.overlays.open_trust(self.places.root());
     }
 
-    fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
+    fn perform_editor(&mut self, action: &EditorAction) {
         match action {
             EditorAction::Open(path) => self.outputs.push(Output::Read {
                 path: self.places.absolute(path),
@@ -132,27 +134,26 @@ impl Editor {
             }),
             EditorAction::OpenCommandLine => {
                 self.close_overlay();
-                self.overlays.open_command(&self.config)?;
+                self.overlays.open_command();
             }
             EditorAction::OpenSearch(kind) => {
                 self.close_overlay();
-                self.overlays.open_search(&self.config, *kind)?;
+                self.overlays.open_search(*kind);
                 self.outputs.extend(self.overlays.take_output());
             }
-            EditorAction::OpenTrust => self.open_trust()?,
+            EditorAction::OpenTrust => self.open_trust(),
             EditorAction::CloseOverlay => self.close_overlay(),
             EditorAction::OpenTestOverlay => {
                 self.close_overlay();
-                self.overlays.open_test(&self.config)?;
+                self.overlays.open_test();
             }
             EditorAction::Shell(command) => {
                 self.close_overlay();
-                let output = self.overlays.open_shell(&self.config, command)?;
+                let output = self.overlays.open_shell(command);
                 self.outputs.push(output);
             }
             EditorAction::Quit => self.outputs.push(Output::Quit),
         }
-        Ok(())
     }
 }
 

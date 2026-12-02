@@ -1,4 +1,4 @@
-use super::Size;
+use super::{Element, Size};
 use crate::frame::{Area, Rect};
 
 /// Which side of the space a strip is taken from.
@@ -102,6 +102,36 @@ impl Layout {
         }
     }
 
+    /// As `place`, for an element that may be sized by its content. It sits where it would at its
+    /// largest, so the edge it is aligned from, the top for one that is centered, stays put as
+    /// it grows and shrinks.
+    pub(crate) fn place_element(
+        self,
+        free: Rect,
+        bounds: Rect,
+        element: &mut impl Element,
+    ) -> (Rect, Rect) {
+        let (placed, left_over) = self.place(free, bounds);
+        match self {
+            Self::Fit(fit) | Self::Float(fit) if matches!(fit.rows, Size::Content { .. }) => {
+                let rows = element.rows(placed.area.cols, placed.area.rows);
+                let rect = match fit.vertical {
+                    Align::End => placed.split_bottom(rows).0,
+                    Align::Start | Align::Center => placed.split_top(rows).0,
+                };
+                (rect, left_over)
+            }
+            Self::Dock {
+                edge: edge @ (Edge::Top | Edge::Bottom),
+                size: Size::Content { .. },
+            } => {
+                let size = Size::Fixed(element.rows(placed.area.cols, placed.area.rows));
+                Self::Dock { edge, size }.place(free, bounds)
+            }
+            _ => (placed, left_over),
+        }
+    }
+
     /// Returns how many layers above its parent this draws.
     #[must_use]
     pub(crate) fn lift(self) -> u8 {
@@ -112,6 +142,7 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::Canvas;
 
     fn rect() -> Rect {
         Rect::new(2, 1, Area::new(20, 10))
@@ -256,5 +287,66 @@ mod tests {
         assert_eq!(Layout::FILL.lift(), 0, "a fit stays on the layer");
         assert_eq!(dock.lift(), 0, "so does a dock");
         assert_eq!(Layout::Float(Fit::FILL).lift(), 1, "a float goes above");
+    }
+
+    /// Says it needs this many rows, however wide it is.
+    struct Rows(u16);
+
+    impl Element for Rows {
+        fn layout(&self) -> Layout {
+            Layout::FILL
+        }
+
+        fn rows(&mut self, _cols: u16, max: u16) -> u16 {
+            self.0.min(max)
+        }
+
+        fn is_dirty(&self) -> bool {
+            true
+        }
+
+        fn render(&mut self, _rect: Rect, _canvas: &mut Canvas<'_>) {}
+    }
+
+    #[test]
+    fn what_is_sized_by_its_content_keeps_the_edge_it_is_aligned_from() {
+        let size = Size::Content { max: 6 };
+        let placed = |vertical, rows| {
+            let layout = Layout::Float(Fit {
+                vertical,
+                ..Fit::centered(Size::Fill, size)
+            });
+            at(layout.place_element(rect(), rect(), &mut Rows(rows)).0)
+        };
+
+        assert_eq!(placed(Align::Center, 2), (2, 3, Area::new(20, 2)));
+        assert_eq!(
+            placed(Align::Center, 6),
+            (2, 3, Area::new(20, 6)),
+            "same top"
+        );
+        assert_eq!(
+            placed(Align::End, 2),
+            (2, 9, Area::new(20, 2)),
+            "the bottom"
+        );
+        assert_eq!(
+            placed(Align::Start, 40),
+            (2, 1, Area::new(20, 6)),
+            "the most"
+        );
+    }
+
+    #[test]
+    fn a_docked_element_takes_only_the_rows_it_needs() {
+        let layout = Layout::Dock {
+            edge: Edge::Bottom,
+            size: Size::Content { max: 6 },
+        };
+
+        let (placed, free) = layout.place_element(rect(), rect(), &mut Rows(2));
+
+        assert_eq!(at(placed), (2, 9, Area::new(20, 2)));
+        assert_eq!(free.area.rows, 8, "the rest is left");
     }
 }

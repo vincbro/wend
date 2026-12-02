@@ -4,7 +4,7 @@ use super::{
     Direction, TextBox,
     wrap::{ScrollOffset, SlotPosition, Wrap},
 };
-use crate::{buffer::Buffer, frame::Area};
+use crate::{buffer::Buffer, frame::Area, number};
 
 /// Which part of a buffer shows in an area: the wrapped rows from the scroll offset on.
 ///
@@ -19,6 +19,8 @@ pub(super) struct Viewport {
     line_probe: Wrap,
     /// How many rows to keep between the head and the top or bottom of the area.
     margin: usize,
+    /// Whether the area is sized by the text, so it isn't scrolled while all of the text fits.
+    is_growable: bool,
 }
 
 impl Viewport {
@@ -28,7 +30,29 @@ impl Viewport {
             dirty: true,
             line_probe: Wrap::new(Area::new(0, 0), ScrollOffset::default(), tab_width),
             margin,
+            is_growable: false,
         }
+    }
+
+    pub(super) fn set_growable(&mut self) {
+        self.is_growable = true;
+        self.dirty = true;
+    }
+
+    /// How many rows of `area` the text takes from its start, none for an empty area.
+    pub(super) fn rows_of(&mut self, buffer: &Buffer, area: Area) -> u16 {
+        self.line_probe
+            .rebuild(buffer, area, ScrollOffset::default());
+        number::exact(self.line_probe.last_row().map_or(0, |row| row + 1))
+    }
+
+    /// Whether all of the text is on screen when nothing is scrolled.
+    fn fits(&mut self, buffer: &Buffer, area: Area) -> bool {
+        self.line_probe
+            .rebuild(buffer, area, ScrollOffset::default());
+        self.line_probe
+            .find_byte(buffer.rope().byte_len())
+            .is_some()
     }
 
     pub(super) fn wrap(&self) -> &Wrap {
@@ -87,6 +111,12 @@ impl Viewport {
         // The buffer or area might have changed since the last rebuild
         self.refresh(buffer, area);
 
+        if self.is_growable && self.fits(buffer, area) {
+            if self.wrap.scroll_offset() != ScrollOffset::default() {
+                self.rebuild_at(buffer, area, ScrollOffset::default());
+            }
+            return;
+        }
         if self.wrap.find_byte(head).is_none() {
             self.jump_to(buffer, area, head);
         }
