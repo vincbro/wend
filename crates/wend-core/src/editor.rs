@@ -249,6 +249,8 @@ impl Editor {
                 self.outputs.extend(self.overlays.shell_print(id, &text));
             }
             Input::ShellExit { id, status } => self.overlays.shell_exited(id, status),
+            // Nothing keeps them yet
+            Input::Diagnostics { .. } => {}
         }
         Ok(())
     }

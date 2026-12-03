@@ -25,6 +25,7 @@ use crate::{
         process::{Heard, Process},
         session::Session,
     },
+    real_path,
     trust::Trust,
 };
 
@@ -265,19 +266,23 @@ impl Manager {
             return;
         };
         let mut out = Vec::new();
-        let failure = match heard {
+        let said = match heard {
             Heard::Message(message) => session
                 .receive(&message, &mut out)
-                .err()
-                .map(|err| err.to_string()),
+                .map_err(|err| err.to_string()),
             Heard::Closed if session.is_closing() => return,
-            Heard::Closed => Some("it exited".to_owned()),
+            Heard::Closed => Err("it exited".to_owned()),
         };
         send(process, out);
-        if let Some(reason) = failure {
-            slot.running = None;
-            let name = slot.name.clone();
-            self.failed(&name, &reason);
+        match said {
+            // The editor is gone when this fails, and nobody is left to hear it
+            Ok(Some(input)) => drop(self.input.send(resolved(input))),
+            Ok(None) => {}
+            Err(reason) => {
+                slot.running = None;
+                let name = slot.name.clone();
+                self.failed(&name, &reason);
+            }
         }
         self.check_invariants();
     }
@@ -344,6 +349,17 @@ impl Manager {
     }
 }
 
+/// What a server says, with the file it names resolved, since a server may name one by a link.
+/// A path that can't be resolved stays as the server said it.
+fn resolved(mut input: Input) -> Input {
+    if let Input::Diagnostics { path, .. } = &mut input
+        && let Ok(real) = real_path::resolve(path.as_path())
+    {
+        *path = real;
+    }
+    input
+}
+
 fn send(process: &Process, out: Vec<Value>) {
     for message in out {
         process.send(message);
@@ -370,7 +386,7 @@ fn json(value: &config::Value) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{fs, os::unix::fs::symlink};
 
     use wend_core::{Rope, config::Config};
 
@@ -477,6 +493,56 @@ mod tests {
         lsp.document(file(&folder.join("a.x")), document());
 
         assert_eq!(reason(&answers), "it refused to start: no");
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn what_a_server_publishes_reaches_the_editor() {
+        let folder = folder("lsp-published");
+        let said = |body: &str| format!("Content-Length: {}\\r\\n\\r\\n{body}", body.len());
+        let answer = said(r#"{"id":1,"result":{"capabilities":{}}}"#);
+        let published = said(
+            r#"{"method":"textDocument/publishDiagnostics","params":{"uri":"file:///p/a.x","diagnostics":[]}}"#,
+        );
+        // The list comes after the answer, as a server that is running sends it
+        let (lsp, answers) = start(&format!("printf '{answer}{published}'; sleep 30"));
+
+        lsp.document(file(&folder.join("a.x")), document());
+
+        match answers.recv_timeout(Duration::from_secs(10)) {
+            Ok(Input::Diagnostics { path, server, .. }) => {
+                assert_eq!((path, &*server), (file(Path::new("/p/a.x")), "fake"));
+            }
+            other => panic!("no diagnostics: {other:?}"),
+        }
+        drop(lsp);
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_file_a_server_names_by_a_link_reaches_the_editor_resolved() {
+        let folder = folder("lsp-linked");
+        let real = folder.join("real.x");
+        let link = folder.join("link.x");
+        fs::write(&real, "").unwrap();
+        symlink(&real, &link).unwrap();
+        let said = |body: &str| format!("Content-Length: {}\\r\\n\\r\\n{body}", body.len());
+        let answer = said(r#"{"id":1,"result":{"capabilities":{}}}"#);
+        let published = said(&format!(
+            r#"{{"method":"textDocument/publishDiagnostics","params":{{"uri":"file://{}","diagnostics":[]}}}}"#,
+            link.display()
+        ));
+        let (lsp, answers) = start(&format!("printf '{answer}{published}'; sleep 30"));
+
+        lsp.document(file(&folder.join("a.x")), document());
+
+        match answers.recv_timeout(Duration::from_secs(10)) {
+            Ok(Input::Diagnostics { path, .. }) => {
+                assert_eq!(path.as_path(), fs::canonicalize(&real).unwrap());
+            }
+            other => panic!("no diagnostics: {other:?}"),
+        }
+        drop(lsp);
         drop(fs::remove_dir_all(folder));
     }
 

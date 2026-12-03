@@ -12,6 +12,7 @@ enum Call {
     Close(u8),
     Answer(u64, bool),
     Request(String),
+    Publish(String),
     Shutdown,
 }
 
@@ -22,6 +23,7 @@ fn call() -> impl Strategy<Value = Call> {
         2 => (0..4_u64, any::<bool>()).prop_map(|(id, fails)| Call::Answer(id, fails)),
         1 => prop_oneof!["workspace/configuration", "client/registerCapability", "\\PC{0,8}"]
             .prop_map(Call::Request),
+        1 => prop_oneof!["file:///p/[0-9a-f%]{0,6}", "\\PC{0,8}"].prop_map(Call::Publish),
         1 => Just(Call::Shutdown),
     ]
 }
@@ -115,6 +117,17 @@ proptest! {
                     let request = json!({"id": 9, "method": method, "params": {}});
                     session.receive(&request, &mut out).unwrap();
                     prop_assert_eq!(out.len(), before + 1, "every request is answered");
+                }
+                Call::Publish(uri) => {
+                    let message = json!({
+                        "method": "textDocument/publishDiagnostics",
+                        "params": {"uri": uri, "diagnostics": []},
+                    });
+                    let said = session.receive(&message, &mut out).unwrap();
+                    prop_assert!(
+                        said.is_none() || server.initialized && !session.is_closing(),
+                        "only a running server is listened to"
+                    );
                 }
                 Call::Shutdown => session.shutdown(&mut out),
             }

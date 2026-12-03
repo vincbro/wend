@@ -8,15 +8,16 @@ use std::{
 use anyhow::{Result, bail};
 use az::SaturatingAs;
 use lsp_types::{
-    ClientCapabilities, ClientInfo, ConfigurationParams, DidChangeConfigurationParams,
-    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
-    GeneralClientCapabilities, InitializeParams, InitializedParams, PositionEncodingKind,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri,
-    VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkspaceClientCapabilities,
-    WorkspaceFolder,
+    ClientCapabilities, ClientInfo, ConfigurationParams, DiagnosticSeverity,
+    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
+    DidOpenTextDocumentParams, GeneralClientCapabilities, InitializeParams, InitializedParams,
+    NumberOrString, PositionEncodingKind, PublishDiagnosticsClientCapabilities,
+    PublishDiagnosticsParams, TextDocumentClientCapabilities, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentItem, Uri, VersionedTextDocumentIdentifier,
+    WindowClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
     notification::{
         DidChangeConfiguration, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
-        Exit, Initialized, Notification,
+        Exit, Initialized, Notification, PublishDiagnostics,
     },
     request::{
         Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
@@ -25,7 +26,13 @@ use lsp_types::{
 };
 use serde::Serialize;
 use serde_json::{Value, json};
-use wend_core::Rope;
+use wend_core::{
+    FilePath, Rope,
+    diagnostics::{Diagnostic, Position, Severity, Unit},
+    input::Input,
+};
+
+use crate::lsp::location;
 
 #[cfg(test)]
 mod fuzz;
@@ -64,6 +71,8 @@ pub(super) struct Session {
     folder: WorkspaceFolder,
     settings: Value,
     phase: Phase,
+    /// What the server counts columns in, UTF-16 until it answers `initialize` with another.
+    unit: Unit,
     /// The URIs the server was sent `didOpen` for.
     opened: BTreeSet<Box<str>>,
 }
@@ -91,6 +100,7 @@ impl Session {
             folder,
             settings,
             phase: Phase::Starting(BTreeMap::new()),
+            unit: Unit::Utf16,
             opened: BTreeSet::new(),
         };
         session.check_invariants();
@@ -126,20 +136,25 @@ impl Session {
         self.check_invariants();
     }
 
-    /// Takes a message from the server. An error is why the server can't be used, after which
-    /// the session is closing.
-    pub(super) fn receive(&mut self, message: &Value, out: &mut Vec<Value>) -> Result<()> {
+    /// Takes a message from the server, and returns what it says for the editor. An error is why
+    /// the server can't be used, after which the session is closing.
+    pub(super) fn receive(
+        &mut self,
+        message: &Value,
+        out: &mut Vec<Value>,
+    ) -> Result<Option<Input>> {
         let result = match (
             message.get("method").and_then(Value::as_str),
             message.get("id"),
         ) {
             (Some(method), Some(id)) => {
                 out.push(self.answer(id, method, &message["params"]));
-                Ok(())
+                Ok(None)
             }
-            (None, Some(id)) => self.response(id, message, out),
-            // Nothing the server says unasked is used yet
-            (_, None) => Ok(()),
+            (None, Some(id)) => self.response(id, message, out).map(|()| None),
+            (Some(PublishDiagnostics::METHOD), None) => Ok(self.diagnostics(&message["params"])),
+            // Nothing else the server says unasked is used yet
+            (_, None) => Ok(None),
         };
         self.check_invariants();
         result
@@ -168,9 +183,12 @@ impl Session {
     }
 
     fn initialized(&mut self, message: &Value, out: &mut Vec<Value>) -> Result<()> {
-        if let Err(err) = accepted(message) {
-            self.phase = Phase::Closing;
-            return Err(err);
+        match accepted(message) {
+            Ok(unit) => self.unit = unit,
+            Err(err) => {
+                self.phase = Phase::Closing;
+                return Err(err);
+            }
         }
         out.push(notification(Initialized::METHOD, &InitializedParams {}));
         if !self.settings.is_null() {
@@ -212,6 +230,23 @@ impl Session {
             }],
         };
         out.push(notification(DidChangeTextDocument::METHOD, &params));
+    }
+
+    /// What a running server published, none when it can't be read or isn't of a file here.
+    fn diagnostics(&self, params: &Value) -> Option<Input> {
+        if !matches!(self.phase, Phase::Running) {
+            return None;
+        }
+        let params = serde_json::from_value::<PublishDiagnosticsParams>(params.clone()).ok()?;
+        Some(Input::Diagnostics {
+            path: FilePath::new(&location::path(params.uri.as_str())?)?,
+            server: self.name.clone(),
+            version: params
+                .version
+                .and_then(|version| u64::try_from(version).ok()),
+            unit: self.unit,
+            items: params.diagnostics.into_iter().map(diagnostic).collect(),
+        })
     }
 
     /// The answer to what the server asks. A request is never left unanswered, since a server
@@ -277,15 +312,16 @@ impl Session {
     }
 }
 
-/// Whether the answer to `initialize` is one to go on with.
-fn accepted(message: &Value) -> Result<()> {
+/// What the server counts columns in, when its answer to `initialize` is one to go on with.
+fn accepted(message: &Value) -> Result<Unit> {
     if let Some(error) = message.get("error") {
         let said = error["message"].as_str().unwrap_or("no reason given");
         bail!("it refused to start: {said}");
     }
     let encoding = &message["result"]["capabilities"]["positionEncoding"];
     match encoding.as_str() {
-        None | Some("utf-8" | "utf-16") => Ok(()),
+        None | Some("utf-16") => Ok(Unit::Utf16),
+        Some("utf-8") => Ok(Unit::Utf8),
         Some(other) => bail!("it picked the position encoding {other}"),
     }
 }
@@ -309,6 +345,13 @@ fn initialize_params(folder: &WorkspaceFolder, options: Option<Value>) -> Initia
                 ]),
                 ..GeneralClientCapabilities::default()
             }),
+            text_document: Some(TextDocumentClientCapabilities {
+                publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
+                    version_support: Some(true),
+                    ..PublishDiagnosticsClientCapabilities::default()
+                }),
+                ..TextDocumentClientCapabilities::default()
+            }),
             window: Some(WindowClientCapabilities {
                 work_done_progress: Some(true),
                 ..WindowClientCapabilities::default()
@@ -321,6 +364,30 @@ fn initialize_params(folder: &WorkspaceFolder, options: Option<Value>) -> Initia
             ..ClientCapabilities::default()
         },
         ..InitializeParams::default()
+    }
+}
+
+fn diagnostic(said: lsp_types::Diagnostic) -> Diagnostic {
+    let position = |at: lsp_types::Position| Position {
+        line: at.line,
+        column: at.character,
+    };
+    Diagnostic {
+        start: position(said.range.start),
+        end: position(said.range.end),
+        // A server may leave it to the client, and one it says nothing of is not to be missed
+        severity: match said.severity {
+            Some(DiagnosticSeverity::WARNING) => Severity::Warning,
+            Some(DiagnosticSeverity::INFORMATION) => Severity::Information,
+            Some(DiagnosticSeverity::HINT) => Severity::Hint,
+            _ => Severity::Error,
+        },
+        message: said.message.into(),
+        source: said.source.map(Into::into),
+        code: said.code.map(|code| match code {
+            NumberOrString::Number(number) => number.to_string().into(),
+            NumberOrString::String(text) => text.into(),
+        }),
     }
 }
 
@@ -348,6 +415,8 @@ fn notification(method: &str, params: &impl Serialize) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn uri(text: &str) -> Uri {
@@ -441,6 +510,75 @@ mod tests {
 
             assert!(session.receive(&answer, &mut out).is_err());
             assert!(session.is_closing());
+        }
+    }
+
+    fn published(uri: &str) -> Value {
+        let range =
+            json!({"start": {"line": 1, "character": 2}, "end": {"line": 3, "character": 4}});
+        json!({"method": "textDocument/publishDiagnostics", "params": {
+            "uri": uri,
+            "version": 7,
+            "diagnostics": [
+                {"range": range, "severity": 2, "message": "m", "source": "s", "code": 5},
+                {"range": range, "message": "n"},
+            ],
+        }})
+    }
+
+    #[test]
+    fn published_diagnostics_are_passed_on_as_the_server_counts_them() {
+        for (capabilities, expected) in [
+            (json!({}), Unit::Utf16),
+            (json!({"positionEncoding": "utf-8"}), Unit::Utf8),
+        ] {
+            let (mut session, mut out) = started(Value::Null);
+            let answer = json!({"id": INITIALIZE_ID, "result": {"capabilities": capabilities}});
+            session.receive(&answer, &mut out).unwrap();
+
+            let said = session
+                .receive(&published("file:///p/a%20b"), &mut out)
+                .unwrap();
+
+            let Some(Input::Diagnostics {
+                path,
+                server,
+                version,
+                unit,
+                items,
+            }) = said
+            else {
+                panic!("no diagnostics: {said:?}");
+            };
+            assert_eq!(path.as_path(), Path::new("/p/a b"));
+            assert_eq!((&*server, version, unit), ("ra", Some(7), expected));
+            assert_eq!(
+                items[0],
+                Diagnostic {
+                    start: Position { line: 1, column: 2 },
+                    end: Position { line: 3, column: 4 },
+                    severity: Severity::Warning,
+                    message: "m".into(),
+                    source: Some("s".into()),
+                    code: Some("5".into()),
+                }
+            );
+            assert_eq!(items[1].severity, Severity::Error, "none given");
+        }
+    }
+
+    #[test]
+    fn diagnostics_that_cannot_be_used_are_left_out() {
+        let (mut session, mut out) = started(Value::Null);
+        let early = session.receive(&published("file:///p/a"), &mut out);
+        assert!(early.unwrap().is_none(), "it hasn't answered");
+        ready(&mut session, &mut out);
+
+        for message in [
+            published("untitled:a"),
+            json!({"method": "textDocument/publishDiagnostics", "params": {"uri": 1}}),
+        ] {
+            assert!(session.receive(&message, &mut out).unwrap().is_none());
         }
     }
 

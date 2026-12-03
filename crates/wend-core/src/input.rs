@@ -5,6 +5,7 @@ use crop::Rope;
 use crate::{
     FilePath,
     config::{Config, LanguageSettings},
+    diagnostics::{Diagnostic, Unit},
     frame::{Area, Frame},
     input::{action::Action, key::Key},
     places::Places,
@@ -116,5 +117,16 @@ pub enum Input {
     ShellExit {
         id: u64,
         status: Option<i32>,
+    },
+    /// Everything the language server `server` now finds wrong with the file at `path`, which
+    /// replaces what it said before, so an empty list clears it. `version` is the one of
+    /// `Output::Document` the server looked at, none when it doesn't say. The positions are as
+    /// the server gave them, counted in `unit`.
+    Diagnostics {
+        path: FilePath,
+        server: Box<str>,
+        version: Option<u64>,
+        unit: Unit,
+        items: Box<[Diagnostic]>,
     },
 }

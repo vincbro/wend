@@ -1,6 +1,11 @@
 //! Where a server runs and how a path is named to it.
 
-use std::{fmt::Write, os::unix::ffi::OsStrExt, path::Path};
+use std::{
+    ffi::OsString,
+    fmt::Write,
+    os::unix::ffi::{OsStrExt, OsStringExt},
+    path::{Path, PathBuf},
+};
 
 use lsp_types::Uri;
 
@@ -28,6 +33,27 @@ pub(super) fn uri(path: &Path) -> Uri {
     text.parse().expect("every other byte was escaped")
 }
 
+/// The path a server names with `uri`, none when it isn't a file on this machine.
+pub(super) fn path(uri: &str) -> Option<Box<Path>> {
+    let rest = uri.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut rest = rest.bytes();
+    while let Some(byte) = rest.next() {
+        if byte != b'%' {
+            bytes.push(byte);
+            continue;
+        }
+        let high = char::from(rest.next()?).to_digit(16)?;
+        let low = char::from(rest.next()?).to_digit(16)?;
+        bytes.push(u8::try_from(high * 16 + low).expect("two hex digits are one byte"));
+    }
+    Some(PathBuf::from(OsString::from_vec(bytes)).into_boxed_path())
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -47,6 +73,20 @@ mod tests {
         assert_eq!(root(&file, &["Cargo.toml".into()]), folder.join("project"));
         assert_eq!(root(&file, &["none".into()]), member, "its own folder");
         drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_uri_reads_back_as_the_path_it_names() {
+        let named = Path::new("/a b/é#%.rs");
+        assert_eq!(path(uri(named).as_str()).as_deref(), Some(named));
+        assert_eq!(
+            path("file://localhost/a%2fb").as_deref(),
+            Some(Path::new("/a/b")),
+            "this machine by name, and lower case digits"
+        );
+        for other in ["untitled:a", "file://host/a", "file:///a%2", "file:///a%zz"] {
+            assert_eq!(path(other), None, "{other} names no file here");
+        }
     }
 
     #[test]
