@@ -80,7 +80,7 @@ pub enum Output {
     ShellStop {
         id: u64,
     },
-    /// What the user picked when asked whether `folder` is trusted, by `Input::AskTrust` or the
+    /// What the user picked when asked whether `folder` is trusted, by `Input::Start` or the
     /// `trust` command. What a folder that isn't trusted may do is the frontend's to hold to.
     Trust {
         folder: Box<Path>,

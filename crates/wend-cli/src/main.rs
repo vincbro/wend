@@ -200,24 +200,22 @@ fn send_start(
     problems: &[String],
     file: Option<String>,
 ) -> Result<()> {
-    // First, since every path that comes after is read against where the editor is
     // Resolved as the files are, or a home behind a link would hold none of them
     let home = env::var_os("HOME")
         .map(PathBuf::from)
         .map(|home| fs::canonicalize(&home).unwrap_or(home));
+    // First, since every path that comes after is read against where the editor is
     input_tx
-        .send(Input::Places(Places::new(root, home.as_deref())))
-        .context("the editor stopped before it was told where it is")?;
+        .send(Input::Start {
+            places: Places::new(root, home.as_deref()),
+            is_trusted,
+        })
+        .context("the editor stopped before it was started")?;
     // The editor draws when an input reaches it, so this makes the first frame, which a start
     // with no file would otherwise wait for a key to get
     input_tx
         .send(Input::Resize(area))
         .context("the editor stopped before it was sized")?;
-    if !is_trusted {
-        input_tx
-            .send(Input::AskTrust)
-            .context("the editor stopped before it asked about trust")?;
-    }
     // Said in the status bar with the first frame, since the editor starts on the defaults
     if !problems.is_empty() {
         input_tx

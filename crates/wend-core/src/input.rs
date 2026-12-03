@@ -91,12 +91,14 @@ pub enum Input {
         tag: LanguageTag,
         grammar: Option<GrammarFiles>,
     },
-    /// Where the editor is in the file system: the root it works in and the home. The frontend
-    /// sends it first, since the editor never looks at the disk and so can't tell.
-    Places(Places),
-    /// Asks the user whether the folder of `Places` is trusted, which is answered with
-    /// `Output::Trust` when they pick.
-    AskTrust,
+    /// What the editor can't tell for itself, since it never looks at the disk, so the
+    /// frontend sends it first. `places` is the root it works in and the home. A root that
+    /// isn't `is_trusted` has the editor ask the user, which is answered with `Output::Trust`
+    /// when they pick.
+    Start {
+        places: Places,
+        is_trusted: bool,
+    },
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.
     Config(Box<Config>),

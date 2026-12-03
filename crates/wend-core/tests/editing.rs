@@ -1881,12 +1881,12 @@ mod trust {
     #[test]
     fn the_folder_is_trusted_only_by_picking_yes() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        exchange(
-            &mut editor,
-            Input::Places(Places::new(Path::new("/work"), None)),
-        );
         let mut answer = |keys: &str| {
-            let mut outputs = exchange(&mut editor, Input::AskTrust);
+            let start = Input::Start {
+                places: Places::new(Path::new("/work"), None),
+                is_trusted: false,
+            };
+            let mut outputs = exchange(&mut editor, start);
             for c in keys.chars() {
                 outputs.extend(exchange(&mut editor, key_input(c)));
             }
@@ -1984,12 +1984,12 @@ mod growable {
     fn a_long_folder_is_shown_whole_in_the_question_about_it() {
         let mut editor = Editor::new(Area::new(40, 20), &Config::default()).unwrap();
         let folder = format!("/{}/the-end", "a".repeat(60));
-        exchange(
-            &mut editor,
-            Input::Places(Places::new(Path::new(&folder), None)),
-        );
+        let start = Input::Start {
+            places: Places::new(Path::new(&folder), None),
+            is_trusted: false,
+        };
 
-        let frame = last_frame(exchange(&mut editor, Input::AskTrust));
+        let frame = last_frame(exchange(&mut editor, start));
 
         let shown: String = screen(&frame)
             .iter()
@@ -2024,7 +2024,10 @@ mod frames {
                 id: 9,
                 text: "a".into(),
             },
-            Input::Places(Places::new(Path::new("/p"), None)),
+            Input::Start {
+                places: Places::new(Path::new("/p"), None),
+                is_trusted: true,
+            },
         ] {
             let outputs = exchange(&mut editor, input);
             assert!(

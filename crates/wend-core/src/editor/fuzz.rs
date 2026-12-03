@@ -19,6 +19,7 @@ use crate::{
         key::{Key, KeyCode},
     },
     output::Output,
+    places::Places,
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
     text_box::fuzz as text_box_fuzz,
@@ -60,8 +61,11 @@ enum Call {
     /// Sends bytes that aren't a grammar. Loading the real one takes about 450 ms, so the
     /// tests of the buffer and of `load_language` cover that.
     BadLanguage,
-    /// Asks whether the folder is trusted, so keys then go to the list.
-    AskTrust,
+    /// Starts the editor, again or not. In a folder that isn't trusted the keys then go to the
+    /// list.
+    Start {
+        is_trusted: bool,
+    },
     /// The answer to a request for the grammar of text inside a file, which the frontend gives
     /// for a language that was asked for or not: none, or bytes that aren't a grammar.
     Grammar {
@@ -151,7 +155,7 @@ fn call() -> impl Strategy<Value = Call> {
             prop::option::of(collection::vec(any::<u8>(), 0..16))
         )
             .prop_map(|(tag, bytes)| Call::Grammar { tag, bytes }),
-        1 => Just(Call::AskTrust),
+        1 => any::<bool>().prop_map(|is_trusted| Call::Start { is_trusted }),
         2 => (0..5usize, 0..PATHS.len(), text_box_fuzz::text())
             .prop_map(|(kind, path, reason)| Call::Failed { kind, path, reason }),
         2 => (1..=4u64, text_box_fuzz::text())
@@ -307,7 +311,10 @@ impl Frontend {
                     overlays: Box::default(),
                 }),
             },
-            Call::AskTrust => Input::AskTrust,
+            Call::Start { is_trusted } => Input::Start {
+                places: Places::new(Path::new("/p"), None),
+                is_trusted,
+            },
             Call::BadLanguage => Input::Language {
                 tag: LanguageTag::new("rust"),
                 grammar: Some(GrammarFiles {

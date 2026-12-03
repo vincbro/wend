@@ -199,10 +199,7 @@ mod tests {
     #[test]
     fn open_asks_the_frontend_to_read_the_file() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        editor.apply(Input::Places(Places::new(
-            Path::new("/work"),
-            Some(Path::new("/home/x")),
-        )));
+        editor.apply(places_in("/work"));
         let action = Action::parse(Scope::Scratch, "open src/main.rs").unwrap();
 
         editor.perform(&action);
@@ -733,7 +730,10 @@ mod tests {
     }
 
     fn places_in(root: &str) -> Input {
-        Input::Places(Places::new(Path::new(root), Some(Path::new("/home/x"))))
+        Input::Start {
+            places: Places::new(Path::new(root), Some(Path::new("/home/x"))),
+            is_trusted: true,
+        }
     }
 
     fn asked_to_read(editor: &mut Editor) -> Vec<Box<Path>> {
@@ -838,8 +838,10 @@ mod tests {
     /// What the editor in `/p` answers after `keys` in the list that asks about trust.
     fn answered(keys: &[KeyCode]) -> Option<bool> {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        editor.apply(Input::Places(Places::new(Path::new("/p"), None)));
-        editor.apply(Input::AskTrust);
+        editor.apply(Input::Start {
+            places: Places::new(Path::new("/p"), None),
+            is_trusted: false,
+        });
         for &code in keys {
             press(&mut editor, code);
         }
