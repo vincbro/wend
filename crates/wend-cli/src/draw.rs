@@ -8,7 +8,7 @@ use crossterm::{
 };
 use wend_core::frame::{Cell, Frame};
 
-use crate::theme::{Modifiers, Theme};
+use crate::theme::{Modifiers, Theme, Underline};
 
 /// What the terminal is told to draw a cell with, after the theme has resolved its layers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +16,8 @@ pub(crate) struct Style {
     pub(crate) foreground: Color,
     pub(crate) background: Color,
     pub(crate) modifiers: Modifiers,
+    pub(crate) underline: Option<Underline>,
+    pub(crate) underline_color: Color,
 }
 
 impl Style {
@@ -28,6 +30,14 @@ impl Style {
         for attribute in self.modifiers.attributes() {
             writer.queue(style::SetAttribute(attribute))?;
         }
+        // After the modifiers, so it takes the place of the plain underline of one
+        if let Some(underline) = self.underline {
+            writer.queue(style::SetAttribute(underline.attribute()))?;
+        }
+        // The reset left it as it is for a cell that sets none
+        if self.underline_color != Color::Reset {
+            writer.queue(style::SetUnderlineColor(self.underline_color))?;
+        }
         Ok(())
     }
 
@@ -35,7 +45,7 @@ impl Style {
     fn queue(self, previous: Self, writer: &mut impl Write) -> Result<()> {
         // A reset is the one way to turn a modifier off that every terminal agrees on, and it
         // also clears the colors, so a change of modifiers sets the whole style again.
-        if self.modifiers != previous.modifiers {
+        if self.modifiers != previous.modifiers || self.underline != previous.underline {
             return self.queue_all(writer);
         }
         if self.background != previous.background {
@@ -43,6 +53,9 @@ impl Style {
         }
         if self.foreground != previous.foreground {
             writer.queue(style::SetForegroundColor(self.foreground))?;
+        }
+        if self.underline_color != previous.underline_color {
+            writer.queue(style::SetUnderlineColor(self.underline_color))?;
         }
         Ok(())
     }
@@ -54,6 +67,8 @@ impl Default for Style {
             foreground: Color::Reset,
             background: Color::Reset,
             modifiers: Modifiers::NONE,
+            underline: None,
+            underline_color: Color::Reset,
         }
     }
 }
@@ -161,6 +176,20 @@ mod tests {
             queued(style, previous),
             "\x1b[0m\x1b[49m\x1b[38;2;255;0;0m\x1b[3m",
             "reset, both colors, then italic"
+        );
+    }
+
+    #[test]
+    fn an_underline_is_set_after_the_modifiers_with_its_color() {
+        let style = Style {
+            underline: Some(Underline::Curly),
+            underline_color: RED,
+            ..Style::default()
+        };
+
+        assert_eq!(
+            queued(style, Style::default()),
+            "\x1b[0m\x1b[49m\x1b[39m\x1b[4:3m\x1b[58;2;255;0;0m"
         );
     }
 

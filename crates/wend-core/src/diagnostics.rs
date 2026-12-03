@@ -27,7 +27,8 @@ pub struct Position {
     pub column: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How bad a diagnostic is, the worst ordered first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
     Error,
     Warning,
@@ -214,9 +215,34 @@ impl Report {
 pub struct Store {
     files: BTreeMap<FilePath, Vec<Report>>,
     total: Counts,
+    revision: u64,
 }
 
 impl Store {
+    /// Goes up whenever the reports of any file may have changed, so what is made from them is
+    /// only made again then.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The bytes of the open document of `path` that something is wrong with, and how badly, in
+    /// no order. They may overlap.
+    pub(crate) fn marks(
+        &self,
+        path: &FilePath,
+    ) -> impl Iterator<Item = (Range<usize>, Severity)> + '_ {
+        self.reports(path).iter().flat_map(|report| {
+            let placed = match &report.ranges {
+                Ranges::Placed(ranges) => &**ranges,
+                Ranges::Sent { .. } | Ranges::Lost => &[],
+            };
+            placed
+                .iter()
+                .cloned()
+                .zip(report.items.iter().map(|item| item.severity))
+        })
+    }
+
     /// The reports of the file at `path`, one for each server that finds something wrong.
     #[must_use]
     pub fn reports(&self, path: &FilePath) -> &[Report] {
@@ -238,6 +264,7 @@ impl Store {
         unit: Unit,
         diagnostics: Box<[Diagnostic]>,
     ) {
+        self.revision += 1;
         let reports = self.files.entry(path.clone()).or_default();
         if let Some(index) = reports.iter().position(|report| report.server == server) {
             self.total.remove(reports.swap_remove(index).counts);
@@ -279,6 +306,7 @@ impl Store {
     pub(crate) fn place(&mut self, path: &FilePath, rope: &Rope) {
         for report in self.files.get_mut(path).into_iter().flatten() {
             report.ranges.place(rope);
+            self.revision += 1;
         }
         self.check_invariants();
     }
@@ -289,6 +317,7 @@ impl Store {
         for report in self.files.get_mut(path).into_iter().flatten() {
             report.ranges.follow(changes);
             report.ranges.place(rope);
+            self.revision += 1;
         }
         self.check_invariants();
     }
@@ -297,6 +326,7 @@ impl Store {
     pub(crate) fn forget(&mut self, path: &FilePath) {
         for report in self.files.remove(path).into_iter().flatten() {
             self.total.remove(report.counts);
+            self.revision += 1;
         }
         self.check_invariants();
     }

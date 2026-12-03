@@ -42,6 +42,8 @@ pub struct Editor {
     scratch: Scratch,
     /// What the language servers find wrong, in the files that are open and the ones that aren't.
     diagnostics: diagnostics::Store,
+    /// The revision of the diagnostics and the file the scratch's marks were last made from.
+    marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
     /// The window floating over the editor, which gets the keys while it is open.
     overlays: Overlays,
@@ -74,6 +76,7 @@ impl Editor {
             workspace: Workspace::new(loader),
             scratch,
             diagnostics: diagnostics::Store::default(),
+            marked: None,
             status_bar: StatusBar::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
@@ -133,8 +136,27 @@ impl Editor {
             .sync(&mut self.scratch, &mut self.diagnostics, &mut self.outputs);
     }
 
+    /// Gives the scratch the diagnostics of the file it shows, when either may have changed.
+    fn mark_diagnostics(&mut self) {
+        let Some(path) = self.workspace.shown_path() else {
+            return;
+        };
+        let revision = self.diagnostics.revision();
+        if self
+            .marked
+            .as_ref()
+            .is_some_and(|(at, of)| *at == revision && of == path)
+        {
+            return;
+        }
+        self.marked = Some((revision, path.clone()));
+        self.scratch.set_marks(self.diagnostics.marks(path));
+    }
+
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
     fn draw_if_stale(&mut self) {
+        // Before asking what is dirty, since new marks make the scratch so
+        self.mark_diagnostics();
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
@@ -870,6 +892,48 @@ mod tests {
         });
 
         assert!(matches!(placed(&editor, &path), Ranges::Placed(_)), "named");
+    }
+
+    /// Applies `input` and hands the frames back. Returns how many cells of the last one are
+    /// marked, none when none is drawn.
+    fn marked_cells(editor: &mut Editor, input: Input) -> Option<usize> {
+        editor.apply(input);
+        let mut found = None;
+        let outputs: Vec<_> = editor.drain_outputs().collect();
+        for output in outputs {
+            let Output::Frame(frame) = output else {
+                continue;
+            };
+            let cells = frame
+                .iter()
+                .filter(|(_, cell)| cell.style.diagnostic.is_some());
+            found = Some(cells.count());
+            editor.apply(Input::Drawn(frame));
+        }
+        found
+    }
+
+    #[test]
+    fn what_is_wrong_with_the_shown_file_is_drawn_when_it_changes() {
+        let mut editor = Editor::new(Area::new(20, 4), &Config::default()).unwrap();
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
+        let other = FilePath::new(Path::new("/b.txt")).unwrap();
+        editor.apply(Input::File {
+            path: path.clone(),
+            name: path.as_path().into(),
+            bytes: Box::from(&b"ab"[..]),
+            line: None,
+        });
+        let mut marked = |input| marked_cells(&mut editor, input);
+        marked(Input::Resize(Area::new(20, 4)));
+
+        assert_eq!(
+            marked(diagnostics_of(&path, None, 1)),
+            Some(1),
+            "an empty range"
+        );
+        assert_eq!(marked(diagnostics_of(&other, None, 1)), None, "not shown");
+        assert_eq!(marked(diagnostics_of(&path, None, 0)), Some(0), "cleared");
     }
 
     #[test]

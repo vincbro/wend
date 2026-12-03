@@ -1,8 +1,9 @@
-use std::{mem, num::NonZeroUsize, sync::Arc};
+use std::{mem, num::NonZeroUsize, ops, sync::Arc};
 
 use crate::{
     buffer::{Buffer, Changes},
     config::{Config, Target},
+    diagnostics::Severity,
     frame::{CellPosition, Rect},
     input::{
         Mode,
@@ -19,9 +20,9 @@ mod find;
 pub use error::{Error, Result};
 use find::FindPrompt;
 mod grapheme;
-mod highlight;
 pub(crate) mod input_box;
-use highlight::Highlighter;
+mod spans;
+use spans::Spans;
 mod wrap;
 use wrap::{Glyph, ScrollOffset, Slot, SlotPosition, Wrap};
 mod motion;
@@ -56,7 +57,8 @@ enum ColumnPolicy {
 /// is on screen and `desired_col` is inside the width. A read-only box holds the text its owner
 /// last gave it, whatever keys it was given. While the prompt that searches the text is open it
 /// holds the keys, and the selection it goes back to is kept. A frozen box has no prompt open.
-/// A growable box is scrolled to the top while all of its text fits. Every change to what is
+/// A growable box is scrolled to the top while all of its text fits. What is marked as wrong is
+/// kept in the order it starts, none of it empty. Every change to what is
 /// drawn marks the box dirty, which only drawing it, or `mark_drawn`, takes back.
 /// `check_invariants` checks them, but for the last, which `Editor` checks on the frames it
 /// skips.
@@ -72,6 +74,13 @@ pub struct TextBox {
     selection: Selection,
     /// Scratch space for `render`, kept so that its memory is reused.
     open_highlights: Vec<(usize, Highlight)>,
+    /// The bytes drawn as wrong, and how badly, in the order they start and none empty. They
+    /// are the owner's, who sets them again when the text changes.
+    marks: Vec<(ops::Range<usize>, Severity)>,
+    /// Scratch space for `set_marks`, kept so that its memory is reused.
+    next_marks: Vec<(ops::Range<usize>, Severity)>,
+    /// Scratch space for `render`, kept so that its memory is reused.
+    open_marks: Vec<(usize, Severity)>,
     /// Scratch space for `word_backward`, kept so that its memory is reused.
     word_scratch: Vec<(usize, WordClass)>,
 
@@ -102,6 +111,9 @@ impl TextBox {
             viewport: Viewport::new(rect.area, config.text.tab_width, config.scroll.margin),
             selection: Selection::point(0),
             open_highlights: vec![],
+            marks: vec![],
+            next_marks: vec![],
+            open_marks: vec![],
             word_scratch: vec![],
 
             desired_col: 0,
@@ -210,6 +222,22 @@ impl TextBox {
     #[must_use]
     pub fn buffer(&self) -> &Buffer {
         &self.buffer
+    }
+
+    /// Replaces what is drawn as wrong with `marks`, which come in no order. An empty range is
+    /// drawn on the byte it is at, so it shows.
+    pub(crate) fn set_marks(&mut self, marks: impl Iterator<Item = (ops::Range<usize>, Severity)>) {
+        self.next_marks.clear();
+        self.next_marks.extend(
+            marks.map(|(range, severity)| (range.start..range.end.max(range.start + 1), severity)),
+        );
+        self.next_marks
+            .sort_unstable_by_key(|(range, severity)| (range.start, range.end, *severity));
+        if self.next_marks != self.marks {
+            mem::swap(&mut self.marks, &mut self.next_marks);
+            self.is_dirty = true;
+        }
+        self.check_invariants();
     }
 
     /// Takes what was saved of the text, see `Buffer::saved`.
@@ -498,6 +526,11 @@ impl TextBox {
         }
 
         self.buffer.check_invariants();
+        assert!(
+            self.marks.is_sorted_by_key(|(range, _)| range.start)
+                && self.marks.iter().all(|(range, _)| !range.is_empty()),
+            "set_marks sorts them and widens the empty ones"
+        );
         assert!(
             !self.limits.is_frozen() || self.find.is_none(),
             "freezing closes the prompt, and a frozen box opens none"

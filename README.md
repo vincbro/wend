@@ -95,7 +95,7 @@ To make your own, print a built-in theme and save it as `<name>.toml` in the `th
 
 To add a theme that ships with wend, run `just theme <name>` in a checkout. It copies `themes/default.toml` to `themes/<name>.toml`, and the next build lists it as a built-in theme, with no code to change.
 
-A theme file says every rule. A rule sets a `foreground` and a `background` as `#rrggbb`, and `modifiers` from `bold`, `dim`, `italic`, `underline` and `strikethrough`. Layers stack (plain text, then the highlight, then the selection, then the cursor), and a layer only changes what it sets. The selection and the cursor can also change with the mode: `cursor_select`, `cursor_insert`, `selection_select` and `selection_insert` go over `cursor` and `selection`, and normal mode uses those as they are. The built-in themes color the cursor by mode, so you can tell select and insert mode at a glance.
+A theme file says every rule. A rule sets a `foreground` and a `background` as `#rrggbb`, and `modifiers` from `bold`, `dim`, `italic`, `underline` and `strikethrough`. It can also set the kind of `underline` (`line`, `double`, `curly`, `dotted` or `dashed`) and an `underline_color` for the line alone, which is how the `diagnostic_` rules mark what a language server finds wrong. Layers stack (plain text, then the highlight, the diagnostic, the current line, the selection and the cursor), and a layer only changes what it sets. The selection and the cursor can also change with the mode: `cursor_select`, `cursor_insert`, `selection_select` and `selection_insert` go over `cursor` and `selection`, and normal mode uses those as they are. The built-in themes color the cursor by mode, so you can tell select and insert mode at a glance.
 
 ## Where it is going
 

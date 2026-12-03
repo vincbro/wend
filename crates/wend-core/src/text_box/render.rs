@@ -1,6 +1,6 @@
 use std::{mem, ops};
 
-use super::{Highlighter, Selection, Slot, SlotPosition, TextBox, Wrap};
+use super::{Selection, Slot, SlotPosition, Spans, TextBox, Wrap};
 use crate::{
     frame::{Area, Cell, Content, Grapheme, Rect, Style},
     input::Mode,
@@ -35,7 +35,10 @@ impl Element for TextBox {
         // The highlights borrow the buffer for as long as the loop runs, so the loop only
         // reads the other fields, and doesn't call methods that take the whole text box
         let spans = self.buffer.highlights(self.visible_bytes());
-        let mut highlighter = Highlighter::new(spans, &mut open);
+        let mut highlights = Spans::new(spans, &mut open);
+        let mut marks = Spans::new(self.marks.iter().cloned(), &mut self.open_marks);
+        // The tails of a glyph are marked as it is
+        let mut mark = None;
         for (pos, slot) in self.viewport.wrap().slots() {
             if row_on_line.0 != pos.row {
                 let on_line = self
@@ -54,6 +57,12 @@ impl Element for TextBox {
                 &selected,
             );
             cell.style.line = row_on_line.1;
+            match slot {
+                Slot::Glyph(glyph) => mark = marks.first_in_order_at(glyph.start()),
+                Slot::Tail(_) => {}
+                _ => mark = None,
+            }
+            cell.style.diagnostic = mark;
             if self.limits.is_frozen() {
                 cell.style = Style {
                     content: cell.style.content,
@@ -62,7 +71,7 @@ impl Element for TextBox {
             }
             // Tails are blanks, only the glyph itself has a color
             if let Slot::Glyph(glyph) = slot
-                && let Some(highlight) = highlighter.at(glyph.start())
+                && let Some(highlight) = highlights.at(glyph.start())
             {
                 cell.style.content = Content::Text(highlight);
             }
@@ -72,7 +81,7 @@ impl Element for TextBox {
             canvas.set_cursor(cursor);
         }
 
-        drop(highlighter);
+        drop(highlights);
         self.open_highlights = open;
         self.render_find(canvas);
         self.mark_drawn();
@@ -136,6 +145,7 @@ impl TextBox {
             style: Style {
                 content: Content::Plain,
                 line: false,
+                diagnostic: None,
                 selected: selected.contains(&glyph.start()).then_some(mode),
                 cursor: glyph.to_range().contains(&selection.head()).then_some(mode),
             },

@@ -2017,6 +2017,53 @@ mod diagnostics {
 
     use super::*;
 
+    /// The columns of the first row of `frame` that are drawn as wrong, and how badly.
+    fn marked(frame: &Frame) -> Vec<(u16, Severity)> {
+        frame
+            .iter()
+            .filter(|(position, _)| position.row == 0)
+            .filter_map(|(position, cell)| Some((position.col, cell.style.diagnostic?)))
+            .collect()
+    }
+
+    #[test]
+    fn what_a_server_finds_is_drawn_under_its_text_and_moves_with_it() {
+        let mut editor = editor("text", 20, 4);
+        let found = Input::Diagnostics {
+            path: file_path("a.txt"),
+            server: "fake".into(),
+            version: None,
+            unit: Unit::Utf16,
+            items: Box::new([Diagnostic {
+                start: Position { line: 0, column: 1 },
+                end: Position { line: 0, column: 3 },
+                severity: Severity::Warning,
+                message: "m".into(),
+                source: None,
+                code: None,
+            }]),
+        };
+
+        let before = marked(&last_frame(exchange(&mut editor, found)));
+        let after = marked(&press(&mut editor, "ix"));
+
+        let columns = |marked: &[(u16, Severity)]| -> Vec<u16> {
+            assert!(
+                marked
+                    .iter()
+                    .all(|(_, severity)| *severity == Severity::Warning)
+            );
+            marked.iter().map(|(col, _)| *col).collect()
+        };
+        let (before, after) = (columns(&before), columns(&after));
+        assert_eq!(before.len(), 2, "the two letters in the range");
+        assert_eq!(
+            after,
+            [before[0] + 1, before[1] + 1],
+            "one column on, past what was typed"
+        );
+    }
+
     #[test]
     fn what_a_server_finds_is_kept_until_it_says_otherwise() {
         let mut editor = editor("text", 20, 4);

@@ -7,6 +7,7 @@ use serde::{
 };
 use toml_edit::de;
 use wend_core::{
+    diagnostics::Severity,
     frame::{Content, Style as CellStyle},
     input::Mode,
     syntax::Highlight,
@@ -70,6 +71,30 @@ impl Modifiers {
     }
 }
 
+/// The kind of line under a cell, in place of the one the `underline` modifier draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Underline {
+    Line,
+    Double,
+    Curly,
+    Dotted,
+    Dashed,
+}
+
+impl Underline {
+    /// The terminal attribute that draws it.
+    pub(crate) fn attribute(self) -> Attribute {
+        match self {
+            Self::Line => Attribute::Underlined,
+            Self::Double => Attribute::DoubleUnderlined,
+            Self::Curly => Attribute::Undercurled,
+            Self::Dotted => Attribute::Underdotted,
+            Self::Dashed => Attribute::Underdashed,
+        }
+    }
+}
+
 /// Reads the list of names a theme file gives modifiers.
 struct ModifierNames;
 
@@ -128,6 +153,10 @@ pub(crate) struct Rule {
     #[serde(deserialize_with = "hex::deserialize")]
     pub(crate) background: Option<Color>,
     pub(crate) modifiers: Modifiers,
+    pub(crate) underline: Option<Underline>,
+    /// The color of the line alone, the foreground's when no layer sets one.
+    #[serde(deserialize_with = "hex::deserialize")]
+    pub(crate) underline_color: Option<Color>,
 }
 
 impl Default for Rule {
@@ -142,6 +171,8 @@ impl Rule {
         foreground: None,
         background: None,
         modifiers: Modifiers::NONE,
+        underline: None,
+        underline_color: None,
     };
 
     /// The rule for a layer in `mode`: `self` as it is in normal mode, with the rule of the
@@ -163,6 +194,8 @@ impl Rule {
             foreground: top.foreground.or(self.foreground),
             background: top.background.or(self.background),
             modifiers: self.modifiers.union(top.modifiers),
+            underline: top.underline.or(self.underline),
+            underline_color: top.underline_color.or(self.underline_color),
         }
     }
 }
@@ -181,6 +214,11 @@ pub(crate) struct Theme {
     pub(crate) info: Rule,
     pub(crate) warning: Rule,
     pub(crate) current_line: Rule,
+    /// What is under text that has an error, and likewise for the other severities.
+    pub(crate) diagnostic_error: Rule,
+    pub(crate) diagnostic_warning: Rule,
+    pub(crate) diagnostic_information: Rule,
+    pub(crate) diagnostic_hint: Rule,
     pub(crate) selection: Rule,
     /// What select mode changes in the selection, over `selection`.
     #[serde(default)]
@@ -228,10 +266,13 @@ impl FromStr for Theme {
 
 impl Theme {
     /// Turns a cell's layers into what the terminal draws: the content over the plain
-    /// text, then the current line, then the selection, then the cursor.
+    /// text, then what is wrong with it, then the current line, then the selection, then the cursor.
     #[must_use]
     pub(crate) fn resolve(&self, style: CellStyle) -> Style {
         let mut rule = self.plain.over(self.content(style.content));
+        if let Some(severity) = style.diagnostic {
+            rule = rule.over(self.diagnostic(severity));
+        }
         if style.line {
             rule = rule.over(self.current_line);
         }
@@ -247,6 +288,17 @@ impl Theme {
             foreground: rule.foreground.unwrap_or(Color::Reset),
             background: rule.background.unwrap_or(Color::Reset),
             modifiers: rule.modifiers,
+            underline: rule.underline,
+            underline_color: rule.underline_color.unwrap_or(Color::Reset),
+        }
+    }
+
+    fn diagnostic(&self, severity: Severity) -> Rule {
+        match severity {
+            Severity::Error => self.diagnostic_error,
+            Severity::Warning => self.diagnostic_warning,
+            Severity::Information => self.diagnostic_information,
+            Severity::Hint => self.diagnostic_hint,
         }
     }
 
@@ -571,6 +623,33 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_theme_draws_each_severity_as_its_own_underline() {
+        let severities = [
+            Severity::Error,
+            Severity::Warning,
+            Severity::Information,
+            Severity::Hint,
+        ];
+        for name in built_in_names() {
+            let theme = Theme::built_in(name).unwrap();
+            let drawn = severities.map(|severity| {
+                theme.resolve(CellStyle {
+                    diagnostic: Some(severity),
+                    ..CellStyle::default()
+                })
+            });
+
+            for (index, style) in drawn.iter().enumerate() {
+                assert!(style.underline.is_some(), "{name}: {index} has no line");
+                assert!(
+                    !drawn[..index].contains(style),
+                    "{name}: {index} is not its own"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_built_in_theme_draws_the_markup_kinds_apart_from_plain_text() {
         let kinds = [
             Highlight::Emphasis,
@@ -645,7 +724,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 34, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 38, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),

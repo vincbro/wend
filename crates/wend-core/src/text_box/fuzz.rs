@@ -8,6 +8,7 @@ use super::{Direction, Motion, Selection, TextBox};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
+    diagnostics::Severity,
     frame::{Area, Rect},
     input::{
         Mode,
@@ -24,6 +25,8 @@ enum Call {
     Resize(Rect),
     CursorPosition,
     Update(String),
+    /// Stretches to draw as wrong, as starts and lengths that may be past the text.
+    Mark(Vec<(usize, usize)>),
     OpenBuffer(String),
     /// What `Motion::Match` looks for, and what a prompt searches from.
     Query(String, usize),
@@ -39,6 +42,7 @@ impl Call {
             self,
             Self::Update(_)
                 | Self::OpenBuffer(_)
+                | Self::Mark(_)
                 | Self::Query(..)
                 | Self::Freeze(_)
                 | Self::Grow(_)
@@ -64,6 +68,11 @@ impl Call {
             Self::CursorPosition => {
                 view.cursor_position();
             }
+            Self::Mark(marks) => view.set_marks(
+                marks
+                    .into_iter()
+                    .map(|(start, len)| (start..start + len, Severity::Error)),
+            ),
             Self::Update(text) => view.update(text.as_bytes()).unwrap(),
             Self::Query(query, from) => {
                 view.set_query(&query);
@@ -179,6 +188,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => any::<bool>().prop_map(Call::Freeze),
         1 => (0..12_u16).prop_map(Call::Grow),
         1 => text().prop_map(Call::Update),
+        1 => collection::vec((0..80usize, 0..8usize), 0..4).prop_map(Call::Mark),
         1 => text().prop_map(Call::OpenBuffer),
         2 => (prop::sample::select(vec!["a", "b", "é", "ab", "漢", "A", " ", "word", ""]), 0..80usize)
             .prop_map(|(query, from)| Call::Query(query.to_owned(), from)),

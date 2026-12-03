@@ -5,20 +5,23 @@
 # it with `theme = "<name>"` there. `wend theme <name>` prints a built-in theme to copy from.
 #
 # A cell is drawn from layers, from the bottom: `plain`, then what the text is (a keyword, a
-# string, a line number, ...), then `selection`, then `cursor`. A layer changes only what it
-# sets. A color it leaves out shows through from the layer below, and modifiers add up. So
-# `selection` can set just a background and keep every text color.
+# string, a line number, ...), then what is wrong with it (the `diagnostic_` rules), then
+# `current_line`, then `selection`, then `cursor`. A layer changes only what it sets. A color it
+# leaves out shows through from the layer below, and modifiers add up. So `selection` can set
+# just a background and keep every text color.
 #
 # `cursor` and `selection` also change with the mode of the text they are in. `cursor_select`,
 # `cursor_insert`, `selection_select` and `selection_insert` go over the rule above them, so a mode
 # only says what differs. Normal mode uses `cursor` and `selection` as they are. All four are
 # optional.
 #
-# Every rule below can set any of these, and all three are optional:
+# Every rule below can set any of these, and all of them are optional:
 #
 #   foreground = "#rrggbb"            the color of the text
 #   background = "#rrggbb"            the color behind the text
 #   modifiers = ["bold", "italic"]    a list, any of the five below
+#   underline = "curly"               line, double, curly, dotted or dashed
+#   underline_color = "#rrggbb"       the color of the underline alone
 #
 # A color is a `#` and six hex digits: red, green, blue. These are the modifiers:
 #
@@ -28,7 +31,7 @@
 #   "underline"       a line under the text
 #   "strikethrough"   a line through the text
 #
-# A terminal that can't draw a modifier ignores it. A rule with none of the three changes
+# A terminal that can't draw a modifier ignores it. A rule with none of them changes
 # nothing, and is written as just its `[name]`. Every rule has to be in the file, so a
 # mistake in a name is an error instead of a silent default.
 
@@ -207,3 +210,27 @@ foreground = "#f9e2af"
 # Example: foreground = "#c9c7cd", the same as `plain`, to leave them uncolored.
 [variable]
 foreground = "#cdd6f4"
+
+# What is under text a language server finds an error in. The text keeps its colors.
+# Example: underline = "curly", underline_color = "#ea83a5".
+[diagnostic_error]
+underline = "curly"
+underline_color = "#f38ba8"
+
+# Under text with a warning.
+# Example: underline = "curly", underline_color = "#e5c07b".
+[diagnostic_warning]
+underline = "curly"
+underline_color = "#f9e2af"
+
+# Under text a server has something to tell of.
+# Example: underline = "dotted", underline_color = "#98c379".
+[diagnostic_information]
+underline = "dotted"
+underline_color = "#a6e3a1"
+
+# Under text with a hint.
+# Example: underline = "dashed", underline_color = "#65656b".
+[diagnostic_hint]
+underline = "dashed"
+underline_color = "#6c7086"

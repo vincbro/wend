@@ -1,13 +1,15 @@
-use crate::{input::Mode, syntax::Highlight};
+use crate::{diagnostics::Severity, input::Mode, syntax::Highlight};
 
-/// What a cell looks like, as layers drawn from the bottom up: the content, the line the cursor
-/// is on over it, the selection over that, and the cursor over all of it.
+/// What a cell looks like, as layers drawn from the bottom up: the content, what is wrong with
+/// it, the line the cursor is on over that, the selection over that, and the cursor over all of it.
 ///
 /// The core only says which layers apply. The frontend's theme decides what each one
 /// changes, so a selected keyword can keep its color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Style {
     pub content: Content,
+    /// The worst of what a language server finds wrong with the grapheme in the cell.
+    pub diagnostic: Option<Severity>,
     /// Set on every cell of the line the head is on, the blank cells to the end of each of its
     /// rows included.
     pub line: bool,
@@ -42,10 +44,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_style_stays_four_bytes() {
+    fn a_style_stays_five_bytes() {
         assert_eq!(
             size_of::<Style>(),
-            4,
+            5,
             "every cell of every frame carries one"
         );
     }

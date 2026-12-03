@@ -197,11 +197,11 @@ mod tests {
     use crate::input::Mode;
 
     #[test]
-    fn a_cell_stays_38_bytes() {
+    fn a_cell_stays_39_bytes() {
         assert_eq!(
             size_of::<Cell>(),
-            38,
-            "32 for the grapheme, 4 for the style, one each for the layer and covered, and the \
+            39,
+            "32 for the grapheme, 5 for the style, one each for the layer and covered, and the \
              frame holds one per terminal cell"
         );
     }

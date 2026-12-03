@@ -1,10 +1,11 @@
-use std::{num::NonZeroUsize, sync::Arc};
+use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 
 use crop::Rope;
 
 use crate::{
     buffer::{Buffer, Changes},
     config::{Config, LineNumbers, Target},
+    diagnostics::Severity,
     frame::{CellPosition, Rect},
     input::{
         Mode,
@@ -106,6 +107,11 @@ impl Scratch {
             ScratchAction::Save(_) if copy => Some(self.text_box.text()),
             ScratchAction::Save(_) => Some(self.text_box.save()),
         }
+    }
+
+    /// Replaces what is drawn as wrong, see `TextBox::set_marks`.
+    pub(crate) fn set_marks(&mut self, marks: impl Iterator<Item = (Range<usize>, Severity)>) {
+        self.text_box.set_marks(marks);
     }
 
     /// Takes what was saved of the shown text, see `Buffer::saved`.
