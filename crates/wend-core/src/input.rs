@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use crop::Rope;
 
@@ -18,6 +18,8 @@ mod error;
 pub use error::{Error, Result};
 mod failure;
 pub use failure::Failure;
+mod message;
+pub use message::Message;
 pub mod key;
 mod mode;
 pub use mode::Mode;
@@ -112,9 +114,12 @@ pub enum Input {
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.
     Config(Box<Config>),
-    /// Something the frontend was asked to do and could not. The editor says so in the status bar
-    /// and goes on, and a frontend reports every failure this way, not by exiting.
-    Failed(Failure),
+    /// Something to tell the user.
+    Message(Message),
+    /// How long the editor has run. The core has no clock, so this is all it knows of time. The
+    /// frontend puts one at the front of every batch, and one when the time of `Output::Wake`
+    /// comes.
+    Tick(Duration),
     /// The lines the frontend found for search `id`, from `Output::Search`, one per line.
     SearchResults {
         id: u64,

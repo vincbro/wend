@@ -14,7 +14,7 @@ use std::{
 
 use wend_core::{
     config,
-    input::{Failure, Input, action::SearchKind},
+    input::{Failure, Input, Message, action::SearchKind},
 };
 
 use crate::process::{Job, kill_group};
@@ -172,10 +172,10 @@ fn answer(id: u64, text: String, status: ExitStatus, full: bool, message: &str) 
 }
 
 fn failed(id: u64, reason: &str) -> Input {
-    Input::Failed(Failure::Search {
+    Input::Message(Message::Failed(Failure::Search {
         id,
         reason: reason.into(),
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -222,7 +222,7 @@ mod tests {
     fn a_command_that_is_not_installed_is_a_failure_with_its_words() {
         let input = searched("wend-no-such-tool | cat", "");
 
-        let Input::Failed(Failure::Search { id, reason }) = input else {
+        let Input::Message(Message::Failed(Failure::Search { id, reason })) = input else {
             panic!("not a failure: {input:?}");
         };
         assert_eq!(id, 1);

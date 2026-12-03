@@ -59,6 +59,8 @@ impl Router {
         match output {
             Output::Frame(frame) => return Ok(Routed::Frame(frame)),
             Output::Quit => return Ok(Routed::Quit),
+            // The thread of the editor waits for it, and sends none on
+            Output::Wake(_) => {}
             Output::Document {
                 path,
                 language,

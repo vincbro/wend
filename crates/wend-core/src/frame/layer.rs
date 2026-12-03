@@ -8,6 +8,9 @@ impl Layer {
     /// The layer everything is drawn on until an element floats above it.
     pub const BOTTOM: Self = Self(0);
 
+    /// Above whatever elements float, for what nothing may cover.
+    pub(crate) const TOP: Self = Self(u8::MAX);
+
     /// Returns the layer `steps` above this one.
     #[must_use]
     pub(crate) fn lift(self, steps: u8) -> Self {

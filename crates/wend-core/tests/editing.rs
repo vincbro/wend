@@ -1,4 +1,4 @@
-use std::{num::NonZeroUsize, path::Path};
+use std::{num::NonZeroUsize, path::Path, time::Duration};
 
 #[path = "support/grammar.rs"]
 mod grammar;
@@ -9,7 +9,7 @@ use wend_core::{
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
     input::{
-        Failure, GrammarFiles, Input, Mode, OverlayFiles, ShellEvent,
+        Failure, GrammarFiles, Input, Message, Mode, OverlayFiles, ShellEvent,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -114,6 +114,8 @@ fn gutter_text(frame: &Frame, row: u16) -> String {
 
 #[cfg(test)]
 mod tests {
+    use wend_core::input::action::Scope;
+
     use super::*;
 
     #[test]
@@ -228,6 +230,38 @@ mod tests {
             "the cursor's row shows the last line"
         );
         assert_eq!(cursor.col, GUTTER + 1, "on the last grapheme, the 9");
+    }
+
+    #[test]
+    fn the_status_row_names_the_file_and_marks_it_until_it_is_saved() {
+        let mut editor = editor("abc\ndef", 40, 3);
+        let row = |frame: &Frame| row_text(frame, 3);
+
+        let frame = press(&mut editor, "jl");
+        assert!(row(&frame).contains("a.txt   "), "got {}", row(&frame));
+        assert!(row(&frame).ends_with("2:2  2 lines"), "got {}", row(&frame));
+
+        let frame = press(&mut editor, "ix\u{1b}");
+        assert!(row(&frame).contains("a.txt ●"), "unsaved changes");
+
+        let write = Action::parse(Scope::Scratch, "write").unwrap();
+        let rope = exchange(&mut editor, Input::Action(write))
+            .into_iter()
+            .find_map(|output| match output {
+                Output::Save { rope, .. } => Some(rope),
+                _ => None,
+            })
+            .expect("the editor asks for the save");
+        let frame = last_frame(exchange(
+            &mut editor,
+            Input::Saved {
+                path: file_path("a.txt"),
+                name: Path::new("/a.txt").into(),
+                from: Some(file_path("a.txt")),
+                rope,
+            },
+        ));
+        assert!(!row(&frame).contains('●'), "only the save changed the row");
     }
 
     #[test]
@@ -598,7 +632,7 @@ mod tests {
     #[test]
     fn a_grammar_that_fails_to_load_leaves_the_text_plain() {
         let mut editor =
-            Editor::new(Area::new(20, 3), &Config::default()).expect("the wasm engine starts");
+            Editor::new(Area::new(100, 3), &Config::default()).expect("the wasm engine starts");
         let opened = send(&mut editor, rust_file());
         send(
             &mut editor,
@@ -619,9 +653,8 @@ mod tests {
             },
         );
 
-        assert_eq!(
-            row_text(&frames[0], 0),
-            "fn main() {}",
+        assert!(
+            row_text(&frames[0], 0).starts_with("fn main() {}"),
             "the text is still there"
         );
         assert_eq!(
@@ -641,9 +674,8 @@ mod tests {
         );
         send(&mut editor, Input::Key(Key::new(KeyCode::Char('i'))));
         let typed = send(&mut editor, Input::Key(Key::new(KeyCode::Char('x'))));
-        assert_eq!(
-            row_text(typed.last().unwrap(), 0),
-            "xfn main() {}",
+        assert!(
+            row_text(typed.last().unwrap(), 0).starts_with("xfn main() {}"),
             "the editor keeps taking input"
         );
     }
@@ -1069,18 +1101,39 @@ mod tests {
         );
     }
 
+    /// The row of `frame` that has `message` in the popup, at the right edge.
+    fn popup_row(frame: &Frame, message: &str) -> Option<u16> {
+        (0..frame.area().rows).find(|&row| {
+            let text: String = frame
+                .row(row)
+                .iter()
+                .map(|cell| cell.grapheme.as_str_sanitize())
+                .collect();
+            text.ends_with(&format!("│ {message} │"))
+        })
+    }
+
     #[test]
-    fn a_command_that_names_nothing_says_so_in_the_status_bar() {
+    fn a_message_pops_up_at_the_top_and_stays_until_its_time_is_up() {
         let mut editor = editor("abc", 100, 20);
 
         let frame = press(&mut editor, ":xyz\n");
-
-        assert_eq!(bottom_row(&frame), "unknown action `xyz`");
-        let frame = press(&mut editor, "l");
+        assert_eq!(popup_row(&frame, "unknown action `xyz`"), Some(1));
         assert!(
             bottom_row(&frame).starts_with(" NOR "),
-            "the next key clears it"
+            "the row is as it was"
         );
+        let frame = press(&mut editor, "l");
+        assert_eq!(
+            popup_row(&frame, "unknown action `xyz`"),
+            Some(1),
+            "a key doesn't hide it"
+        );
+
+        let tick = Input::Tick(Duration::from_secs(8));
+        let frame = last_frame(exchange(&mut editor, tick));
+        assert_eq!(popup_row(&frame, "unknown action `xyz`"), None);
+        assert_eq!(editor.messages().count(), 1, "it stays in the history");
     }
 
     #[test]
@@ -1101,6 +1154,24 @@ mod tests {
                 .any(|(_, cell)| cell.grapheme.as_str_sanitize() == corner);
             assert!(drawn, "{name}");
         }
+    }
+
+    #[test]
+    fn a_message_is_drawn_over_an_open_overlay() {
+        let mut editor = editor("abc", 20, 5);
+        press(&mut editor, ":");
+
+        let failure = Failure::Config {
+            reason: "x".repeat(40).into(),
+        };
+        let input = Input::Message(Message::Failed(failure));
+        let frame = last_frame(exchange(&mut editor, input));
+
+        assert_eq!(
+            popup_row(&frame, &"x".repeat(16)),
+            Some(2),
+            "wrapped, over the command line"
+        );
     }
 
     #[test]
@@ -1144,33 +1215,34 @@ mod tests {
     }
 
     #[test]
-    fn a_save_that_has_nowhere_to_go_is_said_in_the_status_bar_and_the_editor_goes_on() {
-        let mut editor = Editor::new(Area::new(40, 4), &Config::default()).unwrap();
-
-        press(&mut editor, ":save\n");
-        let frame = last_frame(exchange(
-            &mut editor,
-            Input::Key(Key::new(KeyCode::Char('l'))),
-        ));
-        assert!(
-            bottom_row(&frame).starts_with(" NOR "),
-            "the next key clears it"
-        );
+    fn a_save_that_has_nowhere_to_go_is_told_and_the_editor_goes_on() {
+        let mut editor = Editor::new(Area::new(80, 4), &Config::default()).unwrap();
 
         let frame = press(&mut editor, ":w\n");
+
+        let said = "the file shown has no path to save to";
+        let row = popup_row(&frame, said).expect("it pops up");
         assert_eq!(
-            bottom_row(&frame),
-            "the file shown has no path to save to",
-            "it is in the status bar"
-        );
-        let last = frame.area().rows - 1;
-        assert_eq!(
-            frame.get(CellPosition::new(0, last)).style.content,
+            frame
+                .get(CellPosition::new(frame.area().cols - 3, row))
+                .style
+                .content,
             Content::Error,
             "in the style of an error"
         );
+        assert_eq!(
+            frame
+                .get(CellPosition::new(frame.area().cols - 1, row))
+                .style
+                .content,
+            Content::Error,
+            "and so is its outline"
+        );
         let frame = press(&mut editor, "ia");
-        assert_eq!(row_text(&frame, 0), "a", "and the editor takes keys");
+        assert!(
+            row_text(&frame, 0).starts_with("a "),
+            "and the editor takes keys"
+        );
     }
 
     #[test]
@@ -1194,9 +1266,12 @@ mod tests {
         ];
 
         for (failure, said) in failures {
-            let frame = last_frame(exchange(&mut editor, Input::Failed(failure)));
+            let frame = last_frame(exchange(
+                &mut editor,
+                Input::Message(Message::Failed(failure)),
+            ));
 
-            assert_eq!(bottom_row(&frame), said);
+            assert!(popup_row(&frame, said).is_some(), "{said}");
             assert_eq!(editor.message(), Some(said));
         }
     }
@@ -1219,10 +1294,10 @@ mod tests {
 
         let outputs = exchange(
             &mut editor,
-            Input::Failed(Failure::Language {
+            Input::Message(Message::Failed(Failure::Language {
                 tag: LanguageTag::new("rust"),
                 reason: "not found".into(),
-            }),
+            })),
         );
         assert_eq!(asks(outputs), 0);
         assert_eq!(editor.message(), Some("no grammar for rust: not found"));
@@ -1491,10 +1566,10 @@ mod search {
 
         let frame = last_frame(exchange(
             &mut editor,
-            Input::Failed(Failure::Search {
+            Input::Message(Message::Failed(Failure::Search {
                 id: 2,
                 reason: "fzf: not found".into(),
-            }),
+            })),
         ));
 
         assert!(text(&frame).contains("fzf: not found"), "the reason");
@@ -1683,7 +1758,7 @@ mod documents {
         editor::Editor,
         frame::Area,
         input::{
-            Failure, Input,
+            Failure, Input, Message,
             action::{Action, Scope},
             key::{Key, KeyCode},
         },
@@ -1844,10 +1919,10 @@ mod documents {
         exchange(&mut editor, Input::Action(write));
         exchange(
             &mut editor,
-            Input::Failed(Failure::Write {
+            Input::Message(Message::Failed(Failure::Write {
                 path: Path::new("/a.txt").into(),
                 reason: "disk full".into(),
-            }),
+            })),
         );
 
         let outputs = exchange(&mut editor, key('u'));

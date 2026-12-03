@@ -57,6 +57,17 @@ impl<'frame> Canvas<'frame> {
         left_over
     }
 
+    /// The same canvas on the top layer, which nothing floats over. What draws on it takes no
+    /// child that floats.
+    pub(crate) fn on_top(&mut self) -> Canvas<'_> {
+        Canvas {
+            frame: &mut *self.frame,
+            clip: self.clip,
+            layer: Layer::TOP,
+            border: self.border,
+        }
+    }
+
     /// Writes `cell` on this canvas's layer. Nothing is written outside the canvas's rect, or
     /// over a cell on a higher layer.
     pub fn write(&mut self, pos: CellPosition, mut cell: Cell) {

@@ -14,7 +14,7 @@ use std::{
 };
 
 use wend_core::{
-    input::{Failure, Input, ShellEvent},
+    input::{Failure, Input, Message, ShellEvent},
     output::SHELL_OUTPUT_LIMIT,
 };
 
@@ -126,10 +126,10 @@ fn run(job: &Job, id: u64, command: &str, input: &mpsc::Sender<Input>) {
 }
 
 fn failed(input: &mpsc::Sender<Input>, id: u64, reason: &str) {
-    drop(input.send(Input::Failed(Failure::Shell {
+    drop(input.send(Input::Message(Message::Failed(Failure::Shell {
         id,
         reason: reason.into(),
-    })));
+    }))));
 }
 
 /// Turns what a command wrote into the text to show, which is the same however it is cut into

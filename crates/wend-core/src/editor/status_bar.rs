@@ -1,25 +1,13 @@
 use std::fmt::Write;
 
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+use super::text;
 use crate::{
-    frame::{Cell, CellPosition, Content, Grapheme, Rect, Style},
+    frame::{Content, Rect},
     input::Mode,
     layout::{Canvas, Edge, Element, Layout, Size},
-    number,
 };
-
-/// What a message says, which decides how it is drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum MessageKind {
-    /// Something went wrong.
-    Error,
-    /// Something went as the user asked.
-    Info,
-    /// Something is not as it should be, but the editor goes on without it.
-    Warning,
-}
 
 /// What the row says of the document shown.
 #[derive(Debug, Clone, Copy)]
@@ -37,17 +25,28 @@ pub(super) struct Facts<'a> {
 /// The columns the block of the mode takes.
 const MODE_COLS: usize = 5;
 
-/// Which of the pieces on the right that can go are shown, the ones to try first at the front:
-/// the language and the number of lines.
-const RIGHT_SIDES: [(bool, bool); 3] = [(true, true), (false, true), (false, false)];
+/// How much of the right side is shown. The position always is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RightSide {
+    Full,
+    NoLanguage,
+    PositionOnly,
+}
+
+impl RightSide {
+    /// The one to try first at the front.
+    const ALL: [Self; 3] = [Self::Full, Self::NoLanguage, Self::PositionOnly];
+}
 
 /// The bottom row of the editor: the mode on the left, the name of the file in the middle of
-/// the row, and the language, the position and the number of lines on the right. A message
-/// takes the whole row while there is one. A change to what it shows marks it dirty until it
-/// is drawn.
+/// the row, and the language, the position and the number of lines on the right. A change to
+/// what it shows marks it dirty until it is drawn.
 ///
 /// A row too narrow for all of it leaves out whole pieces and never cuts one: the language
 /// first, then the number of lines, then the name.
+///
+/// After every public call `position` and `total` say what `line`, `column` and `lines` hold,
+/// or are empty before the first facts. `check_invariants` checks it.
 #[derive(Debug)]
 pub(super) struct StatusBar {
     mode: Mode,
@@ -62,8 +61,6 @@ pub(super) struct StatusBar {
     position: String,
     /// The number of lines as it is drawn, written when it changes.
     total: String,
-    message: String,
-    kind: MessageKind,
     is_dirty: bool,
 }
 
@@ -80,8 +77,6 @@ impl StatusBar {
             lines: 0,
             position: String::new(),
             total: String::new(),
-            message: String::new(),
-            kind: MessageKind::Error,
             is_dirty: true,
         }
     }
@@ -115,37 +110,14 @@ impl StatusBar {
             write!(self.total, "{} {unit}", self.lines).expect("writing to a string can't fail");
             self.is_dirty = true;
         }
-    }
-
-    /// What the row shows in place of the facts, none while it shows them.
-    pub(super) fn message(&self) -> Option<&str> {
-        Some(self.message.as_str()).filter(|message| !message.is_empty())
-    }
-
-    /// What kind the message shown is, an error when there is none.
-    #[cfg(test)]
-    pub(super) fn kind(&self) -> MessageKind {
-        self.kind
-    }
-
-    /// Shows `message` in place of the facts, until the next `clear_message`.
-    pub(super) fn show(&mut self, kind: MessageKind, message: &str) {
-        self.is_dirty = true;
-        self.kind = kind;
-        self.message.clear();
-        self.message.push_str(message);
-    }
-
-    pub(super) fn clear_message(&mut self) {
-        self.is_dirty |= !self.message.is_empty();
-        self.message.clear();
+        self.check_invariants();
     }
 
     /// The pieces on the right that `side` shows, in the order they are drawn.
-    fn right_pieces(&self, side: (bool, bool)) -> impl Iterator<Item = &str> {
-        let (has_language, has_total) = side;
-        let language = Some(self.language.as_str()).filter(|name| has_language && !name.is_empty());
-        let total = has_total.then_some(self.total.as_str());
+    fn right_pieces(&self, side: RightSide) -> impl Iterator<Item = &str> {
+        let language =
+            Some(self.language.as_str()).filter(|name| side == RightSide::Full && !name.is_empty());
+        let total = (side != RightSide::PositionOnly).then_some(self.total.as_str());
         [language, Some(self.position.as_str()), total]
             .into_iter()
             .flatten()
@@ -153,13 +125,13 @@ impl StatusBar {
 
     /// The columns the right side takes: its pieces, two columns between them and one on
     /// each end.
-    fn right_cols(&self, side: (bool, bool)) -> usize {
+    fn right_cols(&self, side: RightSide) -> usize {
         self.right_pieces(side).map(|piece| piece.width() + 2).sum()
     }
 
     /// The first of the right sides that leaves `taken` columns of a row of `cols` free.
-    fn right_side(&self, taken: usize, cols: usize) -> Option<(bool, bool)> {
-        RIGHT_SIDES
+    fn right_side(&self, taken: usize, cols: usize) -> Option<RightSide> {
+        RightSide::ALL
             .into_iter()
             .find(|&side| taken + self.right_cols(side) <= cols)
     }
@@ -174,7 +146,7 @@ impl StatusBar {
             Mode::Select => (" SEL ", Content::StatusSelect),
             Mode::Insert => (" INS ", Content::StatusInsert),
         };
-        write_text(canvas, rect, 0, mode, content);
+        text::write(canvas, rect, 0, 0, mode, content);
 
         let mark_cols = if self.is_unsaved { 2 } else { 0 };
         let name_cols = self.name.width() + mark_cols;
@@ -186,16 +158,16 @@ impl StatusBar {
         let right = cols - self.right_cols(side);
         let mut col = right + 1;
         for piece in self.right_pieces(side) {
-            col = write_text(canvas, rect, col, piece, Content::Status) + 2;
+            col = text::write(canvas, rect, 0, col, piece, Content::Status) + 2;
         }
         if with_name.is_none() {
             return;
         }
         // In the middle of the whole row, unless one of the sides is there
         let start = ((cols - name_cols) / 2).clamp(MODE_COLS + 1, right - name_cols);
-        let end = write_text(canvas, rect, start, &self.name, Content::Status);
+        let end = text::write(canvas, rect, 0, start, &self.name, Content::Status);
         if self.is_unsaved {
-            write_text(canvas, rect, end, " ●", Content::Status);
+            text::write(canvas, rect, 0, end, " ●", Content::Status);
         }
     }
 }
@@ -217,63 +189,33 @@ impl Element for StatusBar {
         if rect.area.rows == 0 {
             return;
         }
-        // A message is drawn as what it says
-        let content = match (self.message.is_empty(), self.kind) {
-            (true, _) => Content::Status,
-            (false, MessageKind::Error) => Content::Error,
-            (false, MessageKind::Info) => Content::Info,
-            (false, MessageKind::Warning) => Content::Warning,
-        };
         // The background reaches the end of the row, past what is said
         for col in 0..rect.area.width() {
-            write_text(canvas, rect, col, " ", content);
+            text::write(canvas, rect, 0, col, " ", Content::Status);
         }
-        if self.message.is_empty() {
-            self.render_facts(rect, canvas);
-        } else {
-            write_text(canvas, rect, 0, &self.message, content);
-        }
+        self.render_facts(rect, canvas);
     }
 }
 
-/// Writes `text` on the first row of `rect` from its column `col`, up to the last grapheme that
-/// fits whole. Returns the column after it.
-fn write_text(
-    canvas: &mut Canvas<'_>,
-    rect: Rect,
-    mut col: usize,
-    text: &str,
-    content: Content,
-) -> usize {
-    let style = Style {
-        content,
-        ..Style::default()
-    };
-    for symbol in text.graphemes(true) {
-        let grapheme = Grapheme::from_bytes_iter(symbol.bytes());
-        let width = grapheme.width();
-        if col + width > rect.area.width() {
-            break;
+impl StatusBar {
+    /// Checks the rules every public function has to leave the row in. Debug builds only.
+    pub(super) fn check_invariants(&self) {
+        if !cfg!(debug_assertions) || self.line == 0 {
+            return;
         }
-        for offset in 0..width {
-            // The cells a wide glyph reaches into are blanks it covers
-            let cell = Cell {
-                grapheme: if offset == 0 {
-                    grapheme
-                } else {
-                    Grapheme::from_char(' ')
-                },
-                style,
-                covered: offset > 0,
-                ..Cell::default()
-            };
-            let at = rect.col + number::exact::<usize, u16>(col + offset);
-            canvas.write(CellPosition::new(at, rect.row), cell);
-        }
-        col += width;
+        assert!(
+            self.position == format!("{}:{}", self.line, self.column),
+            "update writes the position whenever the line or the column changes"
+        );
+        assert!(
+            self.total.split(' ').next() == Some(self.lines.to_string().as_str()),
+            "update writes the total whenever the number of lines changes"
+        );
     }
-    col
 }
+
+#[cfg(test)]
+mod fuzz;
 
 #[cfg(test)]
 mod tests {
@@ -373,30 +315,6 @@ mod tests {
             ..facts("a.rs")
         });
         assert!(status_bar.is_dirty(), "the cursor moved");
-    }
-
-    #[test]
-    fn a_message_takes_the_whole_row_until_it_is_cleared() {
-        let mut status_bar = StatusBar::new();
-        status_bar.update(facts("a.rs"));
-        status_bar.show(MessageKind::Error, "unknown action `x`");
-        assert_eq!(status_bar.message(), Some("unknown action `x`"));
-
-        status_bar.clear_message();
-
-        assert_eq!(status_bar.message(), None);
-    }
-
-    #[test]
-    fn an_info_message_is_drawn_as_info_and_an_error_as_an_error() {
-        let content_of = |kind| {
-            let mut status_bar = StatusBar::new();
-            status_bar.show(kind, "x");
-            drawn(&mut status_bar, 4, 1).row(0)[0].style.content
-        };
-
-        assert_eq!(content_of(MessageKind::Info), Content::Info);
-        assert_eq!(content_of(MessageKind::Error), Content::Error);
     }
 
     #[test]

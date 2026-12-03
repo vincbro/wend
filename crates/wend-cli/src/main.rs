@@ -15,7 +15,7 @@ use wend_core::{
     editor::Editor,
     frame::{Area, Frame},
     input::{
-        Failure, Input,
+        Failure, Input, Message,
         action::{Action, EditorAction},
     },
     places::Places,
@@ -32,6 +32,7 @@ use crate::{
 mod args;
 mod config;
 mod draw;
+mod editor_loop;
 mod files;
 mod grammar;
 mod input;
@@ -115,28 +116,11 @@ fn edit(file: Option<String>) -> Result<()> {
 
     let window = terminal::window_size().context("failed to read the terminal size")?;
     let area = Area::new(window.columns, window.rows);
-    let mut editor = Editor::new(area, &config).context("failed to start the editor")?;
+    let editor = Editor::new(area, &config).context("failed to start the editor")?;
 
     send_start(&input_tx, area, &root, is_trusted, &problems, file)?;
 
-    let editor_thread = thread::spawn(move || -> Result<()> {
-        // The inputs waiting, kept between batches so it only grows when a burst is bigger
-        // than any before
-        let mut batch = Vec::new();
-        // Blocks for the first input, and takes whatever else has come in while the last
-        // batch was applied, so a burst costs one frame
-        while let Ok(first) = input_rx.recv() {
-            batch.push(first);
-            batch.extend(input_rx.try_iter());
-            // A failed input is the editor's to say in its status bar, it never ends it
-            editor.apply_batch(&mut batch);
-            for output in editor.drain_outputs() {
-                output_tx.send(output).context("the screen stopped")?;
-            }
-        }
-
-        Ok(())
-    });
+    let editor_thread = thread::spawn(move || editor_loop::run(editor, &input_rx, &output_tx));
 
     let terminal_tx = input_tx.clone();
     thread::spawn(move || {
@@ -216,16 +200,16 @@ fn send_start(
     input_tx
         .send(Input::Resize(area))
         .context("the editor stopped before it was sized")?;
-    // Said in the status bar with the first frame, since the editor starts on the defaults
+    // Told with the first frame, since the editor starts on the defaults
     if !problems.is_empty() {
         input_tx
-            .send(Input::Failed(Failure::Config {
+            .send(Input::Message(Message::Failed(Failure::Config {
                 reason: problems.join("; ").into(),
-            }))
+            })))
             .context("the editor stopped before the config problem was sent")?;
     }
-    // No file is a start with an unnamed buffer. A file that can't be read is said in the status
-    // bar, as any other failure is, and doesn't end the editor.
+    // No file is a start with an unnamed buffer. A file that can't be read is told in a
+    // message, as any other failure is, and doesn't end the editor.
     if let Some(file) = file {
         input_tx
             .send(Input::Action(Action::Editor(EditorAction::Open(

@@ -9,7 +9,7 @@ use std::{
 use anyhow::{Result, anyhow};
 use wend_core::{
     Rope,
-    input::{Failure, Input},
+    input::{Failure, Input, Message},
     output::SaveTarget,
 };
 
@@ -42,13 +42,13 @@ impl Files {
     }
 
     /// Asks for the file the absolute `path` names, which comes back as `Input::File` with its
-    /// resolved path, `path` as its name and the same `line`, or as `Input::Failed`.
+    /// resolved path, `path` as its name and the same `line`, or as `Message::Failed`.
     pub(crate) fn read(&self, path: Box<Path>, line: Option<usize>) -> Result<()> {
         self.send(Request::Read { path, line })
     }
 
     /// Asks for `rope` to be written to where `to` says. It comes back as `Input::Saved`, or as
-    /// `Input::Failed`.
+    /// `Message::Failed`.
     pub(crate) fn save(&self, to: SaveTarget, rope: Rope) -> Result<()> {
         self.send(Request::Save { to, rope })
     }
@@ -90,10 +90,10 @@ fn read(name: Box<Path>, line: Option<usize>) -> Input {
             bytes,
             line,
         },
-        Err(error) => Input::Failed(Failure::Read {
+        Err(error) => Input::Message(Message::Failed(Failure::Read {
             path: name,
             reason: error.to_string().into(),
-        }),
+        })),
     }
 }
 
@@ -138,10 +138,10 @@ fn save(to: SaveTarget, rope: Rope) -> Input {
 }
 
 fn failed_write(path: Box<Path>, reason: &str) -> Input {
-    Input::Failed(Failure::Write {
+    Input::Message(Message::Failed(Failure::Write {
         path,
         reason: reason.into(),
-    })
+    }))
 }
 
 /// Writes the text chunk by chunk, so it is never copied into one string first.
@@ -263,7 +263,7 @@ mod tests {
         assert!(
             matches!(
                 answers.recv_timeout(PATIENCE).unwrap(),
-                Input::Failed(Failure::Write { .. })
+                Input::Message(Message::Failed(Failure::Write { .. }))
             ),
             "the write that can't be done says so"
         );
@@ -296,7 +296,7 @@ mod tests {
         save(slice::from_ref(&target));
         assert!(matches!(
             answers.recv_timeout(PATIENCE).unwrap(),
-            Input::Failed(Failure::Write { .. })
+            Input::Message(Message::Failed(Failure::Write { .. }))
         ));
         assert!(!target.as_path().exists(), "nothing is written over it");
 

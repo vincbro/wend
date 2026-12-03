@@ -13,8 +13,6 @@ use crate::{
 /// target asks of the editor itself (save, quit, opening an overlay) runs here, on the state.
 impl Editor {
     pub(super) fn key_press(&mut self, key: Key) {
-        // A message stays until the next key, which is what the user did after reading it
-        self.status_bar.clear_message();
         // An open overlay is first in line for the keys, and takes all of them
         if self.overlays.is_open() {
             let result = self.overlays.key_press(key, &mut self.requests);
@@ -46,7 +44,7 @@ impl Editor {
     /// its group, whatever has the keys: an open overlay doesn't take a text box action, so a
     /// typed command works on the document and not on the overlay's own text.
     ///
-    /// An action that fails is said in the status bar, as with any input.
+    /// An action that fails is said in a message, as with any input.
     pub fn perform(&mut self, action: &Action) {
         if let Err(error) = self.try_perform(action) {
             self.fail(&error);
@@ -169,7 +167,7 @@ mod tests {
         editor::MessageKind,
         frame::Area,
         input::{
-            Failure, Input, Mode, ShellEvent,
+            Failure, Input, Message, Mode, ShellEvent,
             action::{Scope, SearchKind, TextBoxAction},
             key::KeyCode,
         },
@@ -467,10 +465,10 @@ mod tests {
         editor.perform(&shell("ls"));
         let id = commands(&mut editor)[0].0;
 
-        editor.apply(Input::Failed(Failure::Shell {
+        editor.apply(Input::Message(Message::Failed(Failure::Shell {
             id,
             reason: "no sh".into(),
-        }));
+        })));
 
         assert!(!editor.overlays.is_open(), "there is nothing to show");
         assert_eq!(editor.message(), Some("cannot run the command: no sh"));
@@ -543,7 +541,7 @@ mod tests {
 
         assert!(!editor.scratch.buffer().is_dirty());
         assert_eq!(editor.message(), Some("saved a.txt"));
-        assert_eq!(editor.status_bar.kind(), MessageKind::Info);
+        assert_eq!(kind(&editor), Some(MessageKind::Info));
     }
 
     #[test]
@@ -553,13 +551,13 @@ mod tests {
         type_x(&mut editor);
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
 
-        editor.apply(Input::Failed(Failure::Write {
+        editor.apply(Input::Message(Message::Failed(Failure::Write {
             path: Path::new("a.txt").into(),
             reason: "disk full".into(),
-        }));
+        })));
 
         assert!(editor.scratch.buffer().is_dirty());
-        assert_eq!(editor.status_bar.kind(), MessageKind::Error);
+        assert_eq!(kind(&editor), Some(MessageKind::Error));
         editor.perform(&Action::TextBox(TextBoxAction::Revert));
         assert_eq!(
             editor.scratch.buffer().rope().to_string(),
@@ -618,6 +616,11 @@ mod tests {
             })
         });
         editor.apply(saved.expect("the editor asks for the save"));
+    }
+
+    /// The kind of the newest message.
+    fn kind(editor: &Editor) -> Option<MessageKind> {
+        editor.messages().last().map(|(kind, _)| kind)
     }
 
     fn open(editor: &mut Editor, name: &str) {
@@ -786,20 +789,20 @@ mod tests {
         answer_save(&mut editor, "work/src/a.txt");
         assert_eq!(editor.message(), Some("saved src/a.txt"), "in the root");
 
-        editor.apply(Input::Failed(Failure::Read {
+        editor.apply(Input::Message(Message::Failed(Failure::Read {
             path: Path::new("/home/x/notes.md").into(),
             reason: "gone".into(),
-        }));
+        })));
         assert_eq!(
             editor.message(),
             Some("failed to read ~/notes.md: gone"),
             "in the home"
         );
 
-        editor.apply(Input::Failed(Failure::Write {
+        editor.apply(Input::Message(Message::Failed(Failure::Write {
             path: Path::new("/etc/hosts").into(),
             reason: "denied".into(),
-        }));
+        })));
         assert_eq!(
             editor.message(),
             Some("failed to write /etc/hosts: denied"),

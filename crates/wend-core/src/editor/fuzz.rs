@@ -1,7 +1,7 @@
 //! Drives an editor the way a frontend does, with random inputs, and checks its invariants
 //! after each one (S-INVARIANTS).
 
-use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path, time::Duration};
 
 use crop::Rope;
 use proptest::{collection, prelude::*};
@@ -13,7 +13,7 @@ use crate::{
     diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
     frame::{Area, Frame},
     input::{
-        Failure, GrammarFiles, Input, ShellEvent,
+        Failure, GrammarFiles, Input, Message, ShellEvent,
         action::{Action, EditorAction, ScratchAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -60,6 +60,8 @@ enum Call {
     /// Sends bytes that aren't a grammar. Loading the real one takes about 450 ms, so the
     /// tests of the buffer and of `load_language` cover that.
     BadLanguage,
+    /// Says how long the editor has run, in seconds.
+    Tick(u64),
     /// Starts the editor, again or not. In a folder that isn't trusted the keys then go to the
     /// list.
     Start {
@@ -149,6 +151,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => (0..2usize, 0..5usize).prop_map(|(root, state)| Call::Server { root, state }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
+        2 => (0..60u64).prop_map(Call::Tick),
         1 => (
             0..GRAMMAR_TAGS.len(),
             prop::option::of(collection::vec(any::<u8>(), 0..16))
@@ -245,7 +248,7 @@ impl Frontend {
             .into_iter()
             .filter_map(|call| self.input(call))
             .collect();
-        let failed = single && matches!(inputs.first(), Some(Input::Failed(_)));
+        let failed = single && matches!(inputs.first(), Some(Input::Message(_)));
         match <[Input; 1]>::try_from(inputs) {
             Ok([input]) => self.editor.apply(input),
             Err(mut many) => {
@@ -254,10 +257,10 @@ impl Frontend {
                 assert!(inputs.is_empty(), "a batch is taken whole");
             }
         }
-        // Only one input is certain to leave its message, a later one in a batch may clear it
+        // Only one input is certain to leave its message on top, a batch may push it out
         assert!(
             !failed || self.editor.message().is_some(),
-            "a failure the frontend reports is said in the status bar"
+            "a failure the frontend reports is told"
         );
         self.collect_outputs();
         self.check_told();
@@ -314,6 +317,7 @@ impl Frontend {
                 places: Places::new(Path::new("/p"), None),
                 is_trusted,
             },
+            Call::Tick(seconds) => Input::Tick(Duration::from_secs(seconds)),
             Call::BadLanguage => Input::Language {
                 tag: LanguageTag::new("rust"),
                 grammar: Some(GrammarFiles {
@@ -327,7 +331,7 @@ impl Frontend {
             Call::Failed { kind, path, reason } => {
                 let path: Box<Path> = Path::new(PATHS[path]).into();
                 let reason = reason.into();
-                Input::Failed(match kind {
+                Input::Message(Message::Failed(match kind {
                     0 => Failure::Read { path, reason },
                     1 => Failure::Write { path, reason },
                     2 => Failure::Search { id: 1, reason },
@@ -336,7 +340,7 @@ impl Frontend {
                         tag: LanguageTag::new(PATHS[0]),
                         reason,
                     },
-                })
+                }))
             }
             Call::SearchResults { id, text } => Input::SearchResults {
                 id,

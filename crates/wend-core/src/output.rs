@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use crop::Rope;
 
@@ -82,6 +82,9 @@ pub enum Output {
         folder: Box<Path>,
         trusted: bool,
     },
+    /// Asks for an `Input::Tick` once the editor has run this long, if nothing sends one sooner.
+    /// It replaces what was asked before. With nothing waiting for time, nothing is asked.
+    Wake(Duration),
     Quit,
 }
 

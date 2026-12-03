@@ -8,6 +8,7 @@ mod element;
 pub use element::Element;
 mod pane;
 pub use pane::Pane;
+pub(crate) use pane::draw_outline;
 mod place;
 pub use place::{Align, Edge, Fit, Layout};
 mod size;

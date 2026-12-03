@@ -187,6 +187,14 @@ min_digits = 3
 # The blank columns between the numbers and the text.
 padding = 1
 
+[messages]
+# How many messages are kept, at least 1.
+history = 100
+# The seconds a message stays on screen, by what it says.
+info_seconds = 3
+warning_seconds = 5
+error_seconds = 8
+
 # Which language a file is, by the ending of its name. A language is any name, and its
 # table can hold more than the endings (the frontend reads the rest). An ending that starts with a
 # dot is the end of a file name, such as ".rs" or ".d.ts", and one without a dot is a whole file
@@ -492,7 +500,7 @@ rev = "dda5cfc5722c429eaba1c910ca32c2c0c5bb1a3f"
 
 # The language servers a language can list in `servers`. A server is run by the frontend, and
 # only when a file of a language that lists it is shown, so one that isn't installed is a
-# message in the status bar and nothing else.
+# message and nothing else.
 #
 # `command` is the program (found in the `PATH` unless it has a slash) and `args` are what it
 # is started with. `roots` are the names of the files that mark the root of a project: the

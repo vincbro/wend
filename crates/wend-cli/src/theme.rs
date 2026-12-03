@@ -210,7 +210,7 @@ pub(crate) struct Theme {
     pub(crate) current_line_number: Rule,
     pub(crate) marker: Rule,
     pub(crate) border: Rule,
-    /// The status bar, which its messages go over.
+    /// The status bar, apart from the block of the mode.
     pub(crate) status: Rule,
     /// The block that names the mode, over `status`, and likewise for the other modes.
     pub(crate) status_normal: Rule,
@@ -320,9 +320,9 @@ impl Theme {
             Content::StatusNormal => self.status.over(self.status_normal),
             Content::StatusSelect => self.status.over(self.status_select),
             Content::StatusInsert => self.status.over(self.status_insert),
-            Content::Error => self.status.over(self.error),
-            Content::Info => self.status.over(self.info),
-            Content::Warning => self.status.over(self.warning),
+            Content::Error => self.error,
+            Content::Info => self.info,
+            Content::Warning => self.warning,
         }
     }
 

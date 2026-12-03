@@ -16,7 +16,7 @@ use serde_json::Value;
 use wend_core::{
     FilePath,
     config::{self, Server},
-    input::{Failure, Input},
+    input::{Failure, Input, Message as InputMessage},
     server::{ServerKey, ServerState},
 };
 
@@ -394,7 +394,10 @@ impl Manager {
 
     fn send_failure(&self, failure: Failure) {
         // The editor is gone when this fails, and nobody is left to hear it
-        drop(self.input.send(Input::Failed(failure)));
+        drop(
+            self.input
+                .send(Input::Message(InputMessage::Failed(failure))),
+        );
     }
 }
 

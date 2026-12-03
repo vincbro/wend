@@ -13,6 +13,17 @@ pub struct Search {
     pub text: Box<str>,
 }
 
+/// What the editor keeps of what it told, and how long each message stays on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Messages {
+    /// How many messages are kept. Never zero, none could be shown.
+    pub history: NonZeroUsize,
+    pub info_seconds: u64,
+    pub warning_seconds: u64,
+    pub error_seconds: u64,
+}
+
 /// How the lines around a floating box are drawn, and the lines inside one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]

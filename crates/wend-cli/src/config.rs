@@ -140,7 +140,7 @@ fn load_from(path: &Path) -> Result<(Config, Languages)> {
     Ok((config, languages))
 }
 
-/// What `error` says with what caused it, on one line, as the status bar shows it. A TOML error
+/// What `error` says with what caused it, on one line, as a message shows it. A TOML error
 /// quotes the lines around the mistake, which is more than a row holds.
 pub(crate) fn one_line(error: &anyhow::Error) -> String {
     format!("{error:#}")

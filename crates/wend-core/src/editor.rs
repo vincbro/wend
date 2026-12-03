@@ -5,7 +5,7 @@ use crate::{
     config::Config,
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
-    input::{Failure, Input, Mode, ShellEvent, action::Action},
+    input::{Failure, Input, Message, Mode, ShellEvent, action::Action},
     layout::{Canvas, Element},
     output::Output,
     overlay::Overlays,
@@ -17,10 +17,14 @@ use crate::{
 
 mod frame_pool;
 use frame_pool::FramePool;
+mod notifications;
+pub use notifications::MessageKind;
+use notifications::Notifications;
 mod status_bar;
-use status_bar::{Facts, MessageKind, StatusBar};
+use status_bar::{Facts, StatusBar};
 mod error;
 mod route;
+mod text;
 mod workspace;
 pub use error::{Error, Result};
 use workspace::{Named, Workspace};
@@ -48,6 +52,8 @@ pub struct Editor {
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
+    /// What the editor told, drawn over everything else.
+    notifications: Notifications,
     /// The name of the file shown as the status bar says it, kept so that its memory is reused.
     shown_name: String,
     /// The window floating over the editor, which gets the keys while it is open.
@@ -84,6 +90,7 @@ impl Editor {
             marked: None,
             servers: BTreeMap::new(),
             status_bar: StatusBar::new(),
+            notifications: Notifications::new(config.messages),
             shown_name: String::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
@@ -103,12 +110,11 @@ impl Editor {
     /// Applies `input`, then draws a frame if the screen is out of date and a spare frame is
     /// in the pool. Inputs that arrive while every frame is out share the next frame.
     ///
-    /// An input that fails is not an error of this call: the editor says so in the status bar
+    /// An input that fails is not an error of this call: the editor says so in a message
     /// and goes on, so a frontend can't end the editor with one.
     pub fn apply(&mut self, input: Input) {
         self.apply_one(input);
-        self.sync_documents();
-        self.draw_if_stale();
+        self.finish_apply();
     }
 
     /// Applies every input waiting in `inputs`, in order, and empties it, so the buffer is
@@ -119,8 +125,17 @@ impl Editor {
         for input in inputs.drain(..) {
             self.apply_one(input);
         }
+        self.finish_apply();
+    }
+
+    /// What follows the inputs of a call, once for all of them.
+    fn finish_apply(&mut self) {
         self.sync_documents();
         self.draw_if_stale();
+        // Last, since drawing can fail and so tell something
+        if let Some(wake) = self.notifications.take_wake() {
+            self.outputs.push(Output::Wake(wake));
+        }
     }
 
     /// Applies `input` and leaves the drawing to the caller.
@@ -168,7 +183,8 @@ impl Editor {
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
-            || self.overlays.is_dirty();
+            || self.overlays.is_dirty()
+            || self.notifications.is_dirty();
         if !is_stale {
             self.check_nothing_to_draw();
         } else if let Some(mut frame) = self.frame_pool.take() {
@@ -272,7 +288,7 @@ impl Editor {
                 rope,
             } => {
                 let message = format!("saved {}", self.places.shown(&name));
-                self.status_bar.show(MessageKind::Info, &message);
+                self.notifications.push(MessageKind::Info, &message);
                 let file = Named { path, name };
                 self.workspace
                     .saved(&mut self.scratch, file, from.as_ref(), rope);
@@ -310,7 +326,8 @@ impl Editor {
                 }
             }
             Input::Config(config) => self.try_set_config(&config)?,
-            Input::Failed(failure) => self.fail(&Error::Frontend(failure)),
+            Input::Message(Message::Failed(failure)) => self.fail(&Error::Frontend(failure)),
+            Input::Tick(now) => self.notifications.tick(now),
             Input::SearchResults { id, text } => self.search_results(id, &text),
             Input::Shell { id, event } => match event {
                 ShellEvent::Output(text) => {
@@ -388,7 +405,7 @@ impl Editor {
         &self.diagnostics
     }
 
-    /// Says `error` in the status bar and undoes what it leaves half done. It is the only place
+    /// Says `error` in a message and undoes what it leaves half done. It is the only place
     /// an error becomes what the user sees, so every failure that isn't a bug ends up here.
     pub(super) fn fail(&mut self, error: &Error) {
         // The grammar isn't coming, so a buffer opened later may ask for it again
@@ -402,8 +419,8 @@ impl Editor {
         if let Error::Frontend(Failure::Shell { id, .. }) = error {
             self.overlays.shell_failed(*id);
         }
-        self.status_bar
-            .show(error.kind(), &error.describe(&self.places));
+        self.notifications
+            .push(error.kind(), &error.describe(&self.places));
     }
 
     /// Shows what the frontend found for search `id` in the search, if it is still open, and
@@ -413,14 +430,19 @@ impl Editor {
         self.run_requests();
     }
 
-    /// What the status bar says about a failure, if it says anything.
+    /// The newest message on screen, none when there is none.
     #[must_use]
     pub fn message(&self) -> Option<&str> {
-        self.status_bar.message()
+        self.notifications.newest().map(|(_, text)| text)
+    }
+
+    /// What the editor told and keeps, on screen or not, the oldest first.
+    pub fn messages(&self) -> impl Iterator<Item = (MessageKind, &str)> {
+        self.notifications.history()
     }
 
     /// Follows `config` from now on. A config that fails leaves the editor as it was, and says
-    /// so in the status bar.
+    /// so in a message.
     pub fn set_config(&mut self, config: &Config) {
         if let Err(error) = self.try_set_config(config) {
             self.fail(&error);
@@ -432,6 +454,7 @@ impl Editor {
         self.scratch.set_config(config)?;
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
+        self.notifications.set_config(config.messages);
         self.config.clone_from(config);
         // The border is read at the draw, so no element knows it changed
         self.is_stale = true;
@@ -493,6 +516,8 @@ impl Editor {
         canvas.child(&mut self.scratch, free);
         // A float is placed in the whole frame, so it doesn't matter what is free
         self.overlays.render(bounds, &mut canvas);
+        // Last and on the top layer, so nothing is ever over a message
+        self.notifications.render(free, &mut canvas.on_top());
         self.check_invariants();
     }
 
@@ -551,6 +576,8 @@ impl Editor {
         self.overlays.check_invariants();
         self.workspace.check_invariants();
         self.diagnostics.check_invariants();
+        self.status_bar.check_invariants();
+        self.notifications.check_invariants();
 
         assert_eq!(
             self.scratch.rect(),

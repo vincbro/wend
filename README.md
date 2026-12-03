@@ -79,7 +79,7 @@ Saving and quitting are commands and have no key by default: `:save` or `:w` (`:
 
 The config file is `$XDG_CONFIG_HOME/wend/config.toml`, or `~/.config/wend/config.toml`. It holds every setting, with a comment on each, so the file is the documentation.
 
-With no config file wend uses the defaults. `wend config default` prints them as a file, so `wend config default > ~/.config/wend/config.toml` gives you one to edit, and `wend config check` reads your file and says what is wrong with it. A config that is wrong never stops wend: it starts on the defaults and says why in the status bar. The same file is in the repo as [`config/default.toml`](config/default.toml). A setting the file leaves out keeps its default.
+With no config file wend uses the defaults. `wend config default` prints them as a file, so `wend config default > ~/.config/wend/config.toml` gives you one to edit, and `wend config check` reads your file and says what is wrong with it. A config that is wrong never stops wend: it starts on the defaults and says why in a message. The same file is in the repo as [`config/default.toml`](config/default.toml). A setting the file leaves out keeps its default.
 
 Bindings in the file go over the defaults. Bind a combo to `[]` to remove it, so `h = []` removes the left key. Nothing is bound to save or quit by default, so add `s = "save"` and `q = "quit"` to `[keys.scratch.normal]` if you want them.
 

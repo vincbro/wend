@@ -338,6 +338,7 @@ impl Session {
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }
                 | Output::Trust { .. }
+                | Output::Wake(_)
                 | Output::Quit => {}
             }
             self.outputs.extend(self.editor.drain_outputs());

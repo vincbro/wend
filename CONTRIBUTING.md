@@ -30,7 +30,7 @@ The workspace lives in `crates/`, one flat folder per crate, each named after it
 
 In `wend-core`:
 
-- `editor` holds the state and routes input: the `Workspace` of open documents and grammars, the frame pool and the status bar.
+- `editor` holds the state and routes input: the `Workspace` of open documents and grammars, the frame pool, the status bar and the messages.
 - `overlay` has the windows that float over the editor: the command line, the search and a test overlay.
 - `scratch` is the document on screen, and `text_box` is the text it and every prompt is made of, with its `Viewport`, `Limits` and search state. `input_box` is the one-line box inside `text_box`.
 - `input` has the keys, modes and actions, and `config` reads the config and builds the key trees.

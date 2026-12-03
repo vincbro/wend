@@ -20,7 +20,7 @@ use anyhow::Context;
 use serde::{Deserialize, de::IntoDeserializer};
 use wend_core::{
     config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable, Server, Servers},
-    input::{Failure, GrammarFiles, Input, OverlayFiles},
+    input::{Failure, GrammarFiles, Input, Message, OverlayFiles},
     syntax::LanguageTag,
 };
 
@@ -179,10 +179,12 @@ impl Languages {
             grammar,
         }));
         for reason in warnings {
-            drop(input.send(Input::Failed(Failure::Settings {
-                tag: tag.clone(),
-                reason: reason.into(),
-            })));
+            drop(
+                input.send(Input::Message(Message::Failed(Failure::Settings {
+                    tag: tag.clone(),
+                    reason: reason.into(),
+                }))),
+            );
         }
     }
 
@@ -227,10 +229,12 @@ impl Languages {
             settings,
         }));
         for reason in warnings {
-            drop(input.send(Input::Failed(Failure::Settings {
-                tag: tag.clone(),
-                reason: reason.into(),
-            })));
+            drop(
+                input.send(Input::Message(Message::Failed(Failure::Settings {
+                    tag: tag.clone(),
+                    reason: reason.into(),
+                }))),
+            );
         }
     }
 
@@ -508,7 +512,9 @@ mod tests {
         inputs[1..]
             .iter()
             .map(|input| match input {
-                Input::Failed(Failure::Settings { reason, .. }) => reason.to_string(),
+                Input::Message(Message::Failed(Failure::Settings { reason, .. })) => {
+                    reason.to_string()
+                }
                 other => panic!("not a warning: {other:?}"),
             })
             .collect()
@@ -729,7 +735,8 @@ mod tests {
             inputs[1..]
                 .iter()
                 .map(|input| match input {
-                    Input::Failed(Failure::Settings { reason, .. }) => reason.to_string(),
+                    Input::Message(Message::Failed(Failure::Settings { reason, .. })) =>
+                        reason.to_string(),
                     other => panic!("not a warning: {other:?}"),
                 })
                 .collect::<Vec<_>>(),
@@ -969,7 +976,7 @@ mod tests {
 
         assert!(matches!(
             &inputs[1],
-            Input::Failed(Failure::Settings { .. })
+            Input::Message(Message::Failed(Failure::Settings { .. }))
         ));
     }
 

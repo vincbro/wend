@@ -87,17 +87,17 @@ background = "#9ece6a"
 foreground = "#1a1b26"
 modifiers = ["bold"]
 
-# A message that says something went wrong, in the status bar.
+# A message that says something went wrong, in the popup and its outline.
 # Example: foreground = "#ea83a5", modifiers = ["bold"].
 [error]
 foreground = "#f7768e"
 
-# A message that says something went as you asked, in the status bar, such as a saved file.
+# A message that says something went as you asked, in the popup, such as a saved file.
 # Example: foreground = "#98c379".
 [info]
 foreground = "#9ece6a"
 
-# A message that says something is not as it should be, and wend goes on, in the status bar,
+# A message that says something is not as it should be, and wend goes on, in the popup,
 # such as a setting that could not be worked out.
 # Example: foreground = "#e5c07b".
 [warning]
