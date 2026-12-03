@@ -10,7 +10,7 @@ pub enum Failure {
     /// The file the editor asked to read, with `Output::Read`, could not be read.
     #[error("failed to read {}: {reason}", path.display())]
     Read { path: Box<Path>, reason: Box<str> },
-    /// The file the editor asked to write, with `Output::Write`, could not be written.
+    /// The file the editor asked to write, with `Output::Save`, could not be written.
     #[error("failed to write {}: {reason}", path.display())]
     Write { path: Box<Path>, reason: Box<str> },
     /// The grammar the editor asked for, with `Output::Language`, could not be found.

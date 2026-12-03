@@ -9,20 +9,12 @@ use crate::{
 /// What the editor asks of the frontend.
 #[derive(Debug)]
 pub enum Output {
-    /// Asks the frontend to write `rope` to `path`. Copying a rope only shares its nodes, so
-    /// the core never copies the text to save it.
-    Write {
-        path: FilePath,
-        rope: Rope,
-    },
-    /// Asks the frontend to write `rope` to a path the user typed, which it has to resolve
-    /// first. A path that resolves to one of `taken`, the other open documents, is not written.
-    /// It answers with `Input::Saved`, carrying `from` and `rope` back: the path of the
-    /// document the text is of, and the text.
-    SaveAs {
-        path: Box<Path>,
-        taken: Box<[FilePath]>,
-        from: Option<FilePath>,
+    /// Asks the frontend to write `rope` to where `to` says. Copying a rope only shares its
+    /// nodes, so the core never copies the text to save it. Each one is answered, with
+    /// `Input::Saved` carrying `rope` back, or with `Failure::Write` when it can't be written.
+    /// Only `Input::Saved` makes the document clean.
+    Save {
+        to: SaveTarget,
         rope: Rope,
     },
     /// Asks the frontend to read the file at `path`, as the user typed it from the root: links
@@ -95,6 +87,22 @@ pub enum Output {
         trusted: bool,
     },
     Quit,
+}
+
+/// Where `Output::Save` writes.
+#[derive(Debug)]
+pub enum SaveTarget {
+    /// The file of the document, which is resolved already. `Input::Saved` carries `path` back
+    /// both as where it went and as `from`, and `name` as it is.
+    Own { path: FilePath, name: Box<Path> },
+    /// A path the user typed, which the frontend has to resolve first. One that resolves to
+    /// one of `taken`, the other open documents, is not written. `Input::Saved` carries `from`
+    /// back, the path of the document the text is of, and `path` as the name.
+    Typed {
+        path: Box<Path>,
+        taken: Box<[FilePath]>,
+        from: Option<FilePath>,
+    },
 }
 
 /// The most bytes of output the editor keeps from a command, which the frontend stops it at.

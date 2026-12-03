@@ -9,7 +9,7 @@ use crate::{
     frame::{CellPosition, Rect},
     input::{
         Mode,
-        action::{Action, ScratchAction, TextBoxAction},
+        action::{Action, TextBoxAction},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size},
@@ -97,16 +97,6 @@ impl Scratch {
         self.text_box.perform(action);
         self.fit();
         self.check_invariants();
-    }
-
-    /// Does what `action` says about the document. Returns the text to write when there is
-    /// some. A save to the document's own file makes it the text a revert goes back to. A save
-    /// to another file (`copy`) leaves the document as it was.
-    pub fn act(&mut self, action: &ScratchAction, copy: bool) -> Option<Rope> {
-        match action {
-            ScratchAction::Save(_) if copy => Some(self.text_box.text()),
-            ScratchAction::Save(_) => Some(self.text_box.save()),
-        }
     }
 
     /// Replaces what is drawn as wrong, see `TextBox::set_marks`.

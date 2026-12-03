@@ -131,11 +131,6 @@ impl TextBox {
     pub fn text(&self) -> Rope {
         self.buffer.rope().clone()
     }
-
-    /// Makes the text the new clean state, and returns it to write.
-    pub fn save(&mut self) -> Rope {
-        self.buffer.save()
-    }
 }
 
 #[cfg(test)]

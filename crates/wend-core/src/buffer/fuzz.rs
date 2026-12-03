@@ -22,8 +22,7 @@ enum Call {
         text: String,
     },
     Revert,
-    Save,
-    /// A save that is answered later, of the given text, or of the one there when it is None.
+    /// A save that is written, of the given text, or of the one there when it is None.
     Saved(Option<String>),
     Update(Vec<u8>),
     SetLanguage(Option<&'static str>),
@@ -55,7 +54,6 @@ fn call() -> impl Strategy<Value = Call> {
         8 => (any::<usize>(), any::<usize>(), edit_text())
             .prop_map(|(at, len, text)| Call::Edit { at, len, text }),
         1 => Just(Call::Revert),
-        1 => Just(Call::Save),
         1 => option::of(text_box_fuzz::text()).prop_map(Call::Saved),
         1 => bytes.prop_map(Call::Update),
         1 => language.prop_map(Call::SetLanguage),
@@ -128,12 +126,6 @@ impl Model {
             Call::Revert => {
                 buffer.revert();
                 self.text.clone_from(&self.clean);
-                self.is_dirty = false;
-            }
-            Call::Save => {
-                let rope = buffer.save();
-                assert_eq!(rope.to_string(), self.text, "save writes the text");
-                self.clean.clone_from(&self.text);
                 self.is_dirty = false;
             }
             Call::Saved(written) => {

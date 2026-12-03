@@ -4,7 +4,7 @@ use anyhow::Result;
 use wend_core::{frame::Frame, input::Input, output::Output};
 
 use crate::{
-    files::{Files, SaveAs},
+    files::Files,
     language::Languages,
     lsp::{Document, Lsp},
     search::Search,
@@ -78,18 +78,7 @@ impl Router {
             }
             Output::Close { path } => self.lsp.close(path),
             Output::Trust { folder, trusted } => self.lsp.trust(folder, trusted),
-            Output::Write { path, rope } => self.files.write(path, rope)?,
-            Output::SaveAs {
-                path,
-                taken,
-                from,
-                rope,
-            } => self.files.save_as(SaveAs {
-                path,
-                taken,
-                from,
-                rope,
-            })?,
+            Output::Save { to, rope } => self.files.save(to, rope)?,
             Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),
             Output::Shell { id, command } => self.shell.start(id, &command),
@@ -107,7 +96,7 @@ mod tests {
 
     use wend_core::{
         FilePath, Rope, buffer::Changes, config::Config, frame::Area, input::action::SearchKind,
-        server::ServerState, syntax::LanguageTag,
+        output::SaveTarget, server::ServerState, syntax::LanguageTag,
     };
 
     use super::*;
@@ -169,8 +158,11 @@ mod tests {
         let tag = LanguageTag::new("rust");
 
         let outputs = [
-            Output::Write {
-                path: FilePath::new(&pipe).unwrap(),
+            Output::Save {
+                to: SaveTarget::Own {
+                    path: FilePath::new(&pipe).unwrap(),
+                    name: pipe.as_path().into(),
+                },
                 rope: Rope::from("x"),
             },
             Output::Read {

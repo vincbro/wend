@@ -268,15 +268,7 @@ impl Buffer {
         self.check_invariants();
     }
 
-    /// Makes the text the new clean state, and returns it to write.
-    pub fn save(&mut self) -> Rope {
-        self.clean_rope = self.rope.clone();
-        self.is_dirty = false;
-        self.check_invariants();
-        self.rope.clone()
-    }
-
-    /// Takes `rope` for what is now saved, which is how a save that was answered later ends.
+    /// Takes `rope` for what is now saved, which is how a save ends once it is written.
     /// The buffer is clean only if that is its text, which comparing them costs as much as they
     /// are long.
     pub(crate) fn saved(&mut self, rope: Rope) {
@@ -312,7 +304,7 @@ impl Buffer {
         if !self.is_dirty && self.rope.byte_len() <= MAX_COMPARED_LEN {
             assert!(
                 self.rope == self.clean_rope,
-                "edit is the only way the text changes and it sets is_dirty, revert, save and \
+                "edit is the only way the text changes and it sets is_dirty, revert, saved and \
                  update bring the two texts together"
             );
         }
@@ -447,7 +439,7 @@ mod tests {
         let version = buffer.version();
 
         buffer.edit(1..1, "");
-        buffer.save();
+        buffer.saved(buffer.rope().clone());
         buffer.revert();
         assert_eq!(
             buffer.version(),
@@ -475,17 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn save_returns_the_text_to_write() {
-        let mut buffer = Buffer::from_bytes(b"abc").unwrap();
-        buffer.edit(3..3, "d");
-        let rope = buffer.save();
-
-        assert_eq!(rope.to_string(), "abcd");
-        assert!(!buffer.is_dirty(), "the saved text is the clean state");
-    }
-
-    #[test]
-    fn a_save_answered_late_is_clean_only_if_the_text_stayed() {
+    fn a_save_is_clean_only_if_the_text_stayed() {
         let mut buffer = Buffer::from("a");
         buffer.edit(1..1, "b");
         let rope = buffer.rope().clone();
@@ -503,7 +485,7 @@ mod tests {
     fn save_then_revert_keeps_saved_text() {
         let mut buffer = Buffer::from_bytes(b"abc").unwrap();
         buffer.edit(3..3, "d");
-        buffer.save();
+        buffer.saved(buffer.rope().clone());
         buffer.edit(0..1, "X");
         buffer.revert();
 

@@ -24,7 +24,7 @@ pub mod server;
 pub mod syntax;
 pub mod text_box;
 
-/// The text of a buffer, which an `Output::Write` carries, so a frontend names it from here and
+/// The text of a buffer, which an `Output::Save` carries, so a frontend names it from here and
 /// its version can't differ from the core's.
 pub use crop::Rope;
 

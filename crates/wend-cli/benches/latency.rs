@@ -330,8 +330,7 @@ impl Session {
                     let grammar = Files::get().of(tag.as_str());
                     self.editor.apply(Input::Grammar { tag, grammar });
                 }
-                Output::Write { .. }
-                | Output::SaveAs { .. }
+                Output::Save { .. }
                 | Output::Close { .. }
                 | Output::Document { .. }
                 | Output::Read { .. }

@@ -1652,7 +1652,7 @@ mod documents {
         editor::Editor,
         frame::Area,
         input::{
-            Input,
+            Failure, Input,
             action::{Action, Scope},
             key::{Key, KeyCode},
         },
@@ -1802,13 +1802,42 @@ mod documents {
             .expect("the text is told");
         let write = outputs
             .iter()
-            .position(|output| matches!(output, Output::Write { .. }))
+            .position(|output| matches!(output, Output::Save { .. }))
             .expect("the text is written");
         assert!(
             document < write,
             "a server never hears of the save before the text"
         );
         assert_eq!(told(&outputs).len(), 1, "and it isn't told twice");
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_text_unsaved() {
+        let mut editor = editor("abc", 20, 3);
+        exchange(&mut editor, key('i'));
+        exchange(&mut editor, key('x'));
+        exchange(&mut editor, Input::Key(Key::new(KeyCode::Esc)));
+        let write = Action::parse(Scope::Scratch, "write").unwrap();
+        exchange(&mut editor, Input::Action(write));
+        exchange(
+            &mut editor,
+            Input::Failed(Failure::Write {
+                path: Path::new("/a.txt").into(),
+                reason: "disk full".into(),
+            }),
+        );
+
+        let outputs = exchange(&mut editor, key('u'));
+
+        let text = outputs.iter().find_map(|output| match output {
+            Output::Document { rope, .. } => Some(rope.to_string()),
+            _ => None,
+        });
+        assert_eq!(
+            text.as_deref(),
+            Some("abc"),
+            "a revert still goes back to what is on disk"
+        );
     }
 
     #[test]

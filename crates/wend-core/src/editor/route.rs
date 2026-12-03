@@ -1,12 +1,12 @@
 use std::mem;
 
-use super::{Editor, Error, MessageKind, Result};
+use super::{Editor, Error, Result};
 use crate::{
     input::{
         action::{Action, EditorAction, ScratchAction},
         key::Key,
     },
-    output::Output,
+    output::{Output, SaveTarget},
 };
 
 /// Where keys and actions go: to the overlay while one is open, to the scratch otherwise. What the
@@ -82,46 +82,35 @@ impl Editor {
         }
     }
 
-    /// Does an action of the scratch's group, and writes what it gives back.
+    /// Does an action of the scratch's group, which asks the frontend to write the text.
     ///
-    /// A save without a path writes the document to its own. One with a path asks the frontend
-    /// to resolve it and write there, and what that does to the document is decided when it
-    /// answers with `Input::Saved`.
+    /// A save without a path writes the document to its own, one with a path writes there.
+    /// What that does to the document is decided when the frontend answers with `Input::Saved`,
+    /// so one whose write fails is left as it was.
     fn perform_scratch(&mut self, action: &ScratchAction) -> Result<()> {
-        match action {
+        let to = match action {
             ScratchAction::Save(None) => {
-                let Some(path) = self.workspace.shown_path().cloned() else {
+                let (Some(path), Some(name)) =
+                    (self.workspace.shown_path(), self.workspace.shown_name())
+                else {
                     return Err(Error::NoPath);
                 };
-                let Some(rope) = self.scratch.act(action, false) else {
-                    return Ok(());
-                };
-                // Said before the frontend writes, a write that fails replaces it with the error
-                self.say_saved();
-                // Before the write, so what a server is told is what is on disk
-                self.sync_documents();
-                self.outputs.push(Output::Write { path, rope });
+                SaveTarget::Own {
+                    path: path.clone(),
+                    name: name.into(),
+                }
             }
-            ScratchAction::Save(Some(typed)) => {
-                let Some(rope) = self.scratch.act(action, true) else {
-                    return Ok(());
-                };
-                self.outputs.push(Output::SaveAs {
-                    path: self.places.expand(typed),
-                    taken: self.workspace.hidden_files(),
-                    from: self.workspace.shown_path().cloned(),
-                    rope,
-                });
-            }
-        }
+            ScratchAction::Save(Some(typed)) => SaveTarget::Typed {
+                path: self.places.expand(typed),
+                taken: self.workspace.hidden_files(),
+                from: self.workspace.shown_path().cloned(),
+            },
+        };
+        // Before the write, so what a server is told is never behind what is on disk
+        self.sync_documents();
+        let rope = self.scratch.buffer().rope().clone();
+        self.outputs.push(Output::Save { to, rope });
         Ok(())
-    }
-
-    fn say_saved(&mut self) {
-        if let Some(name) = self.workspace.shown_name() {
-            let message = format!("saved {}", self.places.shown(name));
-            self.status_bar.show(MessageKind::Info, &message);
-        }
     }
 
     /// Closes the open overlay, and stops the command it shows, if it does.
@@ -178,6 +167,7 @@ mod tests {
         FilePath,
         buffer::Changes,
         config::Config,
+        editor::MessageKind,
         frame::Area,
         input::{
             Failure, Input, Mode,
@@ -515,7 +505,7 @@ mod tests {
         assert!(
             !editor
                 .drain_outputs()
-                .any(|output| matches!(output, Output::Write { .. })),
+                .any(|output| matches!(output, Output::Save { .. })),
             "and nothing written"
         );
     }
@@ -535,37 +525,50 @@ mod tests {
         assert!(
             editor.drain_outputs().any(|output| matches!(
                 output,
-                Output::Write { path, rope } if path == file_path("a.txt") && rope == "abc"
+                Output::Save { to: SaveTarget::Own { path, .. }, rope }
+                    if path == file_path("a.txt") && rope == "abc"
             )),
             "the path of the file and its text"
         );
     }
 
     #[test]
-    fn a_save_says_so_as_info_and_a_failed_write_replaces_it_with_the_error() {
+    fn a_save_is_said_and_the_document_clean_only_once_it_is_written() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        editor.apply(Input::File {
-            path: file_path("a.txt"),
-            name: Path::new("/").join("a.txt").into(),
-            bytes: b"abc".as_slice().into(),
-            line: None,
-        });
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
 
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
 
+        assert!(editor.scratch.buffer().is_dirty(), "nothing is written yet");
+        assert_eq!(editor.message(), None);
+
+        answer_save(&mut editor, "a.txt");
+
+        assert!(!editor.scratch.buffer().is_dirty());
         assert_eq!(editor.message(), Some("saved a.txt"));
         assert_eq!(editor.status_bar.kind(), MessageKind::Info);
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_document_unsaved() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
 
         editor.apply(Input::Failed(Failure::Write {
             path: Path::new("a.txt").into(),
             reason: "disk full".into(),
         }));
 
+        assert!(editor.scratch.buffer().is_dirty());
         assert_eq!(editor.status_bar.kind(), MessageKind::Error);
-        assert!(
-            editor
-                .message()
-                .is_some_and(|message| message.contains("disk full"))
+        editor.perform(&Action::TextBox(TextBoxAction::Revert));
+        assert_eq!(
+            editor.scratch.buffer().rope().to_string(),
+            "abc",
+            "a revert goes back to what is on disk"
         );
     }
 
@@ -574,18 +577,24 @@ mod tests {
         editor
             .drain_outputs()
             .filter_map(|output| match output {
-                Output::SaveAs { path, taken, .. } => Some((path, taken)),
+                Output::Save {
+                    to: SaveTarget::Typed { path, taken, .. },
+                    ..
+                } => Some((path, taken)),
                 _ => None,
             })
             .collect()
     }
 
-    /// The paths of the writes the editor asked for.
+    /// The paths of the saves to a document's own file the editor asked for.
     fn written(editor: &mut Editor) -> Vec<FilePath> {
         editor
             .drain_outputs()
             .filter_map(|output| match output {
-                Output::Write { path, .. } => Some(path),
+                Output::Save {
+                    to: SaveTarget::Own { path, .. },
+                    ..
+                } => Some(path),
                 _ => None,
             })
             .collect()
@@ -595,19 +604,22 @@ mod tests {
         Action::parse(Scope::Scratch, &format!("write {path}")).unwrap()
     }
 
-    /// Answers the save to a typed path that the editor asks for, as the frontend would after
-    /// writing it to `to`.
+    /// Answers the save the editor asks for, as the frontend would after writing it to `to`.
     fn answer_save(editor: &mut Editor, to: &str) {
-        let saved = editor.drain_outputs().find_map(|output| match output {
-            Output::SaveAs {
-                path, from, rope, ..
-            } => Some(Input::Saved {
+        let saved = editor.drain_outputs().find_map(|output| {
+            let Output::Save { to: target, rope } = output else {
+                return None;
+            };
+            let (name, from) = match target {
+                SaveTarget::Own { path, name } => (name, Some(path)),
+                SaveTarget::Typed { path, from, .. } => (path, from),
+            };
+            Some(Input::Saved {
                 path: file_path(to),
-                name: path,
+                name,
                 from,
                 rope,
-            }),
-            _ => None,
+            })
         });
         editor.apply(saved.expect("the editor asks for the save"));
     }
@@ -772,6 +784,7 @@ mod tests {
         });
 
         editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        answer_save(&mut editor, "work/src/a.txt");
         assert_eq!(editor.message(), Some("saved src/a.txt"), "in the root");
 
         editor.apply(Input::Failed(Failure::Read {

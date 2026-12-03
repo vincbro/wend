@@ -61,8 +61,8 @@ pub enum Input {
         bytes: Box<[u8]>,
         line: Option<usize>,
     },
-    /// The text of `Output::SaveAs` is written. `path` is where it went and `name` what was
-    /// typed for it. The rest is what `Output::SaveAs` carried.
+    /// The text of `Output::Save` is written. `path` is where it went, and the rest is what
+    /// its `SaveTarget` says to carry back.
     Saved {
         path: FilePath,
         name: Box<Path>,
