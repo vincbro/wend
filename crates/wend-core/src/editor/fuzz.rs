@@ -19,6 +19,7 @@ use crate::{
         key::{Key, KeyCode},
     },
     output::Output,
+    server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
     text_box::fuzz as text_box_fuzz,
 };
@@ -37,6 +38,10 @@ enum Call {
     Renamed {
         from: usize,
         to: usize,
+    },
+    Server {
+        root: usize,
+        state: usize,
     },
     Diagnostics {
         path: usize,
@@ -138,6 +143,7 @@ fn call() -> impl Strategy<Value = Call> {
             collection::vec((0..4u32, 0..8u32, 0..4u32, 0..8u32), 0..3),
         )
             .prop_map(|(path, version, found)| Call::Diagnostics { path, version, found }),
+        1 => (0..2usize, 0..5usize).prop_map(|(root, state)| Call::Server { root, state }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
         1 => (
@@ -187,6 +193,29 @@ fn diagnostics(path: usize, version: Option<u64>, found: &[(u32, u32, u32, u32)]
         version,
         unit: Unit::Utf16,
         items,
+    }
+}
+
+/// The state number `state` of the server rooted at one of two folders.
+fn server(root: usize, state: usize) -> Input {
+    let states = [
+        ServerState::Starting,
+        ServerState::Ready,
+        ServerState::Busy {
+            task: "indexing".into(),
+            percent: Some(50),
+        },
+        ServerState::Untrusted,
+        ServerState::Failed {
+            reason: "gone".into(),
+        },
+    ];
+    Input::Server {
+        key: ServerKey {
+            name: "ra".into(),
+            root: Path::new(["/", "/p"][root]).into(),
+        },
+        state: states[state].clone(),
     }
 }
 
@@ -262,6 +291,7 @@ impl Frontend {
                 version,
                 found,
             } => diagnostics(path, version, &found),
+            Call::Server { root, state } => server(root, state),
             Call::Drawn(index) => {
                 if self.held.is_empty() {
                     return None;

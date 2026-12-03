@@ -9,6 +9,7 @@ use crate::{
     frame::{Area, Frame},
     input::{action::Action, key::Key},
     places::Places,
+    server::{ServerKey, ServerState},
     syntax::LanguageTag,
 };
 
@@ -117,6 +118,11 @@ pub enum Input {
     ShellExit {
         id: u64,
         status: Option<i32>,
+    },
+    /// What the language server `key` is doing now.
+    Server {
+        key: ServerKey,
+        state: ServerState,
     },
     /// Everything the language server `server` now finds wrong with the file at `path`, which
     /// replaces what it said before, so an empty list clears it. `version` is the one of

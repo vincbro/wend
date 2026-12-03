@@ -2013,7 +2013,10 @@ mod frames {
 mod diagnostics {
     use std::iter;
 
-    use wend_core::diagnostics::{Diagnostic, Position, Ranges, Severity, Unit};
+    use wend_core::{
+        diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
+        server::{ServerKey, ServerState},
+    };
 
     use super::*;
 
@@ -2061,6 +2064,24 @@ mod diagnostics {
             after,
             [before[0] + 1, before[1] + 1],
             "one column on, past what was typed"
+        );
+    }
+
+    #[test]
+    fn what_is_said_of_a_server_replaces_what_was_said_before() {
+        let mut editor = editor("text", 20, 4);
+        let key = ServerKey {
+            name: "fake".into(),
+            root: Path::new("/").into(),
+        };
+        for state in [ServerState::Starting, ServerState::Ready] {
+            let key = key.clone();
+            exchange(&mut editor, Input::Server { key, state });
+        }
+
+        assert_eq!(
+            editor.servers().iter().collect::<Vec<_>>(),
+            [(&key, &ServerState::Ready)]
         );
     }
 

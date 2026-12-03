@@ -13,6 +13,7 @@ enum Call {
     Answer(u64, bool),
     Request(String),
     Publish(String),
+    Progress(u8, u8),
     Shutdown,
 }
 
@@ -24,6 +25,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => prop_oneof!["workspace/configuration", "client/registerCapability", "\\PC{0,8}"]
             .prop_map(Call::Request),
         1 => prop_oneof!["file:///p/[0-9a-f%]{0,6}", "\\PC{0,8}"].prop_map(Call::Publish),
+        2 => (0..3_u8, 0..3_u8).prop_map(|(token, kind)| Call::Progress(token, kind)),
         1 => Just(Call::Shutdown),
     ]
 }
@@ -128,6 +130,14 @@ proptest! {
                         said.is_none() || server.initialized && !session.is_closing(),
                         "only a running server is listened to"
                     );
+                }
+                Call::Progress(token, kind) => {
+                    let kind = ["begin", "report", "end"][usize::from(kind)];
+                    let message = json!({
+                        "method": "$/progress",
+                        "params": {"token": token, "value": {"kind": kind, "title": "t"}},
+                    });
+                    session.receive(&message, &mut out).unwrap();
                 }
                 Call::Shutdown => session.shutdown(&mut out),
             }

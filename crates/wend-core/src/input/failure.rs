@@ -32,7 +32,4 @@ pub enum Failure {
     /// What the user picked about trust could not be saved, so it only holds until the end.
     #[error("cannot save what is trusted: {reason}")]
     Trust { reason: Box<str> },
-    /// A language server could not be started, or stopped. It isn't started again.
-    #[error("language server {name}: {reason}")]
-    Server { name: Box<str>, reason: Box<str> },
 }

@@ -17,6 +17,7 @@ use wend_core::{
     FilePath,
     config::{self, Server},
     input::{Failure, Input},
+    server::{ServerKey, ServerState},
 };
 
 use crate::{
@@ -64,6 +65,7 @@ impl Lsp {
             servers: Vec::new(),
             trust,
             documents: BTreeMap::new(),
+            told: BTreeMap::new(),
         };
         Self {
             messages,
@@ -117,7 +119,8 @@ struct Slot {
 ///
 /// After every call: a server's number, which its reader says what it hears with, is its place
 /// in `servers`, so none is ever removed, no two that aren't revoked have the same name and
-/// root, and a server only runs in a trusted root.
+/// root, a server only runs in a trusted root, and the last the editor was told of one that
+/// isn't revoked says whether it runs.
 struct Manager {
     languages: Languages,
     input: mpsc::Sender<Input>,
@@ -127,6 +130,8 @@ struct Manager {
     trust: Trust,
     /// The newest of each document that has a server, to tell one that starts later.
     documents: BTreeMap<FilePath, Document>,
+    /// What the editor was last told of each server, so it is only told what changed.
+    told: BTreeMap<ServerKey, ServerState>,
 }
 
 impl Manager {
@@ -152,15 +157,27 @@ impl Manager {
         let root = location::root(path.as_path(), &server.roots);
         self.documents.insert(path.clone(), document.clone());
         if !self.trust.covers(root) {
+            // One that failed before stays failed, since it isn't tried again
+            let is_known = self.slot_of(name, root).is_some();
+            if !is_known {
+                self.tell(name, root, ServerState::Untrusted);
+            }
             self.check_invariants();
             return;
         }
-        let known = self
-            .servers
-            .iter()
-            .position(|slot| !slot.revoked && &*slot.name == name && *slot.root == *root);
+        let known = self.slot_of(name, root);
         let index = known.unwrap_or_else(|| {
-            let running = self.start(self.servers.len(), name, server, root);
+            let running = match self.start(self.servers.len(), name, server, root) {
+                Ok(running) => {
+                    self.tell(name, root, running.1.state());
+                    Some(running)
+                }
+                Err(reason) => {
+                    let reason = reason.into();
+                    self.tell(name, root, ServerState::Failed { reason });
+                    None
+                }
+            };
             self.servers.push(Slot {
                 name: name.into(),
                 root: root.into(),
@@ -175,6 +192,13 @@ impl Manager {
             send(process, out);
         }
         self.check_invariants();
+    }
+
+    /// The number of the server `name` of `root`, none when it isn't started or was killed.
+    fn slot_of(&self, name: &str, root: &Path) -> Option<usize> {
+        self.servers
+            .iter()
+            .position(|slot| !slot.revoked && &*slot.name == name && *slot.root == *root)
     }
 
     fn close(&mut self, path: &FilePath) {
@@ -204,10 +228,15 @@ impl Manager {
                 reason: err.to_string().into(),
             });
         }
+        let mut revoked = Vec::new();
         for slot in &mut self.servers {
             if !self.trust.covers(&slot.root) && slot.running.take().is_some() {
                 slot.revoked = true;
+                revoked.push((slot.name.clone(), slot.root.clone()));
             }
+        }
+        for (name, root) in revoked {
+            self.tell(&name, &root, ServerState::Untrusted);
         }
         for (path, document) in waiting {
             self.sync(&path, document);
@@ -232,7 +261,7 @@ impl Manager {
         name: &str,
         server: &Server,
         root: &Path,
-    ) -> Option<(Process, Session)> {
+    ) -> Result<(Process, Session), String> {
         let messages = self.messages.clone();
         let heard = move |heard| {
             let message = Message::Heard {
@@ -241,13 +270,8 @@ impl Manager {
             };
             messages.send(message).is_ok()
         };
-        let process = match Process::start(&server.command, &server.args, root, heard) {
-            Ok(process) => process,
-            Err(error) => {
-                self.failed(name, &format!("cannot run {}: {error}", server.command));
-                return None;
-            }
-        };
+        let process = Process::start(&server.command, &server.args, root, heard)
+            .map_err(|error| format!("cannot run {}: {error}", server.command))?;
         let mut out = Vec::new();
         let session = Session::new(
             name,
@@ -257,7 +281,7 @@ impl Manager {
             &mut out,
         );
         send(&process, out);
-        Some((process, session))
+        Ok((process, session))
     }
 
     fn heard(&mut self, server: usize, heard: Heard) {
@@ -274,16 +298,24 @@ impl Manager {
             Heard::Closed => Err("it exited".to_owned()),
         };
         send(process, out);
-        match said {
-            // The editor is gone when this fails, and nobody is left to hear it
-            Ok(Some(input)) => drop(self.input.send(resolved(input))),
-            Ok(None) => {}
+        let (name, root) = (slot.name.clone(), slot.root.clone());
+        let state = match said {
+            Ok(input) => {
+                let state = session.state();
+                if let Some(input) = input {
+                    // The editor is gone when this fails, and nobody is left to hear it
+                    drop(self.input.send(resolved(input)));
+                }
+                state
+            }
             Err(reason) => {
                 slot.running = None;
-                let name = slot.name.clone();
-                self.failed(&name, &reason);
+                ServerState::Failed {
+                    reason: reason.into(),
+                }
             }
-        }
+        };
+        self.tell(&name, &root, state);
         self.check_invariants();
     }
 
@@ -333,14 +365,31 @@ impl Manager {
                         && other.root == slot.root),
                 "one server is started for a name and a root"
             );
+            let key = ServerKey {
+                name: slot.name.clone(),
+                root: slot.root.clone(),
+            };
+            assert!(
+                slot.revoked
+                    || self.told.get(&key).map(ServerState::is_running)
+                        == Some(slot.running.is_some()),
+                "the editor was last told whether the server runs"
+            );
         }
     }
 
-    fn failed(&self, name: &str, reason: &str) {
-        self.send_failure(Failure::Server {
+    /// Tells the editor what the server `name` of `root` is doing, if that is news.
+    fn tell(&mut self, name: &str, root: &Path, state: ServerState) {
+        let key = ServerKey {
             name: name.into(),
-            reason: reason.into(),
-        });
+            root: root.into(),
+        };
+        if self.told.get(&key) == Some(&state) {
+            return;
+        }
+        self.told.insert(key.clone(), state.clone());
+        // The editor is gone when this fails, and nobody is left to hear it
+        drop(self.input.send(Input::Server { key, state }));
     }
 
     fn send_failure(&self, failure: Failure) {
@@ -424,9 +473,26 @@ mod tests {
         }
     }
 
+    /// The next thing said that isn't of a server that is fine or waits.
+    fn next(answers: &mpsc::Receiver<Input>) -> Input {
+        loop {
+            let input = answers
+                .recv_timeout(Duration::from_secs(10))
+                .expect("something more is said");
+            if !matches!(&input, Input::Server { state, .. }
+                if !matches!(state, ServerState::Failed { .. }))
+            {
+                return input;
+            }
+        }
+    }
+
     fn reason(answers: &mpsc::Receiver<Input>) -> String {
-        match answers.recv_timeout(Duration::from_secs(10)) {
-            Ok(Input::Failed(Failure::Server { reason, .. })) => reason.into(),
+        match next(answers) {
+            Input::Server {
+                state: ServerState::Failed { reason },
+                ..
+            } => reason.into(),
             other => panic!("no failure of a server: {other:?}"),
         }
     }
@@ -455,6 +521,16 @@ mod tests {
         let lsp = Lsp::new(languages, Trust::default(), input);
 
         lsp.document(file(Path::new("/p/a.x")), document());
+        assert!(
+            matches!(
+                answers.recv_timeout(Duration::from_secs(10)),
+                Ok(Input::Server {
+                    state: ServerState::Untrusted,
+                    ..
+                })
+            ),
+            "said to wait"
+        );
         assert!(
             answers.recv_timeout(Duration::from_millis(300)).is_err(),
             "not even tried"
@@ -509,8 +585,8 @@ mod tests {
 
         lsp.document(file(&folder.join("a.x")), document());
 
-        match answers.recv_timeout(Duration::from_secs(10)) {
-            Ok(Input::Diagnostics { path, server, .. }) => {
+        match next(&answers) {
+            Input::Diagnostics { path, server, .. } => {
                 assert_eq!((path, &*server), (file(Path::new("/p/a.x")), "fake"));
             }
             other => panic!("no diagnostics: {other:?}"),
@@ -536,12 +612,45 @@ mod tests {
 
         lsp.document(file(&folder.join("a.x")), document());
 
-        match answers.recv_timeout(Duration::from_secs(10)) {
-            Ok(Input::Diagnostics { path, .. }) => {
+        match next(&answers) {
+            Input::Diagnostics { path, .. } => {
                 assert_eq!(path.as_path(), fs::canonicalize(&real).unwrap());
             }
             other => panic!("no diagnostics: {other:?}"),
         }
+        drop(lsp);
+        drop(fs::remove_dir_all(folder));
+    }
+
+    /// The next state said of a server.
+    fn state(answers: &mpsc::Receiver<Input>) -> ServerState {
+        match answers.recv_timeout(Duration::from_secs(10)) {
+            Ok(Input::Server { state, .. }) => state,
+            other => panic!("no state of a server: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_server_is_said_to_start_be_ready_be_busy_and_lose_its_trust() {
+        let folder = folder("lsp-states");
+        let said = |body: &str| format!("Content-Length: {}\\r\\n\\r\\n{body}", body.len());
+        let answer = said(r#"{"id":1,"result":{"capabilities":{}}}"#);
+        let begun = said(
+            r#"{"method":"$/progress","params":{"token":1,"value":{"kind":"begin","title":"indexing"}}}"#,
+        );
+        let (lsp, answers) = start(&format!("printf '{answer}{begun}'; sleep 30"));
+
+        lsp.document(file(&folder.join("a.x")), document());
+
+        assert_eq!(state(&answers), ServerState::Starting);
+        assert_eq!(state(&answers), ServerState::Ready);
+        let busy = ServerState::Busy {
+            task: "indexing".into(),
+            percent: None,
+        };
+        assert_eq!(state(&answers), busy);
+        lsp.trust(Path::new("/").into(), false);
+        assert_eq!(state(&answers), ServerState::Untrusted);
         drop(lsp);
         drop(fs::remove_dir_all(folder));
     }
@@ -572,7 +681,16 @@ mod tests {
             stopping.elapsed() < Duration::from_secs(10),
             "not waited for"
         );
-        assert!(answers.try_recv().is_err(), "a stop is no failure");
+        let is_failure = |input| {
+            matches!(
+                input,
+                Input::Server {
+                    state: ServerState::Failed { .. },
+                    ..
+                }
+            )
+        };
+        assert!(!answers.try_iter().any(is_failure), "a stop is no failure");
         drop(fs::remove_dir_all(folder));
     }
 }

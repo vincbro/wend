@@ -25,6 +25,9 @@ pub enum Error {
     PathOpen(Box<Path>),
     #[error(transparent)]
     Frontend(#[from] Failure),
+    /// A language server could not be started, or ended.
+    #[error("language server {name}: {reason}")]
+    Server { name: Box<str>, reason: Box<str> },
     #[error("syntax failed")]
     Syntax(#[from] syntax::Error),
 }

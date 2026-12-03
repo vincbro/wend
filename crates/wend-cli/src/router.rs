@@ -106,12 +106,8 @@ mod tests {
     use std::{fs, iter, path::Path, time::Duration};
 
     use wend_core::{
-        FilePath, Rope,
-        buffer::Changes,
-        config::Config,
-        frame::Area,
-        input::{Failure, action::SearchKind},
-        syntax::LanguageTag,
+        FilePath, Rope, buffer::Changes, config::Config, frame::Area, input::action::SearchKind,
+        server::ServerState, syntax::LanguageTag,
     };
 
     use super::*;
@@ -245,11 +241,15 @@ mod tests {
         };
         assert!(is_handed(&router.route(trust).unwrap()));
 
+        let mut said = iter::from_fn(|| answers.recv_timeout(Duration::from_secs(10)).ok());
         assert!(
-            matches!(
-                answers.recv_timeout(Duration::from_secs(10)),
-                Ok(Input::Failed(Failure::Server { .. }))
-            ),
+            said.any(|input| matches!(
+                input,
+                Input::Server {
+                    state: ServerState::Failed { .. },
+                    ..
+                }
+            )),
             "the server of the document was tried once its folder was trusted"
         );
     }

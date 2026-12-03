@@ -331,6 +331,21 @@ impl Store {
         self.check_invariants();
     }
 
+    /// Forgets what `server` said of every file that `is_gone` says it was of, for a server
+    /// that no longer runs.
+    pub(crate) fn drop_server(&mut self, server: &str, is_gone: impl Fn(&FilePath) -> bool) {
+        self.files.retain(|path, reports| {
+            if let Some(index) = reports.iter().position(|report| *report.server == *server)
+                && is_gone(path)
+            {
+                self.total.remove(reports.swap_remove(index).counts);
+                self.revision += 1;
+            }
+            !reports.is_empty()
+        });
+        self.check_invariants();
+    }
+
     pub(crate) fn check_invariants(&self) {
         if !cfg!(debug_assertions) || self.total.sum() > MAX_CHECKED_ITEMS {
             return;

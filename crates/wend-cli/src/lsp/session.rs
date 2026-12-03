@@ -11,13 +11,14 @@ use lsp_types::{
     ClientCapabilities, ClientInfo, ConfigurationParams, DiagnosticSeverity,
     DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, GeneralClientCapabilities, InitializeParams, InitializedParams,
-    NumberOrString, PositionEncodingKind, PublishDiagnosticsClientCapabilities,
-    PublishDiagnosticsParams, TextDocumentClientCapabilities, TextDocumentContentChangeEvent,
-    TextDocumentIdentifier, TextDocumentItem, Uri, VersionedTextDocumentIdentifier,
-    WindowClientCapabilities, WorkspaceClientCapabilities, WorkspaceFolder,
+    NumberOrString, PositionEncodingKind, ProgressParams, ProgressParamsValue,
+    PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams, TextDocumentClientCapabilities,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri,
+    VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkDoneProgress,
+    WorkspaceClientCapabilities, WorkspaceFolder,
     notification::{
         DidChangeConfiguration, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
-        Exit, Initialized, Notification, PublishDiagnostics,
+        Exit, Initialized, Notification, Progress, PublishDiagnostics,
     },
     request::{
         Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
@@ -30,6 +31,7 @@ use wend_core::{
     FilePath, Rope,
     diagnostics::{Diagnostic, Position, Severity, Unit},
     input::Input,
+    server::ServerState,
 };
 
 use crate::lsp::location;
@@ -75,7 +77,20 @@ pub(super) struct Session {
     unit: Unit,
     /// The URIs the server was sent `didOpen` for.
     opened: BTreeSet<Box<str>>,
+    /// What the server said it is at work on, in the order it began, at most `MAX_TASKS`.
+    tasks: Vec<Task>,
 }
+
+/// Something a server tells of its progress with.
+#[derive(Debug)]
+struct Task {
+    token: NumberOrString,
+    title: Box<str>,
+    percent: Option<u8>,
+}
+
+/// The most tasks kept, so a server that never ends one doesn't fill the memory.
+const MAX_TASKS: usize = 64;
 
 impl Session {
     /// Starts the conversation, adding `initialize` to `out`.
@@ -102,6 +117,7 @@ impl Session {
             phase: Phase::Starting(BTreeMap::new()),
             unit: Unit::Utf16,
             opened: BTreeSet::new(),
+            tasks: Vec::new(),
         };
         session.check_invariants();
         session
@@ -109,6 +125,51 @@ impl Session {
 
     pub(super) fn is_closing(&self) -> bool {
         matches!(self.phase, Phase::Closing)
+    }
+
+    /// What the server is doing, the task it began first when it is at work on several.
+    pub(super) fn state(&self) -> ServerState {
+        if matches!(self.phase, Phase::Starting(_)) {
+            return ServerState::Starting;
+        }
+        self.tasks
+            .first()
+            .map_or(ServerState::Ready, |task| ServerState::Busy {
+                task: task.title.clone(),
+                percent: task.percent,
+            })
+    }
+
+    /// Takes in what a server says of a task it is at work on.
+    fn progress(&mut self, params: &Value) {
+        let Ok(params) = serde_json::from_value::<ProgressParams>(params.clone()) else {
+            return;
+        };
+        let ProgressParamsValue::WorkDone(progress) = params.value;
+        let known = self
+            .tasks
+            .iter()
+            .position(|task| task.token == params.token);
+        let capped = |percent: u32| percent.min(100).saturating_as::<u8>();
+        match (progress, known) {
+            (WorkDoneProgress::Begin(begin), None) if self.tasks.len() < MAX_TASKS => {
+                self.tasks.push(Task {
+                    token: params.token,
+                    title: begin.title.into(),
+                    percent: begin.percentage.map(capped),
+                });
+            }
+            // A report that doesn't say how far leaves what was said before
+            (WorkDoneProgress::Report(report), Some(index)) => {
+                if let Some(percent) = report.percentage {
+                    self.tasks[index].percent = Some(capped(percent));
+                }
+            }
+            (WorkDoneProgress::End(_), Some(index)) => {
+                self.tasks.remove(index);
+            }
+            _ => {}
+        }
     }
 
     /// Tells the server what the document at `uri` holds now.
@@ -153,6 +214,10 @@ impl Session {
             }
             (None, Some(id)) => self.response(id, message, out).map(|()| None),
             (Some(PublishDiagnostics::METHOD), None) => Ok(self.diagnostics(&message["params"])),
+            (Some(Progress::METHOD), None) => {
+                self.progress(&message["params"]);
+                Ok(None)
+            }
             // Nothing else the server says unasked is used yet
             (_, None) => Ok(None),
         };
@@ -298,6 +363,7 @@ impl Session {
         if !cfg!(debug_assertions) {
             return;
         }
+        assert!(self.tasks.len() <= MAX_TASKS, "progress keeps no more");
         let Phase::Starting(held) = &self.phase else {
             return;
         };
@@ -580,6 +646,42 @@ mod tests {
         ] {
             assert!(session.receive(&message, &mut out).unwrap().is_none());
         }
+    }
+
+    fn progress(token: &str, value: &Value) -> Value {
+        json!({"method": "$/progress", "params": {"token": token, "value": value}})
+    }
+
+    #[test]
+    fn the_state_follows_the_start_and_the_first_task_that_runs() {
+        let (mut session, mut out) = started(Value::Null);
+        assert_eq!(session.state(), ServerState::Starting);
+        ready(&mut session, &mut out);
+        assert_eq!(session.state(), ServerState::Ready);
+        let busy = |task: &str, percent| ServerState::Busy {
+            task: task.into(),
+            percent,
+        };
+        let mut said = |token, value| {
+            session.receive(&progress(token, &value), &mut out).unwrap();
+            session.state()
+        };
+
+        let begin = json!({"kind": "begin", "title": "indexing"});
+        assert_eq!(said("a", begin), busy("indexing", None));
+        let second = json!({"kind": "begin", "title": "checking", "percentage": 5});
+        assert_eq!(said("b", second), busy("indexing", None), "the first");
+        let report = json!({"kind": "report", "percentage": 200});
+        assert_eq!(said("a", report), busy("indexing", Some(100)));
+        let quiet = json!({"kind": "report"});
+        assert_eq!(said("a", quiet), busy("indexing", Some(100)), "kept");
+        assert_eq!(said("a", json!({"kind": "end"})), busy("checking", Some(5)));
+        assert_eq!(said("b", json!({"kind": "end"})), ServerState::Ready);
+        assert_eq!(
+            said("c", json!({"kind": "end"})),
+            ServerState::Ready,
+            "never begun"
+        );
     }
 
     #[test]

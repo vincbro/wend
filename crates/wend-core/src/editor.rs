@@ -1,4 +1,4 @@
-use std::{path::Path, vec::Drain};
+use std::{collections::BTreeMap, path::Path, vec::Drain};
 
 use crate::{
     FilePath,
@@ -11,6 +11,7 @@ use crate::{
     overlay::Overlays,
     places::Places,
     scratch::Scratch,
+    server::{ServerKey, ServerState},
     syntax::Loader,
 };
 
@@ -42,6 +43,8 @@ pub struct Editor {
     scratch: Scratch,
     /// What the language servers find wrong, in the files that are open and the ones that aren't.
     diagnostics: diagnostics::Store,
+    /// What the frontend last said of each language server.
+    servers: BTreeMap<ServerKey, ServerState>,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
@@ -77,6 +80,7 @@ impl Editor {
             scratch,
             diagnostics: diagnostics::Store::default(),
             marked: None,
+            servers: BTreeMap::new(),
             status_bar: StatusBar::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
@@ -282,6 +286,7 @@ impl Editor {
                 self.outputs.extend(self.overlays.shell_print(id, &text));
             }
             Input::ShellExit { id, status } => self.overlays.shell_exited(id, status),
+            Input::Server { key, state } => self.take_server(&key, state)?,
             Input::Diagnostics {
                 path,
                 server,
@@ -317,6 +322,32 @@ impl Editor {
         if let Some(buffer) = buffer {
             self.diagnostics.place(path, buffer.rope());
         }
+    }
+
+    /// Keeps what the server `key` is doing. One that no longer runs takes what it found wrong
+    /// with it, and one that failed is an error.
+    fn take_server(&mut self, key: &ServerKey, state: ServerState) -> Result<()> {
+        let error = match &state {
+            ServerState::Failed { reason } => Some(Error::Server {
+                name: key.name.clone(),
+                reason: reason.clone(),
+            }),
+            _ => None,
+        };
+        let is_running = state.is_running();
+        self.servers.insert(key.clone(), state);
+        if !is_running {
+            let servers = &self.servers;
+            self.diagnostics
+                .drop_server(&key.name, |path| was_of(servers, key, path));
+        }
+        error.map_or(Ok(()), Err)
+    }
+
+    /// What each language server is doing.
+    #[must_use]
+    pub fn servers(&self) -> &BTreeMap<ServerKey, ServerState> {
+        &self.servers
     }
 
     /// What the language servers last said is wrong with the files.
@@ -501,6 +532,19 @@ impl Editor {
 
 #[cfg(test)]
 mod fuzz;
+
+/// Whether what the server `key` said of the file at `path` is nobody else's: a file under the
+/// root of a server of the same name that runs deeper is that one's.
+fn was_of(servers: &BTreeMap<ServerKey, ServerState>, key: &ServerKey, path: &FilePath) -> bool {
+    let path = path.as_path();
+    let is_deeper = |(other, state): (&ServerKey, &ServerState)| {
+        state.is_running()
+            && other.name == key.name
+            && other.root.starts_with(&key.root)
+            && path.starts_with(&other.root)
+    };
+    path.starts_with(&key.root) && !servers.iter().any(is_deeper)
+}
 
 #[cfg(test)]
 mod tests {
@@ -934,6 +978,41 @@ mod tests {
         );
         assert_eq!(marked(diagnostics_of(&other, None, 1)), None, "not shown");
         assert_eq!(marked(diagnostics_of(&path, None, 0)), Some(0), "cleared");
+    }
+
+    #[test]
+    fn a_server_that_stops_running_takes_what_it_found_with_it() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let [outer, inner] =
+            ["/p/a", "/p/sub/b"].map(|path| FilePath::new(Path::new(path)).unwrap());
+        let server = |root: &str, state| Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new(root).into(),
+            },
+            state,
+        };
+        editor.apply(server("/p", ServerState::Ready));
+        editor.apply(server("/p/sub", ServerState::Ready));
+        editor.apply(diagnostics_of(&outer, None, 1));
+        editor.apply(diagnostics_of(&inner, None, 1));
+
+        let failed = ServerState::Failed {
+            reason: "it exited".into(),
+        };
+        editor.apply(server("/p", failed));
+
+        assert_eq!(editor.diagnostics().reports(&outer), [], "its file");
+        assert_eq!(
+            editor.diagnostics().total().errors,
+            1,
+            "the deeper server still runs"
+        );
+        assert_eq!(editor.message(), Some("language server ra: it exited"));
+        assert_eq!(editor.servers().len(), 2, "the failed one is still listed");
+
+        editor.apply(server("/p/sub", ServerState::Untrusted));
+        assert_eq!(editor.diagnostics().total().errors, 0);
     }
 
     #[test]

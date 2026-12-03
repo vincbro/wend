@@ -67,6 +67,7 @@ fn manager(input: mpsc::Sender<Input>) -> (Manager, mpsc::Receiver<Message>) {
         servers: Vec::new(),
         trust: Trust::default(),
         documents: BTreeMap::new(),
+        told: BTreeMap::new(),
     };
     (manager, waiting)
 }
@@ -128,7 +129,19 @@ proptest! {
             .iter()
             .filter(|slot| slot.running.is_none() && !slot.revoked)
             .count();
-        prop_assert_eq!(answers.try_iter().count(), failed, "each failure is said once");
+        let said = answers
+            .try_iter()
+            .filter(|input| {
+                matches!(
+                    input,
+                    Input::Server {
+                        state: ServerState::Failed { .. },
+                        ..
+                    }
+                )
+            })
+            .count();
+        prop_assert_eq!(said, failed, "each failure is said once");
         drop(fs::remove_dir_all(folder));
     }
 }

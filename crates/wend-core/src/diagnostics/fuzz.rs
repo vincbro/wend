@@ -18,6 +18,10 @@ enum Call {
     Forget {
         file: usize,
     },
+    DropServer {
+        server: usize,
+        file: usize,
+    },
     /// Edits the text of the file, which opens it, and has the store follow.
     Edit {
         file: usize,
@@ -41,6 +45,8 @@ fn call() -> impl Strategy<Value = Call> {
         4 => (0..FILES.len(), 0..SERVERS.len(), collection::vec(severity, 0..4))
             .prop_map(|(file, server, severities)| Call::Replace { file, server, severities }),
         1 => (0..FILES.len()).prop_map(|file| Call::Forget { file }),
+        1 => (0..SERVERS.len(), 0..FILES.len())
+            .prop_map(|(server, file)| Call::DropServer { server, file }),
         4 => (0..FILES.len(), any::<usize>(), 0..6usize, text_box_fuzz::text())
             .prop_map(|(file, at, len, text)| Call::Edit { file, at, len, text }),
     ]
@@ -105,6 +111,11 @@ proptest! {
                 Call::Forget { file: at } => {
                     store.forget(&file(at));
                     model.retain(|key, _| key.0 != at);
+                }
+                Call::DropServer { server, file: of } => {
+                    let gone = file(of);
+                    store.drop_server(SERVERS[server], |path| *path == gone);
+                    model.remove(&(of, server));
                 }
                 Call::Edit { file: at, at: from, len, text } => {
                     let buffer = buffers[at].get_or_insert_with(|| {
