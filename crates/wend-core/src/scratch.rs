@@ -110,6 +110,15 @@ impl Scratch {
         self.check_invariants();
     }
 
+    /// The line the head is on and the grapheme of it, both counted from 1.
+    #[must_use]
+    pub(crate) fn cursor_line_column(&self) -> (usize, usize) {
+        (
+            self.text_box.head_line() + 1,
+            self.text_box.head_column() + 1,
+        )
+    }
+
     /// Puts the cursor on `line`, counted from 1, see `TextBox::go_to_line`.
     pub fn go_to_line(&mut self, line: usize) {
         self.text_box.go_to_line(line);

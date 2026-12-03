@@ -210,6 +210,12 @@ pub(crate) struct Theme {
     pub(crate) current_line_number: Rule,
     pub(crate) marker: Rule,
     pub(crate) border: Rule,
+    /// The status bar, which its messages go over.
+    pub(crate) status: Rule,
+    /// The block that names the mode, over `status`, and likewise for the other modes.
+    pub(crate) status_normal: Rule,
+    pub(crate) status_select: Rule,
+    pub(crate) status_insert: Rule,
     pub(crate) error: Rule,
     pub(crate) info: Rule,
     pub(crate) warning: Rule,
@@ -310,9 +316,13 @@ impl Theme {
             Content::CurrentLineNumber => self.current_line_number,
             Content::Marker => self.marker,
             Content::Border => self.border,
-            Content::Error => self.error,
-            Content::Info => self.info,
-            Content::Warning => self.warning,
+            Content::Status => self.status,
+            Content::StatusNormal => self.status.over(self.status_normal),
+            Content::StatusSelect => self.status.over(self.status_select),
+            Content::StatusInsert => self.status.over(self.status_insert),
+            Content::Error => self.status.over(self.error),
+            Content::Info => self.status.over(self.info),
+            Content::Warning => self.status.over(self.warning),
         }
     }
 
@@ -578,6 +588,30 @@ mod tests {
     }
 
     #[test]
+    fn every_built_in_theme_draws_the_status_bar_apart_from_the_text_and_its_modes() {
+        for name in built_in_names() {
+            let theme = Theme::built_in(name).unwrap();
+            let drawn = |content| {
+                theme.resolve(CellStyle {
+                    content,
+                    ..CellStyle::default()
+                })
+            };
+            let block = |content| drawn(content).background;
+            let row = drawn(Content::Status).background;
+
+            assert_ne!(row, drawn(Content::Plain).background, "{name}: the text");
+            let normal = block(Content::StatusNormal);
+            let select = block(Content::StatusSelect);
+            let insert = block(Content::StatusInsert);
+            assert_ne!(normal, row, "{name}: normal");
+            assert_ne!(normal, insert, "{name}: insert");
+            assert_ne!(normal, select, "{name}: select");
+            assert_ne!(select, insert, "{name}: both");
+        }
+    }
+
+    #[test]
     fn every_built_in_theme_draws_an_info_message_apart_from_plain_text_and_an_error() {
         for name in built_in_names() {
             let theme = Theme::built_in(name).unwrap();
@@ -724,7 +758,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 38, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 42, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),

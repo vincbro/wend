@@ -1,4 +1,7 @@
-use std::path::{Component, Path, PathBuf};
+use std::{
+    fmt::Write,
+    path::{Component, Path, PathBuf},
+};
 
 /// Where the editor stands in the file system, which only the frontend can say: the root the
 /// user works in and their home. With them the editor reads the paths the user
@@ -67,25 +70,30 @@ impl Places {
     /// is `.`.
     #[must_use]
     pub fn shown(&self, path: &Path) -> String {
-        if let Ok(inside) = path.strip_prefix(&self.root) {
-            return if inside.as_os_str().is_empty() {
-                ".".to_owned()
-            } else {
-                inside.display().to_string()
-            };
-        }
-        if let Some(inside) = self
+        let mut out = String::new();
+        self.write_shown(path, &mut out);
+        out
+    }
+
+    /// Replaces the contents of `out` with what `shown` says of `path`.
+    pub fn write_shown(&self, path: &Path, out: &mut String) {
+        out.clear();
+        let in_root = path.strip_prefix(&self.root).ok();
+        let in_home = self
             .home
             .as_deref()
-            .and_then(|home| path.strip_prefix(home).ok())
-        {
-            return if inside.as_os_str().is_empty() {
-                "~".to_owned()
-            } else {
-                format!("~/{}", inside.display())
-            };
+            .and_then(|home| path.strip_prefix(home).ok());
+        let (prefix, rest) = match (in_root, in_home) {
+            (Some(inside), _) if inside.as_os_str().is_empty() => (".", None),
+            (Some(inside), _) => ("", Some(inside)),
+            (None, Some(inside)) if inside.as_os_str().is_empty() => ("~", None),
+            (None, Some(inside)) => ("~/", Some(inside)),
+            (None, None) => ("", Some(path)),
+        };
+        out.push_str(prefix);
+        if let Some(rest) = rest {
+            write!(out, "{}", rest.display()).expect("writing to a string can't fail");
         }
-        path.display().to_string()
     }
 }
 

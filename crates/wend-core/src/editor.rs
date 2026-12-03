@@ -12,13 +12,13 @@ use crate::{
     places::Places,
     scratch::Scratch,
     server::{ServerKey, ServerState},
-    syntax::Loader,
+    syntax::{LanguageTag, Loader},
 };
 
 mod frame_pool;
 use frame_pool::FramePool;
 mod status_bar;
-use status_bar::{MessageKind, StatusBar};
+use status_bar::{Facts, MessageKind, StatusBar};
 mod error;
 mod route;
 mod workspace;
@@ -48,6 +48,8 @@ pub struct Editor {
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
+    /// The name of the file shown as the status bar says it, kept so that its memory is reused.
+    shown_name: String,
     /// The window floating over the editor, which gets the keys while it is open.
     overlays: Overlays,
     /// What the editor follows, kept for the text boxes of the windows it opens.
@@ -82,6 +84,7 @@ impl Editor {
             marked: None,
             servers: BTreeMap::new(),
             status_bar: StatusBar::new(),
+            shown_name: String::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
             places: Places::default(),
@@ -161,6 +164,7 @@ impl Editor {
     fn draw_if_stale(&mut self) {
         // Before asking what is dirty, since new marks make the scratch so
         self.mark_diagnostics();
+        self.update_status_bar();
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
@@ -195,6 +199,28 @@ impl Editor {
         );
         // Checked whether or not the inputs worked, a failure leaves the editor consistent too
         self.check_invariants();
+    }
+
+    /// Gives the status bar the facts of the document shown, which makes it dirty when one of
+    /// them changed.
+    fn update_status_bar(&mut self) {
+        if let Some(name) = self.workspace.shown_name() {
+            self.places.write_shown(name, &mut self.shown_name);
+        } else {
+            self.shown_name.clear();
+            self.shown_name.push_str("[scratch]");
+        }
+        let buffer = self.scratch.buffer();
+        let (line, column) = self.scratch.cursor_line_column();
+        self.status_bar.update(Facts {
+            mode: self.scratch.mode(),
+            name: &self.shown_name,
+            is_unsaved: buffer.is_dirty(),
+            language: buffer.language().map(LanguageTag::as_str),
+            line,
+            column,
+            lines: buffer.rope().line_len().max(1),
+        });
     }
 
     /// In a debug build, draws the frame that is about to be skipped and checks it is the one
@@ -459,12 +485,7 @@ impl Editor {
         let bounds = Rect::new(0, 0, self.area);
         let mut canvas = Canvas::root(frame);
         // The status bar docks first, so the scratch gets the rows that are left
-        let mode = match self.scratch.mode() {
-            Mode::Normal => "nor",
-            Mode::Select => "sel",
-            Mode::Insert => "ins",
-        };
-        self.status_bar.update(mode);
+        self.update_status_bar();
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
         // A float is placed in the whole frame, so it doesn't matter what is free

@@ -394,6 +394,16 @@ impl TextBox {
             .to_owned()
     }
 
+    /// How many graphemes of its line are before the head. Walks the line from its start, so
+    /// this costs as much as the column.
+    #[must_use]
+    pub(crate) fn head_column(&self) -> usize {
+        let rope = self.buffer.rope();
+        let head = self.selection.head();
+        let start = rope.byte_of_line(rope.line_of_byte(head));
+        rope.byte_slice(start..head).graphemes().count()
+    }
+
     #[must_use]
     pub(crate) fn head_line(&self) -> usize {
         let rope = self.buffer.rope();

@@ -240,7 +240,10 @@ mod tests {
             .iter()
             .map(|cell| cell.grapheme.as_str_sanitize())
             .collect();
-        assert_eq!(last.trim_end(), "nor", "the mode, under the scratch");
+        assert!(
+            last.starts_with(" NOR "),
+            "the mode, under the scratch: {last}"
+        );
         assert_eq!(
             row_text(&frame, 2),
             "",
@@ -1038,7 +1041,10 @@ mod tests {
             Some(""),
             "the command line floats over the editor, empty"
         );
-        assert_eq!(bottom_row(&frame), "nor", "and leaves the status bar alone");
+        assert!(
+            bottom_row(&frame).starts_with(" NOR "),
+            "and leaves the status bar alone"
+        );
 
         let frame = press(&mut editor, "left\n");
         assert_eq!(typed_command(&frame), None, "the command line is gone");
@@ -1071,7 +1077,10 @@ mod tests {
 
         assert_eq!(bottom_row(&frame), "unknown action `xyz`");
         let frame = press(&mut editor, "l");
-        assert_eq!(bottom_row(&frame), "nor", "the next key clears it");
+        assert!(
+            bottom_row(&frame).starts_with(" NOR "),
+            "the next key clears it"
+        );
     }
 
     #[test]
@@ -1123,7 +1132,10 @@ mod tests {
             &mut editor,
             Input::Key(Key::new(KeyCode::Char('l'))),
         ));
-        assert_eq!(bottom_row(&frame), "nor", "the next key clears it");
+        assert!(
+            bottom_row(&frame).starts_with(" NOR "),
+            "the next key clears it"
+        );
 
         let frame = press(&mut editor, ":w\n");
         assert_eq!(

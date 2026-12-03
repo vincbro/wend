@@ -1734,6 +1734,7 @@ dependencies = [
  "thiserror",
  "toml_edit",
  "tree-sitter",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

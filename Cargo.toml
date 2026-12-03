@@ -28,6 +28,7 @@ serde_json = { version = "1.0.154" }
 thiserror = { version = "2.0.21" }
 toml_edit = { version = "0.25.19", features = ["serde"] }
 tree-sitter = { version = "0.27.1", features = ["wasm"] }
+unicode-segmentation = { version = "1.12.0" }
 unicode-width = { version = "0.2.2" }
 wend-core = { path = "crates/wend-core", version = "=0.0.1" }
 

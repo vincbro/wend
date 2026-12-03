@@ -31,6 +31,13 @@ pub enum Content {
     Marker,
     /// The lines around a floating pane.
     Border,
+    /// The status bar, apart from its mode.
+    Status,
+    /// The block of the status bar that names normal mode, and likewise for the others. They are
+    /// variants of their own, since one that held a `Mode` would make every cell bigger.
+    StatusNormal,
+    StatusSelect,
+    StatusInsert,
     /// A message that says something went wrong.
     Error,
     /// A message that says something went as the user asked.

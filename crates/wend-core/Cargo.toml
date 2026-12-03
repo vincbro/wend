@@ -21,6 +21,7 @@ serde.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 tree-sitter.workspace = true
+unicode-segmentation.workspace = true
 unicode-width.workspace = true
 
 [dev-dependencies]

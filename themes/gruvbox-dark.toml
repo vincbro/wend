@@ -60,6 +60,33 @@ foreground = "#fabd2f"
 [border]
 foreground = "#7c6f64"
 
+# The status bar, the row under the text. Give it a background a little apart from `plain`.
+# Example: foreground = "#c9c7cd", background = "#242425".
+[status]
+foreground = "#ebdbb2"
+background = "#353535"
+
+# The block that names the mode in normal mode, over `status`.
+# Example: background = "#57575f", modifiers = ["bold"].
+[status_normal]
+background = "#665c54"
+foreground = "#ebdbb2"
+modifiers = ["bold"]
+
+# The block that names the mode in select mode, over `status`.
+# Example: background = "#aca1cf", foreground = "#161617".
+[status_select]
+background = "#d3869b"
+foreground = "#282828"
+modifiers = ["bold"]
+
+# The block that names the mode in insert mode, over `status`.
+# Example: background = "#90b99f", foreground = "#161617".
+[status_insert]
+background = "#b8bb26"
+foreground = "#282828"
+modifiers = ["bold"]
+
 # A message that says something went wrong, in the status bar.
 # Example: foreground = "#ea83a5", modifiers = ["bold"].
 [error]
