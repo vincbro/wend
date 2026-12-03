@@ -1,7 +1,9 @@
 use std::{path::Path, vec::Drain};
 
 use crate::{
+    FilePath,
     config::Config,
+    diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
     input::{Failure, Input, Mode, action::Action},
     layout::{Canvas, Element},
@@ -38,6 +40,8 @@ pub struct Editor {
     area: Area,
     workspace: Workspace,
     scratch: Scratch,
+    /// What the language servers find wrong, in the files that are open and the ones that aren't.
+    diagnostics: diagnostics::Store,
     status_bar: StatusBar,
     /// The window floating over the editor, which gets the keys while it is open.
     overlays: Overlays,
@@ -69,6 +73,7 @@ impl Editor {
             area,
             workspace: Workspace::new(loader),
             scratch,
+            diagnostics: diagnostics::Store::default(),
             status_bar: StatusBar::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
@@ -220,7 +225,12 @@ impl Editor {
                     .saved(&mut self.scratch, file, from.as_ref(), rope);
             }
             Input::Renamed { from, to } => {
+                let is_moved = from != to;
                 self.workspace.rename(&from, to, &mut self.outputs)?;
+                // The server is told of the new path, and says anew what is wrong with it
+                if is_moved {
+                    self.diagnostics.forget(&from);
+                }
             }
             Input::Drawn(frame) => self.frame_pool.place(frame),
             Input::Language {
@@ -249,10 +259,40 @@ impl Editor {
                 self.outputs.extend(self.overlays.shell_print(id, &text));
             }
             Input::ShellExit { id, status } => self.overlays.shell_exited(id, status),
-            // Nothing keeps them yet
-            Input::Diagnostics { .. } => {}
+            Input::Diagnostics {
+                path,
+                server,
+                version,
+                unit,
+                items,
+            } => self.take_diagnostics(&path, server, version, unit, items),
         }
         Ok(())
+    }
+
+    /// Keeps what `server` says of the file at `path`, unless it looked at an older version of
+    /// the text than the open document has, since a newer list is then on its way.
+    fn take_diagnostics(
+        &mut self,
+        path: &FilePath,
+        server: Box<str>,
+        version: Option<u64>,
+        unit: Unit,
+        items: Box<[Diagnostic]>,
+    ) {
+        let current = self.workspace.version_of(&self.scratch, path);
+        if let (Some(said), Some(current)) = (version, current)
+            && said < current
+        {
+            return;
+        }
+        self.diagnostics.replace(path, server, unit, items);
+    }
+
+    /// What the language servers last said is wrong with the files.
+    #[must_use]
+    pub fn diagnostics(&self) -> &diagnostics::Store {
+        &self.diagnostics
     }
 
     /// Says `error` in the status bar and undoes what it leaves half done. It is the only place
@@ -419,6 +459,7 @@ impl Editor {
         self.scratch.check_invariants();
         self.overlays.check_invariants();
         self.workspace.check_invariants();
+        self.diagnostics.check_invariants();
 
         assert_eq!(
             self.scratch.rect(),
@@ -439,6 +480,7 @@ mod tests {
     use crate::{
         FilePath,
         config::Actions,
+        diagnostics::{Position, Severity},
         input::{
             action::{Action, EditorAction, TextBoxAction},
             key::{Key, KeyCode},
@@ -691,6 +733,68 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 24), &config).unwrap();
         press(&mut editor, "q");
         assert!(quit_was_asked(&mut editor), "a config binds it");
+    }
+
+    fn diagnostics_of(path: &FilePath, version: Option<u64>, found: usize) -> Input {
+        let at = Position { line: 0, column: 0 };
+        let diagnostic = Diagnostic {
+            start: at,
+            end: at,
+            severity: Severity::Error,
+            message: "m".into(),
+            source: None,
+            code: None,
+        };
+        Input::Diagnostics {
+            path: path.clone(),
+            server: "ra".into(),
+            version,
+            unit: Unit::Utf8,
+            items: vec![diagnostic; found].into(),
+        }
+    }
+
+    #[test]
+    fn diagnostics_of_an_older_text_are_dropped_and_of_a_closed_file_kept() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let open = FilePath::new(Path::new("/a.txt")).unwrap();
+        let closed = FilePath::new(Path::new("/b.txt")).unwrap();
+        let file = |bytes: &[u8]| Input::File {
+            path: open.clone(),
+            name: open.as_path().into(),
+            bytes: bytes.into(),
+            line: None,
+        };
+        editor.apply(file(b"one"));
+        editor.apply(file(b"two"));
+        let version = editor.workspace.version_of(&editor.scratch, &open).unwrap();
+        assert!(version > 0, "the text changed");
+
+        editor.apply(diagnostics_of(&open, Some(version), 1));
+        editor.apply(diagnostics_of(&open, Some(version - 1), 3));
+        assert_eq!(editor.diagnostics().total().errors, 1, "the older list");
+        editor.apply(diagnostics_of(&open, None, 2));
+        editor.apply(diagnostics_of(&closed, Some(0), 1));
+        assert_eq!(editor.diagnostics().total().errors, 3);
+    }
+
+    #[test]
+    fn a_renamed_file_loses_what_was_said_of_the_old_path() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let from = FilePath::new(Path::new("/a.txt")).unwrap();
+        let to = FilePath::new(Path::new("/b.txt")).unwrap();
+        editor.apply(diagnostics_of(&from, None, 1));
+
+        editor.apply(Input::Renamed {
+            from: from.clone(),
+            to: from.clone(),
+        });
+        assert_eq!(editor.diagnostics().total().errors, 1, "it didn't move");
+        editor.apply(Input::Renamed {
+            from: from.clone(),
+            to,
+        });
+        assert_eq!(editor.diagnostics().reports(&from), []);
     }
 
     #[test]

@@ -11,6 +11,7 @@ use crate::{
     FilePath,
     buffer::Changes,
     config::{Config, LanguageSettings},
+    diagnostics::{Diagnostic, Position, Severity, Unit},
     frame::{Area, Frame},
     input::{
         Failure, GrammarFiles, Input,
@@ -36,6 +37,11 @@ enum Call {
     Renamed {
         from: usize,
         to: usize,
+    },
+    Diagnostics {
+        path: usize,
+        version: Option<u64>,
+        found: usize,
     },
     Key(Key),
     Action(Action),
@@ -126,6 +132,8 @@ fn call() -> impl Strategy<Value = Call> {
             .prop_map(|(path, from, text)| Call::Saved { path, from, text }),
         1 => (0..PATHS.len(), 0..PATHS.len())
             .prop_map(|(from, to)| Call::Renamed { from, to }),
+        2 => (0..PATHS.len(), prop::option::of(0..4u64), 0..3usize)
+            .prop_map(|(path, version, found)| Call::Diagnostics { path, version, found }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
         1 => (
@@ -150,6 +158,26 @@ fn call() -> impl Strategy<Value = Call> {
 
 fn fuzz_path(index: usize) -> FilePath {
     FilePath::new(&Path::new("/").join(PATHS[index])).unwrap()
+}
+
+/// A list of `found` warnings from a server for the file at `path`.
+fn diagnostics(path: usize, version: Option<u64>, found: usize) -> Input {
+    let at = Position { line: 0, column: 0 };
+    let diagnostic = Diagnostic {
+        start: at,
+        end: at,
+        severity: Severity::Warning,
+        message: "m".into(),
+        source: None,
+        code: None,
+    };
+    Input::Diagnostics {
+        path: fuzz_path(path),
+        server: "ra".into(),
+        version,
+        unit: Unit::Utf16,
+        items: vec![diagnostic; found].into(),
+    }
 }
 
 /// What the frontend was last told of a document, which is all a language server would know.
@@ -218,6 +246,11 @@ impl Frontend {
                 from: fuzz_path(from),
                 to: fuzz_path(to),
             },
+            Call::Diagnostics {
+                path,
+                version,
+                found,
+            } => diagnostics(path, version, found),
             Call::Drawn(index) => {
                 if self.held.is_empty() {
                     return None;

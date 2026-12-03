@@ -2008,3 +2008,46 @@ mod frames {
         assert!(drawn(&typed), "the mode changed");
     }
 }
+
+#[cfg(test)]
+mod diagnostics {
+    use wend_core::diagnostics::{Diagnostic, Position, Severity, Unit};
+
+    use super::*;
+
+    #[test]
+    fn what_a_server_finds_is_kept_until_it_says_otherwise() {
+        let mut editor = editor("text", 20, 4);
+        let path = file_path("a.txt");
+        let found = |items: Box<[Diagnostic]>| Input::Diagnostics {
+            path: path.clone(),
+            server: "fake".into(),
+            version: None,
+            unit: Unit::Utf16,
+            items,
+        };
+        let diagnostic = Diagnostic {
+            start: Position { line: 0, column: 1 },
+            end: Position { line: 0, column: 3 },
+            severity: Severity::Warning,
+            message: "m".into(),
+            source: None,
+            code: None,
+        };
+
+        exchange(&mut editor, found(Box::new([diagnostic.clone()])));
+
+        let reports = editor.diagnostics().reports(&path);
+        assert_eq!(reports.len(), 1, "one server has said something");
+        assert_eq!(
+            reports[0].ranges(),
+            [diagnostic.start..diagnostic.end],
+            "as the server gave it"
+        );
+        assert_eq!(editor.diagnostics().total().warnings, 1);
+
+        exchange(&mut editor, found(Box::default()));
+        assert_eq!(editor.diagnostics().reports(&path), [], "cleared");
+        assert_eq!(editor.diagnostics().total().warnings, 0);
+    }
+}

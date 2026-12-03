@@ -126,6 +126,15 @@ impl Workspace {
             .position(|document| document.path() == Some(path))
     }
 
+    /// The version of the text of the open document of `path`, none when there is none.
+    pub(super) fn version_of(&self, scratch: &Scratch, path: &FilePath) -> Option<u64> {
+        if self.shown_path() == Some(path) {
+            return Some(scratch.buffer().version());
+        }
+        let index = self.hidden_index(path)?;
+        Some(self.documents[index].buffer().version())
+    }
+
     fn is_open(&self, path: &FilePath) -> bool {
         self.shown_path() == Some(path) || self.hidden_index(path).is_some()
     }
