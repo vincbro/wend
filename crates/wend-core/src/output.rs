@@ -68,8 +68,8 @@ pub enum Output {
         kind: SearchKind,
         query: Box<str>,
     },
-    /// Asks the frontend to run `command` with the shell and send what it prints as
-    /// `Input::ShellOutput` carrying the same `id`, then `Input::ShellExit`. It sends at most
+    /// Asks the frontend to run `command` with the shell and send what it prints, and
+    /// then how it ended, as `Input::Shell` carrying the same `id`. It sends at most
     /// `SHELL_OUTPUT_LIMIT` bytes, and stops the command after them.
     Shell {
         id: u64,

@@ -170,7 +170,7 @@ mod tests {
         editor::MessageKind,
         frame::Area,
         input::{
-            Failure, Input, Mode,
+            Failure, Input, Mode, ShellEvent,
             action::{Scope, SearchKind, TextBoxAction},
             key::KeyCode,
         },
@@ -424,9 +424,9 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.perform(&shell("yes"));
         let id = commands(&mut editor)[0].0;
-        editor.apply(Input::ShellOutput {
+        editor.apply(Input::Shell {
             id,
-            text: "y\n".into(),
+            event: ShellEvent::Output("y\n".into()),
         });
 
         press(&mut editor, KeyCode::Esc);
@@ -441,13 +441,13 @@ mod tests {
         editor.perform(&shell("ls"));
         let id = commands(&mut editor)[0].0;
 
-        editor.apply(Input::ShellOutput {
+        editor.apply(Input::Shell {
             id,
-            text: "a\n".into(),
+            event: ShellEvent::Output("a\n".into()),
         });
-        editor.apply(Input::ShellExit {
+        editor.apply(Input::Shell {
             id,
-            status: Some(1),
+            event: ShellEvent::Exit(Some(1)),
         });
 
         assert!(

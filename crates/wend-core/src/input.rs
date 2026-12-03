@@ -44,6 +44,16 @@ pub struct OverlayFiles {
     pub on: Box<[Box<str>]>,
 }
 
+/// What a running command did.
+#[derive(Debug, Clone)]
+pub enum ShellEvent {
+    /// The next text it printed, on its output and its error output together, in the order it
+    /// came.
+    Output(Box<str>),
+    /// It ended. The status is none for a command a signal stopped.
+    Exit(Option<i32>),
+}
+
 /// Everything that reaches the editor from outside: user actions, the terminal and files.
 #[derive(Debug, Clone)]
 pub enum Input {
@@ -110,16 +120,10 @@ pub enum Input {
         id: u64,
         text: Box<str>,
     },
-    /// The next text command `id`, from `Output::Shell`, printed, on its output and its error
-    /// output together, in the order it came.
-    ShellOutput {
+    /// What happened to command `id`, from `Output::Shell`.
+    Shell {
         id: u64,
-        text: Box<str>,
-    },
-    /// The command `id` ended. The status is none for a command a signal stopped.
-    ShellExit {
-        id: u64,
-        status: Option<i32>,
+        event: ShellEvent,
     },
     /// What the language server `key` is doing now.
     Server {

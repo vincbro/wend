@@ -9,7 +9,7 @@ use wend_core::{
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
     input::{
-        Failure, GrammarFiles, Input, Mode, OverlayFiles,
+        Failure, GrammarFiles, Input, Mode, OverlayFiles, ShellEvent,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -2016,9 +2016,9 @@ mod frames {
         assert!(drawn(&first), "the first frame");
 
         for input in [
-            Input::ShellExit {
+            Input::Shell {
                 id: 9,
-                status: None,
+                event: ShellEvent::Exit(None),
             },
             Input::SearchResults {
                 id: 9,

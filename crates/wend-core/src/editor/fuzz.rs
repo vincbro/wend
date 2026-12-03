@@ -14,7 +14,7 @@ use crate::{
     diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
     frame::{Area, Frame},
     input::{
-        Failure, GrammarFiles, Input,
+        Failure, GrammarFiles, Input, ShellEvent,
         action::{Action, EditorAction, ScratchAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -343,11 +343,14 @@ impl Frontend {
                 id,
                 text: text.into(),
             },
-            Call::ShellOutput { id, text } => Input::ShellOutput {
+            Call::ShellOutput { id, text } => Input::Shell {
                 id,
-                text: text.into(),
+                event: ShellEvent::Output(text.into()),
             },
-            Call::ShellExit { id, status } => Input::ShellExit { id, status },
+            Call::ShellExit { id, status } => Input::Shell {
+                id,
+                event: ShellEvent::Exit(status),
+            },
             Call::Config {
                 tab_width,
                 margin,

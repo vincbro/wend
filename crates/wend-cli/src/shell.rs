@@ -14,13 +14,13 @@ use std::{
 };
 
 use wend_core::{
-    input::{Failure, Input},
+    input::{Failure, Input, ShellEvent},
     output::SHELL_OUTPUT_LIMIT,
 };
 
 use crate::process::{Job, kill_group};
 
-/// How many bytes are read from the command at once, and so the most one `Input::ShellOutput`
+/// How many bytes are read from the command at once, and so the most one `ShellEvent::Output`
 /// carries.
 const READ_SIZE: usize = 64 * 1024;
 
@@ -101,9 +101,9 @@ fn run(job: &Job, id: u64, command: &str, input: &mpsc::Sender<Input>) {
         printed.decode(&bytes[..read], &mut text);
         let full = printed.limit(&mut text);
         if !text.is_empty() && !job.is_cancelled() {
-            let sent = input.send(Input::ShellOutput {
+            let sent = input.send(Input::Shell {
                 id,
-                text: text.as_str().into(),
+                event: ShellEvent::Output(text.as_str().into()),
             });
             if sent.is_err() {
                 kill_group(child.id());
@@ -121,7 +121,8 @@ fn run(job: &Job, id: u64, command: &str, input: &mpsc::Sender<Input>) {
         return;
     }
     let status = status.ok().and_then(|status| status.code());
-    drop(input.send(Input::ShellExit { id, status }));
+    let event = ShellEvent::Exit(status);
+    drop(input.send(Input::Shell { id, event }));
 }
 
 fn failed(input: &mpsc::Sender<Input>, id: u64, reason: &str) {
@@ -250,8 +251,14 @@ mod tests {
         let mut text = String::new();
         loop {
             match receiver.recv_timeout(Duration::from_secs(20)) {
-                Ok(Input::ShellOutput { text: next, .. }) => text.push_str(&next),
-                Ok(Input::ShellExit { status, .. }) => return (text, true, status),
+                Ok(Input::Shell {
+                    event: ShellEvent::Output(next),
+                    ..
+                }) => text.push_str(&next),
+                Ok(Input::Shell {
+                    event: ShellEvent::Exit(status),
+                    ..
+                }) => return (text, true, status),
                 Ok(other) => panic!("not shell input: {other:?}"),
                 Err(_) => return (text, false, None),
             }
@@ -303,7 +310,16 @@ mod tests {
         let mut shell = Shell::new(sender);
         shell.start(1, "echo started; sleep 30; echo late");
         let first = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(matches!(first, Input::ShellOutput { .. }), "{first:?}");
+        assert!(
+            matches!(
+                first,
+                Input::Shell {
+                    event: ShellEvent::Output(_),
+                    ..
+                }
+            ),
+            "{first:?}"
+        );
 
         shell.stop(1);
 

@@ -125,7 +125,7 @@ outside processes (grammars, LSP) comes last. Each step says why it sits where i
 - [ ] **6j. Cleaning up the inputs and outputs.** As few as there can be without cost, each with one job. Each of these is its own commit.
   - [x] **A failed save looks saved.** A plain `:w` marks the buffer clean before the write happens, so a write that fails leaves it looking saved. `Output::Write` and `Output::SaveAs` become one `Output::Save` that is always answered with `Input::Saved`, and the buffer is clean only then. It changes behavior, so it is apart from the rest.
   - [x] **One start.** `Input::Places` and `Input::AskTrust` become `Input::Start { places, is_trusted }`, and the editor asks about trust by itself. `:trust` still opens the question.
-  - [ ] **One input for a command.** `Input::ShellOutput` and `Input::ShellExit` become `Input::Shell { id, event }`.
+  - [x] **One input for a command.** `Input::ShellOutput` and `Input::ShellExit` become `Input::Shell { id, event }`.
   - [ ] **No unused changes.** `Output::Document` loses `changes`: the frontend sends the whole text, and a `Change` holds only lengths, so it couldn't make an incremental update. The editor's own ranges follow the buffer's changes and not this field.
   - Kept as they are: `Language` and `Grammar` (a file's language and the grammar of a block inside it), `Server` and `Diagnostics`, and `Renamed` and `Config`, which nothing sends until files are watched and the config is read again.
 - [ ] **7. Multi-file waypoints.** Jump between open files. No splits or tabs.

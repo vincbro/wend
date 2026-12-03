@@ -5,7 +5,7 @@ use crate::{
     config::Config,
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
-    input::{Failure, Input, Mode, action::Action},
+    input::{Failure, Input, Mode, ShellEvent, action::Action},
     layout::{Canvas, Element},
     output::Output,
     overlay::Overlays,
@@ -286,10 +286,12 @@ impl Editor {
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Failed(failure) => self.fail(&Error::Frontend(failure)),
             Input::SearchResults { id, text } => self.search_results(id, &text),
-            Input::ShellOutput { id, text } => {
-                self.outputs.extend(self.overlays.shell_print(id, &text));
-            }
-            Input::ShellExit { id, status } => self.overlays.shell_exited(id, status),
+            Input::Shell { id, event } => match event {
+                ShellEvent::Output(text) => {
+                    self.outputs.extend(self.overlays.shell_print(id, &text));
+                }
+                ShellEvent::Exit(status) => self.overlays.shell_exited(id, status),
+            },
             Input::Server { key, state } => self.take_server(&key, state)?,
             Input::Diagnostics {
                 path,
