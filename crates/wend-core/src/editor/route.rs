@@ -165,7 +165,6 @@ mod tests {
     use super::*;
     use crate::{
         FilePath,
-        buffer::Changes,
         config::Config,
         editor::MessageKind,
         frame::Area,
@@ -719,7 +718,7 @@ mod tests {
         assert!(
             outputs.iter().any(|output| matches!(
                 output,
-                Output::Document { path, changes: Changes::Replaced, .. }
+                Output::Document { path, .. }
                     if *path == file_path("b.txt")
             )),
             "a server is told of the new path as of a new document"

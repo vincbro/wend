@@ -1647,7 +1647,6 @@ mod documents {
     use std::path::Path;
 
     use wend_core::{
-        buffer::Changes,
         config::Config,
         editor::Editor,
         frame::Area,
@@ -1661,20 +1660,20 @@ mod documents {
 
     use super::{editor, exchange, file_path};
 
-    /// What the frontend was told of documents: the path, the version and what happened.
-    fn told(outputs: &[Output]) -> Vec<(String, u64, Changes)> {
+    /// What the frontend was told of documents: the path, the version and the text.
+    fn told(outputs: &[Output]) -> Vec<(String, u64, String)> {
         outputs
             .iter()
             .filter_map(|output| match output {
                 Output::Document {
                     path,
                     version,
-                    changes,
+                    rope,
                     ..
                 } => Some((
                     path.as_path().display().to_string(),
                     *version,
-                    changes.clone(),
+                    rope.to_string(),
                 )),
                 _ => None,
             })
@@ -1695,7 +1694,7 @@ mod documents {
     }
 
     #[test]
-    fn a_file_that_arrives_is_told_whole_once() {
+    fn a_file_that_arrives_is_told_once() {
         let mut editor = editor("abc", 20, 3);
         let outputs = exchange(&mut editor, Input::Resize(Area::new(20, 4)));
 
@@ -1707,32 +1706,22 @@ mod documents {
         let outputs = exchange(&mut editor, file("b.txt", "x"));
         assert_eq!(
             told(&outputs),
-            [("/b.txt".to_owned(), 0, Changes::Replaced)],
-            "the first time is the whole text"
+            [("/b.txt".to_owned(), 0, "x".to_owned())],
+            "with its whole text"
         );
     }
 
     #[test]
-    fn an_edit_is_told_with_its_version_and_what_changed() {
+    fn an_edit_is_told_with_its_version_and_the_new_text() {
         let mut editor = editor("abc", 20, 3);
         exchange(&mut editor, key('i'));
 
         let outputs = exchange(&mut editor, key('x'));
 
-        let [(path, version, changes)] = told(&outputs).try_into().unwrap();
-        assert_eq!(path, "/a.txt");
-        assert_eq!(version, 1, "one edit since the file was loaded");
-        assert!(
-            matches!(&changes, Changes::Edits(edits) if edits.len() == 1),
-            "the one edit, got {changes:?}"
-        );
-        let Changes::Edits(edits) = changes else {
-            unreachable!("matched above")
-        };
         assert_eq!(
-            edits[0].map_pos(0),
-            1,
-            "an insert of one byte at the start, which moves a position there past it"
+            told(&outputs),
+            [("/a.txt".to_owned(), 1, "xabc".to_owned())],
+            "one edit since the file was loaded"
         );
     }
 
@@ -1746,7 +1735,7 @@ mod documents {
         let told = told(&outputs);
         assert_eq!(told.len(), 1, "one document for the batch");
         assert_eq!(told[0].1, 3, "after the three edits");
-        assert!(matches!(&told[0].2, Changes::Edits(edits) if edits.len() == 3));
+        assert_eq!(told[0].2, "xyzabc");
         let document = outputs
             .iter()
             .position(|output| matches!(output, Output::Document { .. }))
@@ -1762,7 +1751,7 @@ mod documents {
     }
 
     #[test]
-    fn a_revert_says_the_text_was_replaced() {
+    fn a_revert_is_told_as_a_change() {
         let mut editor = editor("abc", 20, 3);
         exchange(&mut editor, key('i'));
         exchange(&mut editor, key('x'));
@@ -1770,9 +1759,11 @@ mod documents {
 
         let outputs = exchange(&mut editor, key('u'));
 
-        let [(_, version, changes)] = told(&outputs).try_into().unwrap();
-        assert_eq!(version, 2, "the revert is a change too");
-        assert_eq!(changes, Changes::Replaced);
+        assert_eq!(
+            told(&outputs),
+            [("/a.txt".to_owned(), 2, "abc".to_owned())],
+            "the revert is a change too"
+        );
     }
 
     #[test]
@@ -1829,13 +1820,9 @@ mod documents {
 
         let outputs = exchange(&mut editor, key('u'));
 
-        let text = outputs.iter().find_map(|output| match output {
-            Output::Document { rope, .. } => Some(rope.to_string()),
-            _ => None,
-        });
         assert_eq!(
-            text.as_deref(),
-            Some("abc"),
+            told(&outputs),
+            [("/a.txt".to_owned(), 2, "abc".to_owned())],
             "a revert still goes back to what is on disk"
         );
     }

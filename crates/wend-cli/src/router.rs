@@ -64,7 +64,6 @@ impl Router {
                 language,
                 version,
                 rope,
-                ..
             } => {
                 // A file of no language has no server
                 if let Some(language) = language {
@@ -95,8 +94,8 @@ mod tests {
     use std::{fs, iter, path::Path, time::Duration};
 
     use wend_core::{
-        FilePath, Rope, buffer::Changes, config::Config, frame::Area, input::action::SearchKind,
-        output::SaveTarget, server::ServerState, syntax::LanguageTag,
+        FilePath, Rope, config::Config, frame::Area, input::action::SearchKind, output::SaveTarget,
+        server::ServerState, syntax::LanguageTag,
     };
 
     use super::*;
@@ -224,7 +223,6 @@ mod tests {
             language: Some(LanguageTag::new("x")),
             version: 1,
             rope: Rope::from("x"),
-            changes: Changes::Replaced,
         };
         assert!(is_handed(&router.route(document).unwrap()));
         let trust = Output::Trust {

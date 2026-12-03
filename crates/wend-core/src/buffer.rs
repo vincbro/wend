@@ -180,7 +180,7 @@ impl Buffer {
             self.is_replaced = false;
             Changes::Replaced
         } else {
-            // The list goes to another thread, so it can't be lent and keeps no memory here
+            // The caller takes the list, so no memory of it is kept here
             Changes::Edits(mem::take(&mut self.changes).into_boxed_slice())
         };
         self.check_invariants();

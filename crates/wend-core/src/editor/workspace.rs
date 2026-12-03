@@ -10,7 +10,7 @@ use crop::Rope;
 use super::{Error, Result};
 use crate::{
     FilePath,
-    buffer::{Buffer, Changes},
+    buffer::Buffer,
     config::{LanguageSettings, Languages},
     diagnostics::Store,
     input::GrammarFiles,
@@ -64,19 +64,13 @@ struct Sent {
     language: Option<LanguageTag>,
 }
 
-/// Notes that the document at `path` is now `now`. Returns whether that is news, and if so
-/// whether it is the first said of the path.
-fn note_sent(sent: &mut HashMap<FilePath, Sent>, path: &FilePath, now: &Sent) -> Option<bool> {
+/// Notes that the document at `path` is now `now`. Returns whether that is news.
+fn note_sent(sent: &mut HashMap<FilePath, Sent>, path: &FilePath, now: &Sent) -> bool {
     if sent.get(path) == Some(now) {
-        return None;
+        return false;
     }
-    Some(sent.insert(path.clone(), now.clone()).is_none())
-}
-
-/// What to say changed. The first time a path is told it is the whole text, since the edits of
-/// a renamed document are of a text nobody has by this path.
-fn changes_to_tell(is_first: bool, changes: Changes) -> Changes {
-    if is_first { Changes::Replaced } else { changes }
+    sent.insert(path.clone(), now.clone());
+    true
 }
 
 impl Workspace {
@@ -230,7 +224,7 @@ impl Workspace {
                 version: buffer.version(),
                 language: buffer.language().cloned(),
             };
-            if let Some(is_first) = note_sent(&mut self.sent, &file.path, &now) {
+            if note_sent(&mut self.sent, &file.path, &now) {
                 let rope = buffer.rope().clone();
                 let changes = scratch.take_changes();
                 diagnostics.follow(&file.path, &rope, &changes);
@@ -239,7 +233,6 @@ impl Workspace {
                     language: now.language,
                     version: now.version,
                     rope,
-                    changes: changes_to_tell(is_first, changes),
                 });
             }
         }
@@ -251,9 +244,9 @@ impl Workspace {
                 version: document.buffer().version(),
                 language: document.buffer().language().cloned(),
             };
-            let Some(is_first) = note_sent(&mut self.sent, &path, &now) else {
+            if !note_sent(&mut self.sent, &path, &now) {
                 continue;
-            };
+            }
             let rope = document.buffer().rope().clone();
             let changes = document.take_changes();
             diagnostics.follow(&path, &rope, &changes);
@@ -262,7 +255,6 @@ impl Workspace {
                 language: now.language,
                 version: now.version,
                 rope,
-                changes: changes_to_tell(is_first, changes),
             });
         }
     }

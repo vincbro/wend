@@ -9,7 +9,6 @@ use proptest::{collection, prelude::*};
 use super::{Editor, FRAME_COUNT};
 use crate::{
     FilePath,
-    buffer::Changes,
     config::{Config, LanguageSettings},
     diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
     frame::{Area, Frame},
@@ -384,9 +383,8 @@ impl Frontend {
                     path,
                     version,
                     rope,
-                    changes,
                     ..
-                } => self.take_document(path, version, rope, &changes),
+                } => self.take_document(path, version, rope),
                 Output::Close { path } => {
                     assert!(
                         self.told.remove(&path).is_some(),
@@ -405,35 +403,17 @@ impl Frontend {
 
 impl Frontend {
     /// Checks what a document says of itself against what was said before, and keeps it.
-    fn take_document(&mut self, path: FilePath, version: u64, rope: Rope, changes: &Changes) {
-        match (self.told.get(&path), changes) {
-            (None, Changes::Edits(_)) => {
-                panic!("the first time a document is told it is the whole text, got {changes:?}")
-            }
-            (Some(before), _) => {
-                assert!(
-                    version >= before.version,
-                    "the version never goes down, {} then {version}",
-                    before.version
-                );
-                // The end of the old text goes where the edits put it, so their lengths say
-                // how long the new text is
-                if let Changes::Edits(edits) = changes {
-                    let end = edits
-                        .iter()
-                        .fold(before.rope.byte_len(), |end, edit| edit.map_pos(end));
-                    assert_eq!(
-                        end,
-                        rope.byte_len(),
-                        "the edits take the text told before to the length of this one"
-                    );
-                    assert!(
-                        version > before.version || edits.is_empty(),
-                        "an edit raises the version"
-                    );
-                }
-            }
-            (None, Changes::Replaced) => {}
+    fn take_document(&mut self, path: FilePath, version: u64, rope: Rope) {
+        if let Some(before) = self.told.get(&path) {
+            assert!(
+                version >= before.version,
+                "the version never goes down, {} then {version}",
+                before.version
+            );
+            assert!(
+                version > before.version || rope == before.rope,
+                "a change of the text raises the version"
+            );
         }
         self.told.insert(path, Told { version, rope });
     }
