@@ -17,6 +17,7 @@ impl Editor {
         if self.overlays.is_open() {
             let result = self.overlays.key_press(key, &mut self.requests);
             self.outputs.extend(self.overlays.take_output());
+            self.show_picked_log();
             if let Err(error) = result {
                 self.fail(&Error::Command(error));
             }
@@ -139,6 +140,10 @@ impl Editor {
                 self.close_overlay();
                 self.overlays.open_search(*kind);
                 self.outputs.extend(self.overlays.take_output());
+            }
+            EditorAction::OpenServers => {
+                self.close_overlay();
+                self.open_servers();
             }
             EditorAction::OpenTrust => self.open_trust(),
             EditorAction::CloseOverlay => self.close_overlay(),

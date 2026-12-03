@@ -19,6 +19,9 @@ struct Entry {
     /// tag.
     #[serde(default)]
     names: Box<[Box<str>]>,
+    /// The names of the servers it is shown with, of which the frontend runs the first.
+    #[serde(default)]
+    servers: Box<[Box<str>]>,
 }
 
 /// Which language each file belongs to, from the endings the config gives the languages.
@@ -37,6 +40,8 @@ pub struct Languages {
     /// The tag of every language, so that a name that is one needs no listing.
     tags: Box<[LanguageTag]>,
     names: Box<[(Box<str>, LanguageTag)]>,
+    /// The server of every language that has one.
+    servers: Box<[(LanguageTag, Box<str>)]>,
 }
 
 impl Languages {
@@ -58,6 +63,15 @@ impl Languages {
 }
 
 impl Languages {
+    /// The name of the server that is run for `tag`, none when it lists none.
+    #[must_use]
+    pub fn server_of(&self, tag: &LanguageTag) -> Option<&str> {
+        self.servers
+            .iter()
+            .find(|(language, _)| language == tag)
+            .map(|(_, server)| &**server)
+    }
+
     /// Returns the language that text calls `name`: the one with that tag, or else the one that
     /// lists it as a name, each spelled as it is and then in any ASCII case. None for a name that
     /// no language has.
@@ -99,7 +113,12 @@ impl TryFrom<BTreeMap<Box<str>, Entry>> for Languages {
                 claim_name(&mut names, &languages, language, name)?;
             }
         }
+        let servers = languages.iter().filter_map(|(language, entry)| {
+            let server = entry.servers.first()?;
+            Some((LanguageTag::new(language), server.clone()))
+        });
         Ok(Self {
+            servers: servers.collect(),
             endings: endings.into(),
             tags: languages.keys().map(|tag| LanguageTag::new(tag)).collect(),
             names: names.into(),

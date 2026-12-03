@@ -2,7 +2,7 @@
 //! a server that stops reading never holds up whoever talks to it.
 
 use std::{
-    io::{self, BufReader, Write},
+    io::{self, BufReader, Read, Write},
     os::unix::process::CommandExt,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
@@ -19,6 +19,8 @@ use crate::process::kill_group;
 #[derive(Debug)]
 pub(super) enum Heard {
     Message(Value),
+    /// What it wrote to its error output, in whole lines.
+    Log(Box<str>),
     /// Its output ended, and nothing more comes.
     Closed,
 }
@@ -37,21 +39,24 @@ impl Process {
         command: &str,
         args: &[Box<str>],
         root: &Path,
-        heard: impl Fn(Heard) -> bool + Send + 'static,
+        heard: impl Fn(Heard) -> bool + Clone + Send + 'static,
     ) -> io::Result<Self> {
         let mut child = Command::new(command)
             .args(args.iter().map(|arg| &**arg))
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            // Its log, which would be drawn over the screen
-            .stderr(Stdio::null())
+            // Its log, which is kept and not drawn over the screen
+            .stderr(Stdio::piped())
             // Its own group, to end it with everything it started
             .process_group(0)
             .spawn()?;
         let stdin = child.stdin.take().expect("stdin was asked to be piped");
         let stdout = child.stdout.take().expect("stdout was asked to be piped");
+        let stderr = child.stderr.take().expect("stderr was asked to be piped");
         let (messages, waiting) = mpsc::channel();
+        let logged = heard.clone();
+        thread::spawn(move || log(stderr, &logged));
         thread::spawn(move || write(stdin, &waiting));
         thread::spawn(move || read(stdout, &heard));
         Ok(Self { child, messages })
@@ -84,6 +89,39 @@ fn write(mut stdin: ChildStdin, waiting: &mpsc::Receiver<Value>) {
     }
 }
 
+/// The most bytes of a line that is waited for the end of, past which it is passed on cut.
+const MAX_PARTIAL: usize = 8 << 10;
+
+/// Passes on what comes in `stderr` as it comes, in whole lines, so a server that writes a lot
+/// is heard once for many lines.
+fn log(mut stderr: impl Read, heard: &impl Fn(Heard) -> bool) {
+    let mut chunk = vec![0; MAX_PARTIAL].into_boxed_slice();
+    // The line that hasn't ended yet
+    let mut partial = Vec::new();
+    loop {
+        let read = match stderr.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        partial.extend_from_slice(&chunk[..read]);
+        let end = match partial.iter().rposition(|&byte| byte == b'\n') {
+            Some(at) => at + 1,
+            None if partial.len() >= MAX_PARTIAL => partial.len(),
+            None => continue,
+        };
+        let text = String::from_utf8_lossy(&partial[..end]).into();
+        partial.drain(..end);
+        if !heard(Heard::Log(text)) {
+            return;
+        }
+    }
+    if !partial.is_empty() {
+        heard(Heard::Log(String::from_utf8_lossy(&partial).into()));
+    }
+}
+
 fn read(stdout: ChildStdout, heard: &impl Fn(Heard) -> bool) {
     let mut reader = BufReader::new(stdout);
     while let Ok(Some(message)) = framing::read(&mut reader) {
@@ -92,4 +130,26 @@ fn read(stdout: ChildStdout, heard: &impl Fn(Heard) -> bool) {
         }
     }
     heard(Heard::Closed);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    #[test]
+    fn the_error_output_is_passed_on_in_whole_lines_and_the_rest_at_its_end() {
+        let said = RefCell::new(Vec::new());
+        let heard = |heard| {
+            if let Heard::Log(text) = heard {
+                said.borrow_mut().push(text);
+            }
+            true
+        };
+
+        log(&b"one\ntwo\nthree"[..], &heard);
+
+        assert_eq!(said.take(), ["one\ntwo\n".into(), "three".into()]);
+    }
 }

@@ -75,6 +75,7 @@ pub struct Keys {
     pub find: Overrides,
     /// What the window that shows what a command prints binds, which is its own actions and
     /// the editor's.
+    pub servers: Overrides,
     pub shell: Overrides,
     /// What the list that asks about trust binds, which is its own actions and the editor's.
     pub trust: Overrides,
@@ -102,6 +103,7 @@ struct Merged {
     command: ModeNames,
     search: ModeNames,
     find: ModeNames,
+    servers: ModeNames,
     shell: ModeNames,
     trust: ModeNames,
 }
@@ -193,6 +195,7 @@ impl TryFrom<Merged> for Keys {
             command: overrides(Scope::Overlay(OverlayKind::Command), &merged.command)?,
             search: overrides(Scope::Overlay(OverlayKind::Search), &merged.search)?,
             find: overrides(Scope::Overlay(OverlayKind::Find), &merged.find)?,
+            servers: overrides(Scope::Overlay(OverlayKind::Servers), &merged.servers)?,
             shell: overrides(Scope::Overlay(OverlayKind::Shell), &merged.shell)?,
             trust: overrides(Scope::Overlay(OverlayKind::Trust), &merged.trust)?,
         };
@@ -204,6 +207,7 @@ impl TryFrom<Merged> for Keys {
             ("command", OverlayKind::Command),
             ("search", OverlayKind::Search),
             ("find", OverlayKind::Find),
+            ("servers", OverlayKind::Servers),
             ("shell", OverlayKind::Shell),
             ("trust", OverlayKind::Trust),
         ] {

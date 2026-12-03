@@ -317,6 +317,8 @@ impl Theme {
             Content::Marker => self.marker,
             Content::Border => self.border,
             Content::Status => self.status,
+            Content::StatusError => self.status.over(self.error),
+            Content::StatusWarning => self.status.over(self.warning),
             Content::StatusNormal => self.status.over(self.status_normal),
             Content::StatusSelect => self.status.over(self.status_select),
             Content::StatusInsert => self.status.over(self.status_insert),

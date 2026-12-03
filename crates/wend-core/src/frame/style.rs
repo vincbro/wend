@@ -33,6 +33,9 @@ pub enum Content {
     Border,
     /// The status bar, apart from its mode.
     Status,
+    /// The count of errors in the status bar, and likewise for warnings.
+    StatusError,
+    StatusWarning,
     /// The block of the status bar that names normal mode, and likewise for the others. They are
     /// variants of their own, since one that held a `Mode` would make every cell bigger.
     StatusNormal,

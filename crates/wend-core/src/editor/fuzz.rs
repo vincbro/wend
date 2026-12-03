@@ -43,6 +43,10 @@ enum Call {
         root: usize,
         state: usize,
     },
+    ServerLog {
+        root: usize,
+        text: String,
+    },
     Diagnostics {
         path: usize,
         version: Option<u64>,
@@ -149,6 +153,9 @@ fn call() -> impl Strategy<Value = Call> {
         )
             .prop_map(|(path, version, found)| Call::Diagnostics { path, version, found }),
         1 => (0..2usize, 0..5usize).prop_map(|(root, state)| Call::Server { root, state }),
+        1 => (0..2usize, text_box_fuzz::text())
+            .prop_map(|(root, text)| Call::ServerLog { root, text }),
+        1 => Just(Call::Action(Action::Editor(EditorAction::OpenServers))),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
         2 => (0..60u64).prop_map(Call::Tick),
@@ -199,6 +206,17 @@ fn diagnostics(path: usize, version: Option<u64>, found: &[(u32, u32, u32, u32)]
         version,
         unit: Unit::Utf16,
         items,
+    }
+}
+
+/// The line `text` in the log of the server rooted at one of two folders.
+fn server_log(root: usize, text: &str) -> Input {
+    Input::ServerLog {
+        key: ServerKey {
+            name: "ra".into(),
+            root: Path::new(["/", "/p"][root]).into(),
+        },
+        text: text.into(),
     }
 }
 
@@ -298,6 +316,7 @@ impl Frontend {
                 found,
             } => diagnostics(path, version, &found),
             Call::Server { root, state } => server(root, state),
+            Call::ServerLog { root, text } => server_log(root, &text),
             Call::Drawn(index) => {
                 if self.held.is_empty() {
                     return None;

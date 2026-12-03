@@ -8,6 +8,7 @@ use crate::{
     frame::{Area, Frame, Rect},
     input::Mode,
     layout::{Canvas, Element},
+    server::ServerState,
     text_box::fuzz as text_box_fuzz,
 };
 
@@ -21,13 +22,25 @@ proptest! {
                 any::<bool>(),
                 prop::option::of(text_box_fuzz::text()),
                 (1..200usize, 1..200usize, 1..200usize),
+                (prop::option::of((text_box_fuzz::text(), any::<bool>())), 0..3usize, 0..3usize),
             ),
             0..12,
         ),
     ) {
         let mut status_bar = StatusBar::new();
-        for (area, name, is_unsaved, language, (line, column, lines)) in calls {
-            status_bar.update(Facts {
+        for (area, name, is_unsaved, language, (line, column, lines), (server, errors, warnings)) in calls {
+            let server = server.map(|(task, is_busy)| {
+                let state = if is_busy {
+                    ServerState::Busy {
+                        task: task.into(),
+                        percent: None,
+                    }
+                } else {
+                    ServerState::Ready
+                };
+                ("ra", state)
+            });
+            status_bar.update(&Facts {
                 mode: Mode::Normal,
                 name: &name,
                 is_unsaved,
@@ -35,6 +48,9 @@ proptest! {
                 line,
                 column,
                 lines,
+                server: server.as_ref().map(|(name, state)| (*name, state)),
+                errors,
+                warnings,
             });
             status_bar.check_invariants();
             let area = Area::new(area.cols, area.rows.min(1));

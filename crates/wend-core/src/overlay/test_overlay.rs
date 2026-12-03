@@ -61,6 +61,7 @@ impl Overlay for TestOverlay {
                     OverlayAction::Command(_)
                     | OverlayAction::Search(_)
                     | OverlayAction::Find(_)
+                    | OverlayAction::Servers(_)
                     | OverlayAction::Trust(_),
                 )
                 | Action::Scratch(_)

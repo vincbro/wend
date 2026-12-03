@@ -1,12 +1,13 @@
-use std::fmt::Write;
+use std::{fmt::Write, mem};
 
 use unicode_width::UnicodeWidthStr;
 
-use super::text;
+use super::{servers, text};
 use crate::{
     frame::{Content, Rect},
     input::Mode,
     layout::{Canvas, Edge, Element, Layout, Size},
+    server::ServerState,
 };
 
 /// What the row says of the document shown.
@@ -20,33 +21,63 @@ pub(super) struct Facts<'a> {
     pub(super) line: usize,
     pub(super) column: usize,
     pub(super) lines: usize,
+    /// The server of the file, by name, and what it is doing.
+    pub(super) server: Option<(&'a str, &'a ServerState)>,
+    /// What servers find wrong with the file.
+    pub(super) errors: usize,
+    pub(super) warnings: usize,
 }
 
 /// The columns the block of the mode takes.
 const MODE_COLS: usize = 5;
 
-/// How much of the right side is shown. The position always is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RightSide {
-    Full,
-    NoLanguage,
-    PositionOnly,
+/// The pieces of the right side, in the order a row too narrow drops them. The position is
+/// never dropped, and the mode and the name outlast all of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Segment {
+    Language,
+    ServerTask,
+    ServerName,
+    Total,
+    ServerMark,
+    Counts,
+    Position,
 }
 
-impl RightSide {
-    /// The one to try first at the front.
-    const ALL: [Self; 3] = [Self::Full, Self::NoLanguage, Self::PositionOnly];
+impl Segment {
+    /// Each as the least one shown, the one to try first at the front.
+    const ALL: [Self; 7] = [
+        Self::Language,
+        Self::ServerTask,
+        Self::ServerName,
+        Self::Total,
+        Self::ServerMark,
+        Self::Counts,
+        Self::Position,
+    ];
+}
+
+/// A piece of the right side as it is drawn.
+#[derive(Debug, Clone, Copy)]
+struct Piece<'a> {
+    segment: Segment,
+    /// The columns between it and the piece before it.
+    gap: usize,
+    text: &'a str,
+    content: Content,
 }
 
 /// The bottom row of the editor: the mode on the left, the name of the file in the middle of
-/// the row, and the language, the position and the number of lines on the right. A change to
-/// what it shows marks it dirty until it is drawn.
+/// the row, and on the right the counts of what is wrong, the server, the language, the
+/// position and the number of lines. A change to what it shows marks it dirty until it is
+/// drawn.
 ///
-/// A row too narrow for all of it leaves out whole pieces and never cuts one: the language
-/// first, then the number of lines, then the name.
+/// A row too narrow for all of it leaves out whole pieces and never cuts one, in the order of
+/// `Segment`, then the name.
 ///
 /// After every public call `position` and `total` say what `line`, `column` and `lines` hold,
-/// or are empty before the first facts. `check_invariants` checks it.
+/// or are empty before the first facts, a count of zero is not written, and there is a name of a
+/// server exactly when there is a mark. `check_invariants` checks them.
 #[derive(Debug)]
 pub(super) struct StatusBar {
     mode: Mode,
@@ -61,6 +92,18 @@ pub(super) struct StatusBar {
     position: String,
     /// The number of lines as it is drawn, written when it changes.
     total: String,
+    /// The mark of the server's state, empty when the file has no server.
+    server_mark: &'static str,
+    server_name: String,
+    /// What the server is at work on, empty when it isn't.
+    server_task: String,
+    /// Where the next task is written, to see whether it is news.
+    next_task: String,
+    errors: usize,
+    warnings: usize,
+    /// The count of errors as it is drawn, empty for none, and likewise for warnings.
+    error_count: String,
+    warning_count: String,
     is_dirty: bool,
 }
 
@@ -77,12 +120,20 @@ impl StatusBar {
             lines: 0,
             position: String::new(),
             total: String::new(),
+            server_mark: "",
+            server_name: String::new(),
+            server_task: String::new(),
+            next_task: String::new(),
+            errors: 0,
+            warnings: 0,
+            error_count: String::new(),
+            warning_count: String::new(),
             is_dirty: true,
         }
     }
 
     /// Makes `facts` what the row says.
-    pub(super) fn update(&mut self, facts: Facts<'_>) {
+    pub(super) fn update(&mut self, facts: &Facts<'_>) {
         let language = facts.language.unwrap_or_default();
         if self.mode != facts.mode || self.is_unsaved != facts.is_unsaved {
             self.mode = facts.mode;
@@ -110,30 +161,88 @@ impl StatusBar {
             write!(self.total, "{} {unit}", self.lines).expect("writing to a string can't fail");
             self.is_dirty = true;
         }
+        self.update_server(facts.server);
+        if self.errors != facts.errors {
+            self.errors = facts.errors;
+            write_count(&mut self.error_count, 'E', self.errors);
+            self.is_dirty = true;
+        }
+        if self.warnings != facts.warnings {
+            self.warnings = facts.warnings;
+            write_count(&mut self.warning_count, 'W', self.warnings);
+            self.is_dirty = true;
+        }
         self.check_invariants();
     }
 
-    /// The pieces on the right that `side` shows, in the order they are drawn.
-    fn right_pieces(&self, side: RightSide) -> impl Iterator<Item = &str> {
-        let language =
-            Some(self.language.as_str()).filter(|name| side == RightSide::Full && !name.is_empty());
-        let total = (side != RightSide::PositionOnly).then_some(self.total.as_str());
-        [language, Some(self.position.as_str()), total]
-            .into_iter()
-            .flatten()
+    fn update_server(&mut self, server: Option<(&str, &ServerState)>) {
+        let mark = server.map_or("", |(_, state)| servers::mark(state));
+        let name = server.map_or("", |(name, _)| name);
+        self.next_task.clear();
+        if let Some((_, ServerState::Busy { task, percent })) = server {
+            self.next_task
+                .push_str(task.lines().next().unwrap_or_default());
+            if let Some(percent) = percent {
+                write!(self.next_task, " {percent}%").expect("writing to a string can't fail");
+            }
+        }
+        if self.server_mark == mark
+            && self.server_name == name
+            && self.server_task == self.next_task
+        {
+            return;
+        }
+        self.server_mark = mark;
+        self.server_name.clear();
+        self.server_name.push_str(name);
+        mem::swap(&mut self.server_task, &mut self.next_task);
+        self.is_dirty = true;
     }
 
-    /// The columns the right side takes: its pieces, two columns between them and one on
-    /// each end.
-    fn right_cols(&self, side: RightSide) -> usize {
-        self.right_pieces(side).map(|piece| piece.width() + 2).sum()
+    /// The pieces on the right when `least` is the least one shown, in the order they are drawn.
+    fn right_pieces(&self, least: Segment) -> impl Iterator<Item = Piece<'_>> {
+        let piece = |segment, gap, text, content| Piece {
+            segment,
+            gap,
+            text,
+            content,
+        };
+        let plain = Content::Status;
+        [
+            piece(Segment::Counts, 2, &self.error_count, Content::StatusError),
+            piece(
+                Segment::Counts,
+                1,
+                &self.warning_count,
+                Content::StatusWarning,
+            ),
+            piece(Segment::ServerMark, 2, self.server_mark, plain),
+            piece(Segment::ServerName, 1, &self.server_name, plain),
+            piece(Segment::ServerTask, 1, &self.server_task, plain),
+            piece(Segment::Language, 2, &self.language, plain),
+            piece(Segment::Position, 2, &self.position, plain),
+            piece(Segment::Total, 2, &self.total, plain),
+        ]
+        .into_iter()
+        .filter(move |piece| piece.segment >= least && !piece.text.is_empty())
     }
 
-    /// The first of the right sides that leaves `taken` columns of a row of `cols` free.
-    fn right_side(&self, taken: usize, cols: usize) -> Option<RightSide> {
-        RightSide::ALL
+    /// The columns the right side takes: its pieces, what is between them and a column on each
+    /// end.
+    fn right_cols(&self, least: Segment) -> usize {
+        let pieces = self.right_pieces(least).enumerate();
+        let taken: usize = pieces
+            .map(|(at, piece)| piece.text.width() + if at == 0 { 1 } else { piece.gap })
+            .sum();
+        taken + 1
+    }
+
+    /// The first way of showing the right side that leaves `taken` columns of a row of `cols`
+    /// free.
+    fn right_side(&self, taken: usize, cols: usize) -> Option<Segment> {
+        Segment::ALL
             .into_iter()
-            .find(|&side| taken + self.right_cols(side) <= cols)
+            .find(|&least| taken + self.right_cols(least) <= cols)
     }
 
     fn render_facts(&self, rect: Rect, canvas: &mut Canvas<'_>) {
@@ -152,13 +261,14 @@ impl StatusBar {
         let name_cols = self.name.width() + mark_cols;
         // A column on the left of the name keeps it off the mode, the right side has its own
         let with_name = self.right_side(MODE_COLS + 1 + name_cols, cols);
-        let Some(side) = with_name.or_else(|| self.right_side(MODE_COLS, cols)) else {
+        let Some(least) = with_name.or_else(|| self.right_side(MODE_COLS, cols)) else {
             return;
         };
-        let right = cols - self.right_cols(side);
-        let mut col = right + 1;
-        for piece in self.right_pieces(side) {
-            col = text::write(canvas, rect, 0, col, piece, Content::Status) + 2;
+        let right = cols - self.right_cols(least);
+        let mut col = right;
+        for (at, piece) in self.right_pieces(least).enumerate() {
+            col += if at == 0 { 1 } else { piece.gap };
+            col = text::write(canvas, rect, 0, col, piece.text, piece.content);
         }
         if with_name.is_none() {
             return;
@@ -211,6 +321,23 @@ impl StatusBar {
             self.total.split(' ').next() == Some(self.lines.to_string().as_str()),
             "update writes the total whenever the number of lines changes"
         );
+        assert!(
+            self.error_count.is_empty() == (self.errors == 0)
+                && self.warning_count.is_empty() == (self.warnings == 0),
+            "a count of zero is not written"
+        );
+        assert!(
+            self.server_mark.is_empty() == self.server_name.is_empty(),
+            "update writes the mark and the name together"
+        );
+    }
+}
+
+/// Replaces the contents of `out` with `count` behind `letter`, or with nothing for none.
+fn write_count(out: &mut String, letter: char, count: usize) {
+    out.clear();
+    if count > 0 {
+        write!(out, "{letter}{count}").expect("writing to a string can't fail");
     }
 }
 
@@ -231,7 +358,55 @@ mod tests {
             line: 3,
             column: 7,
             lines: 40,
+            server: None,
+            errors: 0,
+            warnings: 0,
         }
+    }
+
+    #[test]
+    fn the_server_and_the_counts_are_on_the_right_and_drop_in_order() {
+        let busy = ServerState::Busy {
+            task: "indexing".into(),
+            percent: Some(40),
+        };
+        let facts = || Facts {
+            server: Some(("ra", &busy)),
+            errors: 2,
+            warnings: 5,
+            ..facts("a.rs")
+        };
+        let right = |cols| {
+            row(&facts(), cols)
+                .split_once("a.rs")
+                .unwrap()
+                .1
+                .trim()
+                .to_owned()
+        };
+
+        assert_eq!(right(80), "E2 W5  ◌ ra indexing 40%  rust  3:7  40 lines");
+        assert_eq!(
+            right(54),
+            "E2 W5  ◌ ra indexing 40%  3:7  40 lines",
+            "language"
+        );
+        assert_eq!(right(45), "E2 W5  ◌ ra  3:7  40 lines", "the task");
+        assert_eq!(right(35), "E2 W5  ◌  3:7  40 lines", "the server's name");
+        assert_eq!(right(26), "E2 W5  ◌  3:7", "the total");
+        assert_eq!(right(22), "E2 W5  3:7", "the mark");
+        assert_eq!(right(16), "3:7", "the counts");
+    }
+
+    #[test]
+    fn a_ready_server_is_only_its_mark_and_name_and_zero_counts_are_hidden() {
+        let ready = ServerState::Ready;
+        let facts = Facts {
+            server: Some(("ra", &ready)),
+            ..facts("a.rs")
+        };
+
+        assert!(row(&facts, 60).contains("  ● ra  rust"));
     }
 
     fn drawn(status_bar: &mut StatusBar, cols: u16, rows: u16) -> Frame {
@@ -242,7 +417,7 @@ mod tests {
     }
 
     /// The last row of a row of `cols` that says `facts`, as the terminal shows it.
-    fn row(facts: Facts<'_>, cols: u16) -> String {
+    fn row(facts: &Facts<'_>, cols: u16) -> String {
         let mut status_bar = StatusBar::new();
         status_bar.update(facts);
         drawn(&mut status_bar, cols, 1)
@@ -256,7 +431,7 @@ mod tests {
     #[test]
     fn the_mode_is_left_the_name_in_the_middle_and_the_position_right() {
         assert_eq!(
-            row(facts("a.rs"), 50),
+            row(&facts("a.rs"), 50),
             " NOR                   a.rs   rust  3:7  40 lines "
         );
     }
@@ -268,13 +443,13 @@ mod tests {
             ..facts("a.rs")
         };
 
-        assert!(row(unsaved, 50).contains("a.rs ●"));
+        assert!(row(&unsaved, 50).contains("a.rs ●"));
     }
 
     #[test]
     fn a_name_that_would_run_into_a_side_moves_off_center() {
         assert_eq!(
-            row(facts("0123456789.rs"), 40),
+            row(&facts("0123456789.rs"), 40),
             " NOR  0123456789.rs rust  3:7  40 lines "
         );
     }
@@ -282,20 +457,20 @@ mod tests {
     #[test]
     fn a_narrow_row_drops_whole_pieces_in_order() {
         assert_eq!(
-            row(facts("a.rs"), 26),
+            row(&facts("a.rs"), 26),
             " NOR   a.rs 3:7  40 lines ",
             "language"
         );
-        assert_eq!(row(facts("a.rs"), 16), " NOR  a.rs  3:7 ", "the total");
-        assert_eq!(row(facts("a.rs"), 15), " NOR  a.rs 3:7 ", "still fits");
-        assert_eq!(row(facts("a.rs"), 14), " NOR      3:7 ", "the name");
-        assert_eq!(row(facts("a.rs"), 9), " NOR     ", "the position");
-        assert_eq!(row(facts("a.rs"), 4), "    ", "nothing is cut in half");
+        assert_eq!(row(&facts("a.rs"), 16), " NOR  a.rs  3:7 ", "the total");
+        assert_eq!(row(&facts("a.rs"), 15), " NOR  a.rs 3:7 ", "still fits");
+        assert_eq!(row(&facts("a.rs"), 14), " NOR      3:7 ", "the name");
+        assert_eq!(row(&facts("a.rs"), 9), " NOR     ", "the position");
+        assert_eq!(row(&facts("a.rs"), 4), "    ", "nothing is cut in half");
     }
 
     #[test]
     fn a_wide_name_keeps_the_row_its_width() {
-        let wide = row(facts("漢字.rs"), 50);
+        let wide = row(&facts("漢字.rs"), 50);
 
         assert!(wide.contains("漢字.rs"), "got {wide}");
         assert_eq!(wide.width(), 50);
@@ -304,13 +479,13 @@ mod tests {
     #[test]
     fn the_same_facts_leave_the_row_clean() {
         let mut status_bar = StatusBar::new();
-        status_bar.update(facts("a.rs"));
+        status_bar.update(&facts("a.rs"));
         drawn(&mut status_bar, 20, 1);
 
-        status_bar.update(facts("a.rs"));
+        status_bar.update(&facts("a.rs"));
         assert!(!status_bar.is_dirty());
 
-        status_bar.update(Facts {
+        status_bar.update(&Facts {
             column: 8,
             ..facts("a.rs")
         });
@@ -320,7 +495,7 @@ mod tests {
     #[test]
     fn no_room_is_no_text() {
         let mut status_bar = StatusBar::new();
-        status_bar.update(facts("a.rs"));
+        status_bar.update(&facts("a.rs"));
 
         assert!(drawn(&mut status_bar, 5, 0).iter().next().is_none());
         assert!(drawn(&mut status_bar, 0, 3).iter().next().is_none());

@@ -144,6 +144,15 @@ x = "select_row" # select the screen row the cursor is on
 "<esc>" = "close_find"     # close the search
 "<enter>" = "confirm_find" # keep the match selected
 
+# What the list of the language servers, opened by `:lsp`, binds over the shared keys. It must
+# keep a binding that closes it.
+[keys.servers.normal]
+"<esc>" = "close_overlay" # close the window
+"<enter>" = "open_log"    # show the log of the server picked
+
+[keys.servers.select]
+"<enter>" = "open_log" # show the log of the server picked
+
 # What the window that shows what a command prints binds over the shared keys. It must keep a
 # binding that closes it, which also stops the command.
 [keys.shell.normal]

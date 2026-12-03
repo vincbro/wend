@@ -135,6 +135,12 @@ pub enum Input {
         key: ServerKey,
         state: ServerState,
     },
+    /// What the language server `key` wrote to its log since the last, in whole lines: its
+    /// error output and the messages it asks to have logged.
+    ServerLog {
+        key: ServerKey,
+        text: Box<str>,
+    },
     /// Everything the language server `server` now finds wrong with the file at `path`, which
     /// replaces what it said before, so an empty list clears it. `version` is the one of
     /// `Output::Document` the server looked at, none when it doesn't say. The positions are as

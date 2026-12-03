@@ -10,7 +10,7 @@ mod editor;
 pub use editor::EditorAction;
 mod overlay;
 pub use overlay::{
-    CommandAction, FindAction, OverlayAction, OverlayKind, SearchAction, SearchKind,
+    CommandAction, FindAction, OverlayAction, OverlayKind, SearchAction, SearchKind, ServersAction,
     TestOverlayAction, TrustAction,
 };
 mod scratch;

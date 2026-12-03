@@ -18,6 +18,8 @@ pub(crate) use command_line::CommandLine;
 mod keymap;
 mod search;
 pub(crate) use search::SearchOverlay;
+mod servers;
+pub(crate) use servers::ServersOverlay;
 mod shell;
 pub(crate) use shell::ShellOverlay;
 mod test_overlay;
@@ -55,6 +57,7 @@ enum Shown {
     Test,
     Command,
     Search,
+    Servers,
     Shell,
     Trust,
 }
@@ -77,6 +80,7 @@ pub(crate) struct Overlays {
     test: Box<TestOverlay>,
     command: Box<CommandLine>,
     search: Box<SearchOverlay>,
+    servers: Box<ServersOverlay>,
     shell: Box<ShellOverlay>,
     trust: Box<TrustOverlay>,
 }
@@ -91,6 +95,7 @@ impl Overlays {
             test: Box::new(TestOverlay::new(config)?),
             command: Box::new(CommandLine::new(config)?),
             search: Box::new(SearchOverlay::new(config)?),
+            servers: Box::new(ServersOverlay::new(config)?),
             shell: Box::new(ShellOverlay::new(config)?),
             trust: Box::new(TrustOverlay::new(config)?),
         })
@@ -118,6 +123,7 @@ impl Overlays {
             Shown::Test => &*self.test,
             Shown::Command => &*self.command,
             Shown::Search => &*self.search,
+            Shown::Servers => &*self.servers,
             Shown::Shell => &*self.shell,
             Shown::Trust => &*self.trust,
         })
@@ -129,17 +135,19 @@ impl Overlays {
             Shown::Test => &mut *self.test,
             Shown::Command => &mut *self.command,
             Shown::Search => &mut *self.search,
+            Shown::Servers => &mut *self.servers,
             Shown::Shell => &mut *self.shell,
             Shown::Trust => &mut *self.trust,
         })
     }
 
     /// Every overlay, open or not.
-    fn all_mut(&mut self) -> [&mut dyn Overlay; 5] {
+    fn all_mut(&mut self) -> [&mut dyn Overlay; 6] {
         [
             &mut *self.test,
             &mut *self.command,
             &mut *self.search,
+            &mut *self.servers,
             &mut *self.shell,
             &mut *self.trust,
         ]
@@ -168,6 +176,17 @@ impl Overlays {
     pub(crate) fn open_search(&mut self, kind: SearchKind) {
         self.search.open(kind);
         self.show(Some(Shown::Search));
+    }
+
+    /// Opens the list of the language servers, which is empty until the editor fills it.
+    pub(crate) fn open_servers(&mut self) {
+        self.servers.open();
+        self.show(Some(Shown::Servers));
+    }
+
+    /// The window of the language servers, none while it is closed.
+    pub(crate) fn servers_mut(&mut self) -> Option<&mut ServersOverlay> {
+        (self.shown == Some(Shown::Servers)).then_some(&mut *self.servers)
     }
 
     /// Opens the window that shows what `command` prints, and returns the output that asks the
@@ -246,6 +265,7 @@ impl Overlays {
             OverlayKind::Test,
             OverlayKind::Command,
             OverlayKind::Search,
+            OverlayKind::Servers,
             OverlayKind::Shell,
             OverlayKind::Trust,
         ] {
@@ -272,10 +292,11 @@ impl Overlays {
         if !cfg!(debug_assertions) {
             return;
         }
-        let all: [&dyn Overlay; 5] = [
+        let all: [&dyn Overlay; 6] = [
             &*self.test,
             &*self.command,
             &*self.search,
+            &*self.servers,
             &*self.shell,
             &*self.trust,
         ];

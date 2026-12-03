@@ -24,6 +24,9 @@ mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod error;
 mod route;
+mod server_logs;
+use server_logs::ServerLogs;
+mod servers;
 mod text;
 mod workspace;
 pub use error::{Error, Result};
@@ -49,6 +52,8 @@ pub struct Editor {
     diagnostics: diagnostics::Store,
     /// What the frontend last said of each language server.
     servers: BTreeMap<ServerKey, ServerState>,
+    /// What the language servers wrote to their logs.
+    server_logs: ServerLogs,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
@@ -89,6 +94,7 @@ impl Editor {
             diagnostics: diagnostics::Store::default(),
             marked: None,
             servers: BTreeMap::new(),
+            server_logs: ServerLogs::default(),
             status_bar: StatusBar::new(),
             notifications: Notifications::new(config.messages),
             shown_name: String::new(),
@@ -228,7 +234,21 @@ impl Editor {
         }
         let buffer = self.scratch.buffer();
         let (line, column) = self.scratch.cursor_line_column();
-        self.status_bar.update(Facts {
+        let server = buffer
+            .language()
+            .and_then(|tag| self.config.languages.server_of(tag))
+            .zip(self.workspace.shown_path())
+            .and_then(|(name, path)| servers::of_file(&self.servers, name, path));
+        let (errors, warnings) = self.workspace.shown_path().map_or((0, 0), |path| {
+            self.diagnostics
+                .reports(path)
+                .iter()
+                .map(diagnostics::Report::counts)
+                .fold((0, 0), |(errors, warnings), counts| {
+                    (errors + counts.errors, warnings + counts.warnings)
+                })
+        });
+        self.status_bar.update(&Facts {
             mode: self.scratch.mode(),
             name: &self.shown_name,
             is_unsaved: buffer.is_dirty(),
@@ -236,6 +256,9 @@ impl Editor {
             line,
             column,
             lines: buffer.rope().line_len().max(1),
+            server,
+            errors,
+            warnings,
         });
     }
 
@@ -335,14 +358,22 @@ impl Editor {
                 }
                 ShellEvent::Exit(status) => self.overlays.shell_exited(id, status),
             },
-            Input::Server { key, state } => self.take_server(&key, state)?,
+            Input::Server { key, state } => {
+                let result = self.take_server(&key, state);
+                self.list_servers();
+                result?;
+            }
+            Input::ServerLog { key, text } => self.take_server_log(&key, &text),
             Input::Diagnostics {
                 path,
                 server,
                 version,
                 unit,
                 items,
-            } => self.take_diagnostics(&path, server, version, unit, items),
+            } => {
+                self.take_diagnostics(&path, server, version, unit, items);
+                self.list_servers();
+            }
         }
         Ok(())
     }
@@ -578,6 +609,7 @@ impl Editor {
         self.diagnostics.check_invariants();
         self.status_bar.check_invariants();
         self.notifications.check_invariants();
+        self.server_logs.check_invariants();
 
         assert_eq!(
             self.scratch.rect(),

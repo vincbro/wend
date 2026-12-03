@@ -285,6 +285,15 @@ impl Manager {
     }
 
     fn heard(&mut self, server: usize, heard: Heard) {
+        // A log is passed on even from a server that ended, since it may say why
+        if let Heard::Log(text) = heard {
+            return self.send_log(server, text);
+        }
+        if let Heard::Message(message) = &heard
+            && let Some(text) = session::logged(message)
+        {
+            return self.send_log(server, text);
+        }
         let slot = &mut self.servers[server];
         let Some((process, session)) = &mut slot.running else {
             return;
@@ -296,6 +305,7 @@ impl Manager {
                 .map_err(|err| err.to_string()),
             Heard::Closed if session.is_closing() => return,
             Heard::Closed => Err("it exited".to_owned()),
+            Heard::Log(_) => return,
         };
         send(process, out);
         let (name, root) = (slot.name.clone(), slot.root.clone());
@@ -317,6 +327,16 @@ impl Manager {
         };
         self.tell(&name, &root, state);
         self.check_invariants();
+    }
+
+    fn send_log(&self, server: usize, text: Box<str>) {
+        let slot = &self.servers[server];
+        let key = ServerKey {
+            name: slot.name.clone(),
+            root: slot.root.clone(),
+        };
+        // The editor is gone when this fails, and nobody is left to hear it
+        drop(self.input.send(Input::ServerLog { key, text }));
     }
 
     /// Asks every server to end, and kills the ones that haven't after a short wait.
@@ -572,6 +592,31 @@ mod tests {
         lsp.document(file(&folder.join("a.x")), document());
 
         assert_eq!(reason(&answers), "it refused to start: no");
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn the_log_of_a_server_that_exits_at_once_reaches_the_editor() {
+        let folder = folder("lsp-log");
+        let body = r#"{"method":"window/logMessage","params":{"type":3,"message":"asked"}}"#;
+        // It writes and exits at once, so its error output may be read after it is known to be gone
+        let (lsp, answers) = start(&format!(
+            "echo oops >&2; printf \"Content-Length: {}\\r\\n\\r\\n%s\" '{body}'",
+            body.len()
+        ));
+
+        lsp.document(file(&folder.join("a.x")), document());
+
+        let mut logged = String::new();
+        while !(logged.contains("asked") && logged.contains("oops")) {
+            let input = answers
+                .recv_timeout(Duration::from_secs(10))
+                .expect("both are logged");
+            if let Input::ServerLog { key, text } = input {
+                assert_eq!(&*key.name, "fake");
+                logged.push_str(&text);
+            }
+        }
         drop(fs::remove_dir_all(folder));
     }
 

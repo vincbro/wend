@@ -2247,3 +2247,78 @@ mod diagnostics {
         assert_eq!(editor.diagnostics().total().warnings, 0);
     }
 }
+
+#[cfg(test)]
+mod servers {
+    use wend_core::server::{ServerKey, ServerState};
+
+    use super::*;
+
+    fn key() -> ServerKey {
+        ServerKey {
+            name: "rust-analyzer".into(),
+            root: Path::new("/p").into(),
+        }
+    }
+
+    fn screen(frame: &Frame) -> String {
+        frame
+            .iter()
+            .filter(|(_, cell)| !cell.covered)
+            .map(|(_, cell)| cell.grapheme.as_str_sanitize())
+            .collect()
+    }
+
+    fn started() -> Editor {
+        let mut editor = Editor::new(Area::new(100, 12), &Config::default()).unwrap();
+        let file = Input::File {
+            path: file_path("p/a.rs"),
+            name: Path::new("/p/a.rs").into(),
+            bytes: b"fn a() {}".as_slice().into(),
+            line: None,
+        };
+        exchange(&mut editor, file);
+        editor
+    }
+
+    #[test]
+    fn the_status_row_shows_the_server_of_the_file() {
+        let mut editor = started();
+
+        let state = ServerState::Ready;
+        let frame = last_frame(exchange(&mut editor, Input::Server { key: key(), state }));
+
+        assert!(screen(&frame).contains("● rust-analyzer  rust"));
+    }
+
+    #[test]
+    fn the_list_of_servers_opens_the_log_of_the_one_picked() {
+        let mut editor = started();
+        let state = ServerState::Ready;
+        exchange(&mut editor, Input::Server { key: key(), state });
+        exchange(
+            &mut editor,
+            Input::ServerLog {
+                key: key(),
+                text: "loaded the workspace\n".into(),
+            },
+        );
+
+        let frame = press(&mut editor, ":lsp\n");
+        assert!(
+            screen(&frame).contains("● rust-analyzer  p  ready  E0 W0"),
+            "{}",
+            screen(&frame)
+        );
+
+        let frame = press(&mut editor, "\n");
+        assert!(screen(&frame).contains("loaded the workspace"));
+
+        let more = Input::ServerLog {
+            key: key(),
+            text: "and more\n".into(),
+        };
+        let frame = last_frame(exchange(&mut editor, more));
+        assert!(screen(&frame).contains("and more"), "while it is open");
+    }
+}

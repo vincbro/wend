@@ -249,6 +249,20 @@ impl Store {
         self.files.get(path).map_or(&[], Vec::as_slice)
     }
 
+    /// The counts of what `server` says of the files `is_theirs` picks. Passes over every file.
+    pub(crate) fn counts_of(&self, server: &str, is_theirs: impl Fn(&FilePath) -> bool) -> Counts {
+        let mut counts = Counts::default();
+        let reports = self
+            .files
+            .iter()
+            .filter(|(path, _)| is_theirs(path))
+            .filter_map(|(_, reports)| reports.iter().find(|report| *report.server == *server));
+        for report in reports {
+            counts.add(report.counts);
+        }
+        counts
+    }
+
     /// The counts over every file.
     #[must_use]
     pub fn total(&self) -> Counts {

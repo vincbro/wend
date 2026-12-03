@@ -18,7 +18,7 @@ use lsp_types::{
     WorkspaceClientCapabilities, WorkspaceFolder,
     notification::{
         DidChangeConfiguration, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
-        Exit, Initialized, Notification, Progress, PublishDiagnostics,
+        Exit, Initialized, LogMessage, Notification, Progress, PublishDiagnostics,
     },
     request::{
         Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
@@ -379,6 +379,16 @@ impl Session {
 }
 
 /// What the server counts columns in, when its answer to `initialize` is one to go on with.
+/// The text of `message` when it is one the server asks to have logged.
+pub(super) fn logged(message: &Value) -> Option<Box<str>> {
+    if message.get("method").and_then(Value::as_str) != Some(LogMessage::METHOD)
+        || message.get("id").is_some()
+    {
+        return None;
+    }
+    message["params"]["message"].as_str().map(Into::into)
+}
+
 fn accepted(message: &Value) -> Result<Unit> {
     if let Some(error) = message.get("error") {
         let said = error["message"].as_str().unwrap_or("no reason given");
@@ -706,6 +716,14 @@ mod tests {
             json!([{"check": {"command": "clippy"}}, "clippy", null])
         );
         assert_eq!(out[2]["error"]["code"], METHOD_NOT_FOUND);
+    }
+
+    #[test]
+    fn only_a_message_to_log_is_logged() {
+        let said = json!({"method": "window/logMessage", "params": {"type": 3, "message": "hi"}});
+
+        assert_eq!(logged(&said).as_deref(), Some("hi"));
+        assert_eq!(logged(&published("file:///a")), None);
     }
 
     #[test]

@@ -6,6 +6,8 @@ pub enum OverlayKind {
     Command,
     Search,
     Find,
+    /// The list of the language servers and their logs.
+    Servers,
     /// The window that shows what a command prints.
     Shell,
     /// The list that asks whether a folder is trusted.
@@ -48,6 +50,7 @@ pub enum OverlayAction {
     Command(CommandAction),
     Search(SearchAction),
     Find(FindAction),
+    Servers(ServersAction),
     Trust(TrustAction),
 }
 
@@ -67,6 +70,13 @@ pub enum CommandAction {
 pub enum SearchAction {
     /// Closes the search and opens the file on the line the results' cursor is on.
     Pick,
+}
+
+/// What the window of the language servers does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServersAction {
+    /// Shows the log of the server the list's cursor is on.
+    Log,
 }
 
 /// What the list that asks about trust does.
@@ -95,6 +105,7 @@ impl OverlayAction {
             Self::Search(SearchAction::Pick) => "pick_result",
             Self::Find(FindAction::Confirm) => "confirm_find",
             Self::Find(FindAction::Close) => "close_find",
+            Self::Servers(ServersAction::Log) => "open_log",
             Self::Trust(TrustAction::Pick) => "pick_trust",
         }
     }
@@ -107,6 +118,7 @@ impl OverlayAction {
             Self::Search(SearchAction::Pick) => "open the file on the line picked",
             Self::Find(FindAction::Confirm) => "keep the match selected",
             Self::Find(FindAction::Close) => "close the search",
+            Self::Servers(ServersAction::Log) => "show the log of the server picked",
             Self::Trust(TrustAction::Pick) => "answer with the line picked",
         }
     }
@@ -119,12 +131,14 @@ impl OverlayAction {
             (OverlayKind::Search, "pick_result") => Some(Self::Search(SearchAction::Pick)),
             (OverlayKind::Find, "confirm_find") => Some(Self::Find(FindAction::Confirm)),
             (OverlayKind::Find, "close_find") => Some(Self::Find(FindAction::Close)),
+            (OverlayKind::Servers, "open_log") => Some(Self::Servers(ServersAction::Log)),
             (OverlayKind::Trust, "pick_trust") => Some(Self::Trust(TrustAction::Pick)),
             (
                 OverlayKind::Test
                 | OverlayKind::Command
                 | OverlayKind::Search
                 | OverlayKind::Find
+                | OverlayKind::Servers
                 | OverlayKind::Shell
                 | OverlayKind::Trust,
                 _,
