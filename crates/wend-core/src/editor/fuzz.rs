@@ -11,7 +11,7 @@ use crate::{
     FilePath,
     buffer::Changes,
     config::{Config, LanguageSettings},
-    diagnostics::{Diagnostic, Position, Severity, Unit},
+    diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
     frame::{Area, Frame},
     input::{
         Failure, GrammarFiles, Input,
@@ -41,7 +41,7 @@ enum Call {
     Diagnostics {
         path: usize,
         version: Option<u64>,
-        found: usize,
+        found: Vec<(u32, u32, u32, u32)>,
     },
     Key(Key),
     Action(Action),
@@ -132,7 +132,11 @@ fn call() -> impl Strategy<Value = Call> {
             .prop_map(|(path, from, text)| Call::Saved { path, from, text }),
         1 => (0..PATHS.len(), 0..PATHS.len())
             .prop_map(|(from, to)| Call::Renamed { from, to }),
-        2 => (0..PATHS.len(), prop::option::of(0..4u64), 0..3usize)
+        2 => (
+            0..PATHS.len(),
+            prop::option::of(0..4u64),
+            collection::vec((0..4u32, 0..8u32, 0..4u32, 0..8u32), 0..3),
+        )
             .prop_map(|(path, version, found)| Call::Diagnostics { path, version, found }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
@@ -160,23 +164,29 @@ fn fuzz_path(index: usize) -> FilePath {
     FilePath::new(&Path::new("/").join(PATHS[index])).unwrap()
 }
 
-/// A list of `found` warnings from a server for the file at `path`.
-fn diagnostics(path: usize, version: Option<u64>, found: usize) -> Input {
-    let at = Position { line: 0, column: 0 };
-    let diagnostic = Diagnostic {
-        start: at,
-        end: at,
-        severity: Severity::Warning,
-        message: "m".into(),
-        source: None,
-        code: None,
-    };
+/// A list of warnings from a server for the file at `path`, each from a line and a column to
+/// another.
+fn diagnostics(path: usize, version: Option<u64>, found: &[(u32, u32, u32, u32)]) -> Input {
+    let items = found
+        .iter()
+        .map(|&(line, column, end_line, end_column)| Diagnostic {
+            start: Position { line, column },
+            end: Position {
+                line: end_line,
+                column: end_column,
+            },
+            severity: Severity::Warning,
+            message: "m".into(),
+            source: None,
+            code: None,
+        })
+        .collect();
     Input::Diagnostics {
         path: fuzz_path(path),
         server: "ra".into(),
         version,
         unit: Unit::Utf16,
-        items: vec![diagnostic; found].into(),
+        items,
     }
 }
 
@@ -219,6 +229,7 @@ impl Frontend {
         );
         self.collect_outputs();
         self.check_told();
+        self.check_placed();
     }
 
     /// The input a call stands for, none when there is nothing to hand over.
@@ -250,7 +261,7 @@ impl Frontend {
                 path,
                 version,
                 found,
-            } => diagnostics(path, version, found),
+            } => diagnostics(path, version, &found),
             Call::Drawn(index) => {
                 if self.held.is_empty() {
                     return None;
@@ -400,6 +411,33 @@ impl Frontend {
                 rope.to_string()
             );
         }
+    }
+}
+
+impl Frontend {
+    /// Checks that what is said of an open document is placed in its text, or lost.
+    fn check_placed(&self) {
+        for (path, rope) in self.editor.workspace.texts(&self.editor.scratch) {
+            for report in self.editor.diagnostics.reports(path) {
+                check_ranges(report.ranges(), path, rope);
+            }
+        }
+    }
+}
+
+/// Checks the ranges of a report of the open document of `path`, which holds `rope`.
+fn check_ranges(ranges: &Ranges, path: &FilePath, rope: &Rope) {
+    let inside = |byte| byte <= rope.byte_len() && rope.is_char_boundary(byte);
+    match ranges {
+        Ranges::Sent { .. } => panic!("{path:?} is open, so it is placed"),
+        Ranges::Placed(ranges) => assert!(
+            ranges
+                .iter()
+                .all(|range| inside(range.start) && inside(range.end)),
+            "{ranges:?} are in the {} bytes of {path:?}",
+            rope.byte_len()
+        ),
+        Ranges::Lost => {}
     }
 }
 

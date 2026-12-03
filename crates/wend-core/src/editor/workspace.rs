@@ -12,6 +12,7 @@ use crate::{
     FilePath,
     buffer::{Buffer, Changes},
     config::{LanguageSettings, Languages},
+    diagnostics::Store,
     input::GrammarFiles,
     output::Output,
     scratch::Scratch,
@@ -126,13 +127,17 @@ impl Workspace {
             .position(|document| document.path() == Some(path))
     }
 
-    /// The version of the text of the open document of `path`, none when there is none.
-    pub(super) fn version_of(&self, scratch: &Scratch, path: &FilePath) -> Option<u64> {
+    /// The buffer of the open document of `path`, none when there is none.
+    pub(super) fn buffer_of<'a>(
+        &'a self,
+        scratch: &'a Scratch,
+        path: &FilePath,
+    ) -> Option<&'a Buffer> {
         if self.shown_path() == Some(path) {
-            return Some(scratch.buffer().version());
+            return Some(scratch.buffer());
         }
         let index = self.hidden_index(path)?;
-        Some(self.documents[index].buffer().version())
+        Some(self.documents[index].buffer())
     }
 
     fn is_open(&self, path: &FilePath) -> bool {
@@ -211,8 +216,14 @@ impl Workspace {
     /// Puts an `Output::Document` in `outputs` for every document with a path that changed, in
     /// its text or its language, since the frontend was last told of it, the shown one and the
     /// ones that aren't. A document is told of once for each change, and the first time for
-    /// every one.
-    pub(super) fn sync(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) {
+    /// every one. The `diagnostics` of a document that changed follow it here, since a buffer
+    /// gives its changes once.
+    pub(super) fn sync(
+        &mut self,
+        scratch: &mut Scratch,
+        diagnostics: &mut Store,
+        outputs: &mut Vec<Output>,
+    ) {
         if let Some(file) = &self.shown {
             let buffer = scratch.buffer();
             let now = Sent {
@@ -222,6 +233,7 @@ impl Workspace {
             if let Some(is_first) = note_sent(&mut self.sent, &file.path, &now) {
                 let rope = buffer.rope().clone();
                 let changes = scratch.take_changes();
+                diagnostics.follow(&file.path, &rope, &changes);
                 outputs.push(Output::Document {
                     path: file.path.clone(),
                     language: now.language,
@@ -244,6 +256,7 @@ impl Workspace {
             };
             let rope = document.buffer().rope().clone();
             let changes = document.take_changes();
+            diagnostics.follow(&path, &rope, &changes);
             outputs.push(Output::Document {
                 path,
                 language: now.language,

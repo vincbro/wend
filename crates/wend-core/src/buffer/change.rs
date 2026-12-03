@@ -44,6 +44,21 @@ impl Change {
             pos - self.removed_len + self.inserted_len
         }
     }
+
+    /// Returns where the end of a range from before the edit is after it.
+    ///
+    /// An end stays where it is when text is inserted at it, so a range doesn't grow over what
+    /// is typed after it, and an end inside removed text moves back to where that started.
+    #[must_use]
+    pub(crate) fn map_end(&self, end: usize) -> usize {
+        if end <= self.at {
+            end
+        } else if end < self.at + self.removed_len {
+            self.at
+        } else {
+            end - self.removed_len + self.inserted_len
+        }
+    }
 }
 
 #[cfg(test)]
@@ -57,6 +72,17 @@ mod tests {
         assert_eq!(change.map_pos(1), 1, "before");
         assert_eq!(change.map_pos(2), 4, "at, moves past the inserted text");
         assert_eq!(change.map_pos(3), 5, "after");
+    }
+
+    #[test]
+    fn map_end_stays_out_of_what_is_typed_and_removed() {
+        let insert = Change::new(2, 0, 2);
+        assert_eq!(insert.map_end(2), 2, "typed at the end is not part of it");
+        assert_eq!(insert.map_end(3), 5, "typed inside it is");
+
+        let replace = Change::new(2, 2, 1);
+        assert_eq!(replace.map_end(3), 2, "inside moves back to the start");
+        assert_eq!(replace.map_end(4), 3, "right after takes the replacement");
     }
 
     #[test]

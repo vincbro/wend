@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 46663b4af8f8845095386f1a150a20109035d18d4fab2bc4a63e6c4b9b60df8a # shrinks to calls = [Replace { file: 0, server: 0, severities: [Error] }, Replace { file: 0, server: 0, severities: [] }]
+cc 33e8dc0ef1c6b259ed1160f2b76465a4a300880eb9cda918b34699edd0a34fde # shrinks to calls = [Replace { file: 0, server: 0, severities: [Error] }, Edit { file: 0, at: 2263543327012156695, len: 0, text: "\r\na" }]

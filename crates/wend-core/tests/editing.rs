@@ -2011,7 +2011,9 @@ mod frames {
 
 #[cfg(test)]
 mod diagnostics {
-    use wend_core::diagnostics::{Diagnostic, Position, Severity, Unit};
+    use std::iter;
+
+    use wend_core::diagnostics::{Diagnostic, Position, Ranges, Severity, Unit};
 
     use super::*;
 
@@ -2041,8 +2043,8 @@ mod diagnostics {
         assert_eq!(reports.len(), 1, "one server has said something");
         assert_eq!(
             reports[0].ranges(),
-            [diagnostic.start..diagnostic.end],
-            "as the server gave it"
+            &Ranges::Placed(iter::once(1..3).collect()),
+            "bytes of the open text"
         );
         assert_eq!(editor.diagnostics().total().warnings, 1);
 

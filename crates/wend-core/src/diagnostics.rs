@@ -3,10 +3,13 @@
 
 use std::{collections::BTreeMap, ops::Range};
 
-use crate::FilePath;
+use crop::Rope;
+
+use crate::{FilePath, buffer::Changes};
 
 #[cfg(test)]
 mod fuzz;
+mod place;
 
 /// What the columns of a `Position` count, which each server picks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,13 +102,81 @@ pub struct Item {
     pub code: Option<Box<str>>,
 }
 
+/// Where the diagnostics of a report are, all of them in the same state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ranges {
+    /// As the server gave them, of a file that isn't open.
+    Sent {
+        unit: Unit,
+        ranges: Box<[Range<Position>]>,
+    },
+    /// Bytes of the text of the open document, which follow its edits. Each is on char
+    /// boundaries inside the text and starts no later than it ends.
+    Placed(Box<[Range<usize>]>),
+    /// The text became another with nothing to say how, so they are nowhere until the server
+    /// sends a new list.
+    Lost,
+}
+
+impl Ranges {
+    /// How many there are, none when they are lost.
+    fn len(&self) -> Option<usize> {
+        match self {
+            Self::Sent { ranges, .. } => Some(ranges.len()),
+            Self::Placed(ranges) => Some(ranges.len()),
+            Self::Lost => None,
+        }
+    }
+
+    fn check_order(&self) {
+        if let Self::Placed(ranges) = self {
+            assert!(
+                ranges.iter().all(|range| range.start <= range.end),
+                "a range starts no later than it ends"
+            );
+        }
+    }
+
+    /// Turns what was sent into bytes of `rope`.
+    fn place(&mut self, rope: &Rope) {
+        let Self::Sent { unit, ranges } = self else {
+            return;
+        };
+        let placed = ranges
+            .iter()
+            .map(|range| {
+                let start = place::byte_of(rope, range.start, *unit);
+                // A server may give a range that ends before it starts
+                start..place::byte_of(rope, range.end, *unit).max(start)
+            })
+            .collect();
+        *self = Self::Placed(placed);
+    }
+
+    /// Moves what is placed along with `changes`.
+    fn follow(&mut self, changes: &Changes) {
+        let Self::Placed(ranges) = self else {
+            return;
+        };
+        let Changes::Edits(edits) = changes else {
+            *self = Self::Lost;
+            return;
+        };
+        for range in ranges {
+            for edit in edits {
+                let start = edit.map_pos(range.start);
+                *range = start..edit.map_end(range.end).max(start);
+            }
+        }
+    }
+}
+
 /// What one server last said is wrong with one file. Where each diagnostic is stays apart from
 /// what it says, so following an edit passes over positions only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
     server: Box<str>,
-    unit: Unit,
-    ranges: Box<[Range<Position>]>,
+    ranges: Ranges,
     items: Box<[Item]>,
     counts: Counts,
 }
@@ -116,15 +187,9 @@ impl Report {
         &self.server
     }
 
-    /// What the columns of `ranges` count.
+    /// Where each of `items` is, in the same order.
     #[must_use]
-    pub fn unit(&self) -> Unit {
-        self.unit
-    }
-
-    /// Where each of `items` is, in the same order, as the server gave it.
-    #[must_use]
-    pub fn ranges(&self) -> &[Range<Position>] {
+    pub fn ranges(&self) -> &Ranges {
         &self.ranges
     }
 
@@ -142,7 +207,7 @@ impl Report {
 /// The diagnostics of every file a server has said something of, open or not.
 ///
 /// After every call each file has at least one report, no two of them from one server, no report
-/// is empty, a report has as many ranges as items, and the counts of each report and the total
+/// is empty, a report that has ranges has as many as items, none ending before it starts, and the counts of each report and the total
 /// are of the items kept. `check_invariants` checks them, in a store of at most
 /// `MAX_CHECKED_ITEMS`.
 #[derive(Debug, Default)]
@@ -194,14 +259,36 @@ impl Store {
             self.total.add(counts);
             reports.push(Report {
                 server,
-                unit,
-                ranges: ranges.into(),
+                ranges: Ranges::Sent {
+                    unit,
+                    ranges: ranges.into(),
+                },
                 items: items.into(),
                 counts,
             });
         }
         if reports.is_empty() {
             self.files.remove(path);
+        }
+        self.check_invariants();
+    }
+
+    /// Places what was sent of the file at `path`, whose open document holds `rope`. The
+    /// changes of the document have to be taken first, or the next `follow` moves the ranges by
+    /// edits the text already had when they were placed.
+    pub(crate) fn place(&mut self, path: &FilePath, rope: &Rope) {
+        for report in self.files.get_mut(path).into_iter().flatten() {
+            report.ranges.place(rope);
+        }
+        self.check_invariants();
+    }
+
+    /// Takes in that the open document of `path` now holds `rope`, which `changes` led to. What
+    /// was placed moves with them, and what was only sent is placed.
+    pub(crate) fn follow(&mut self, path: &FilePath, rope: &Rope, changes: &Changes) {
+        for report in self.files.get_mut(path).into_iter().flatten() {
+            report.ranges.follow(changes);
+            report.ranges.place(rope);
         }
         self.check_invariants();
     }
@@ -229,7 +316,9 @@ impl Store {
                     "a server has one report of a file"
                 );
                 assert!(!report.items.is_empty(), "an empty list is no report");
-                assert_eq!(report.ranges.len(), report.items.len(), "one range each");
+                report.ranges.check_order();
+                let len = report.ranges.len().unwrap_or(report.items.len());
+                assert_eq!(len, report.items.len(), "one range each");
                 assert_eq!(report.counts, Counts::of(&report.items), "of its items");
                 total.add(report.counts);
             }

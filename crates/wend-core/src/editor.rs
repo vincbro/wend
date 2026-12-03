@@ -129,7 +129,8 @@ impl Editor {
     /// Tells the frontend of every document that changed, ahead of the frame and of anything
     /// else that is said after it.
     fn sync_documents(&mut self) {
-        self.workspace.sync(&mut self.scratch, &mut self.outputs);
+        self.workspace
+            .sync(&mut self.scratch, &mut self.diagnostics, &mut self.outputs);
     }
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
@@ -280,13 +281,20 @@ impl Editor {
         unit: Unit,
         items: Box<[Diagnostic]>,
     ) {
-        let current = self.workspace.version_of(&self.scratch, path);
-        if let (Some(said), Some(current)) = (version, current)
-            && said < current
+        if self.workspace.buffer_of(&self.scratch, path).is_some() {
+            // Takes the edits made so far, which the new list is placed after
+            self.sync_documents();
+        }
+        let buffer = self.workspace.buffer_of(&self.scratch, path);
+        if let (Some(said), Some(buffer)) = (version, buffer)
+            && said < buffer.version()
         {
             return;
         }
         self.diagnostics.replace(path, server, unit, items);
+        if let Some(buffer) = buffer {
+            self.diagnostics.place(path, buffer.rope());
+        }
     }
 
     /// What the language servers last said is wrong with the files.
@@ -474,13 +482,13 @@ mod fuzz;
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{iter, path::Path};
 
     use super::*;
     use crate::{
         FilePath,
         config::Actions,
-        diagnostics::{Position, Severity},
+        diagnostics::{Position, Ranges, Severity},
         input::{
             action::{Action, EditorAction, TextBoxAction},
             key::{Key, KeyCode},
@@ -767,7 +775,8 @@ mod tests {
         };
         editor.apply(file(b"one"));
         editor.apply(file(b"two"));
-        let version = editor.workspace.version_of(&editor.scratch, &open).unwrap();
+        let buffer = editor.workspace.buffer_of(&editor.scratch, &open);
+        let version = buffer.unwrap().version();
         assert!(version > 0, "the text changed");
 
         editor.apply(diagnostics_of(&open, Some(version), 1));
@@ -776,6 +785,91 @@ mod tests {
         editor.apply(diagnostics_of(&open, None, 2));
         editor.apply(diagnostics_of(&closed, Some(0), 1));
         assert_eq!(editor.diagnostics().total().errors, 3);
+    }
+
+    fn placed(editor: &Editor, path: &FilePath) -> Ranges {
+        editor.diagnostics().reports(path)[0].ranges().clone()
+    }
+
+    #[test]
+    fn diagnostics_are_placed_when_their_file_is_open_and_follow_its_edits() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
+        let found = |column: u32| Input::Diagnostics {
+            path: path.clone(),
+            server: "ra".into(),
+            version: None,
+            unit: Unit::Utf8,
+            items: Box::new([Diagnostic {
+                start: Position { line: 0, column },
+                end: Position {
+                    line: 0,
+                    column: column + 2,
+                },
+                severity: Severity::Error,
+                message: "m".into(),
+                source: None,
+                code: None,
+            }]),
+        };
+        let file = |bytes: &[u8]| Input::File {
+            path: path.clone(),
+            name: path.as_path().into(),
+            bytes: bytes.into(),
+            line: None,
+        };
+        let key = |c| Input::Key(Key::new(KeyCode::Char(c)));
+
+        editor.apply(found(2));
+        assert!(
+            matches!(placed(&editor, &path), Ranges::Sent { .. }),
+            "not open"
+        );
+        editor.apply(file(b"abcdef"));
+        assert_eq!(
+            placed(&editor, &path),
+            Ranges::Placed(iter::once(2..4).collect())
+        );
+
+        editor.apply(key('i'));
+        editor.apply(key('x'));
+        assert_eq!(
+            placed(&editor, &path),
+            Ranges::Placed(iter::once(3..5).collect()),
+            "moved"
+        );
+
+        // The list is of the text with the key that is in the same batch
+        editor.apply_batch(&mut vec![key('y'), found(0)]);
+        assert_eq!(
+            placed(&editor, &path),
+            Ranges::Placed(iter::once(0..2).collect()),
+            "not moved again"
+        );
+
+        editor.apply(Input::Key(Key::new(KeyCode::Esc)));
+        editor.apply(Input::Action(Action::TextBox(TextBoxAction::Revert)));
+        assert_eq!(placed(&editor, &path), Ranges::Lost);
+    }
+
+    #[test]
+    fn diagnostics_that_wait_are_placed_when_a_save_names_the_text_for_their_file() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
+        editor.apply(diagnostics_of(&path, None, 1));
+        assert!(
+            matches!(placed(&editor, &path), Ranges::Sent { .. }),
+            "no file yet"
+        );
+
+        editor.apply(Input::Saved {
+            path: path.clone(),
+            name: path.as_path().into(),
+            from: None,
+            rope: editor.scratch.buffer().rope().clone(),
+        });
+
+        assert!(matches!(placed(&editor, &path), Ranges::Placed(_)), "named");
     }
 
     #[test]

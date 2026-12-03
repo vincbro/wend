@@ -5,8 +5,8 @@ use std::{collections::BTreeMap, path::Path};
 
 use proptest::{collection, prelude::*};
 
-use super::{Counts, Diagnostic, Position, Severity, Store, Unit};
-use crate::FilePath;
+use super::{Counts, Diagnostic, Position, Ranges, Severity, Store, Unit};
+use crate::{FilePath, buffer::Buffer, text_box::fuzz as text_box_fuzz};
 
 #[derive(Debug, Clone)]
 enum Call {
@@ -17,6 +17,13 @@ enum Call {
     },
     Forget {
         file: usize,
+    },
+    /// Edits the text of the file, which opens it, and has the store follow.
+    Edit {
+        file: usize,
+        at: usize,
+        len: usize,
+        text: String,
     },
 }
 
@@ -34,6 +41,8 @@ fn call() -> impl Strategy<Value = Call> {
         4 => (0..FILES.len(), 0..SERVERS.len(), collection::vec(severity, 0..4))
             .prop_map(|(file, server, severities)| Call::Replace { file, server, severities }),
         1 => (0..FILES.len()).prop_map(|file| Call::Forget { file }),
+        4 => (0..FILES.len(), any::<usize>(), 0..6usize, text_box_fuzz::text())
+            .prop_map(|(file, at, len, text)| Call::Edit { file, at, len, text }),
     ]
 }
 
@@ -42,10 +51,9 @@ fn file(index: usize) -> FilePath {
 }
 
 fn diagnostic(severity: Severity) -> Diagnostic {
-    let at = Position { line: 0, column: 0 };
     Diagnostic {
-        start: at,
-        end: at,
+        start: Position { line: 0, column: 1 },
+        end: Position { line: 1, column: 2 },
         severity,
         message: "m".into(),
         source: None,
@@ -53,10 +61,34 @@ fn diagnostic(severity: Severity) -> Diagnostic {
     }
 }
 
+/// Moves `byte` back onto a char boundary of the text of `buffer`.
+fn snap(buffer: &Buffer, mut byte: usize) -> usize {
+    while !buffer.rope().is_char_boundary(byte) {
+        byte -= 1;
+    }
+    byte
+}
+
+/// Checks that what is placed of a file is in the text `buffer` holds of it.
+fn check_placed(store: &Store, path: &FilePath, buffer: &Buffer) {
+    let rope = buffer.rope();
+    for report in store.reports(path) {
+        if let Ranges::Placed(ranges) = report.ranges() {
+            assert!(
+                ranges.iter().all(|range| range.end <= rope.byte_len()
+                    && rope.is_char_boundary(range.start)
+                    && rope.is_char_boundary(range.end)),
+                "{ranges:?} are in the text"
+            );
+        }
+    }
+}
+
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(calls in collection::vec(call(), 0..32)) {
         let mut store = Store::default();
+        let mut buffers: [Option<Buffer>; FILES.len()] = Default::default();
         let mut model = BTreeMap::<(usize, usize), Vec<Severity>>::new();
 
         for call in calls {
@@ -64,11 +96,33 @@ proptest! {
                 Call::Replace { file: at, server, severities } => {
                     let diagnostics = severities.iter().copied().map(diagnostic).collect();
                     store.replace(&file(at), SERVERS[server].into(), Unit::Utf8, diagnostics);
+                    // As the editor does, whose buffers have had their changes taken by then
+                    if let Some(buffer) = &buffers[at] {
+                        store.place(&file(at), buffer.rope());
+                    }
                     model.insert((at, server), severities);
                 }
                 Call::Forget { file: at } => {
                     store.forget(&file(at));
                     model.retain(|key, _| key.0 != at);
+                }
+                Call::Edit { file: at, at: from, len, text } => {
+                    let buffer = buffers[at].get_or_insert_with(|| {
+                        let mut buffer = Buffer::from("é\r\n🦀 text\n");
+                        let changes = buffer.take_changes();
+                        store.follow(&file(at), buffer.rope(), &changes);
+                        buffer
+                    });
+                    let start = snap(buffer, from % (buffer.rope().byte_len() + 1));
+                    let end = snap(buffer, (start + len).min(buffer.rope().byte_len()));
+                    buffer.edit(start..end, &text);
+                    let changes = buffer.take_changes();
+                    store.follow(&file(at), buffer.rope(), &changes);
+                }
+            }
+            for (at, buffer) in buffers.iter().enumerate() {
+                if let Some(buffer) = buffer {
+                    check_placed(&store, &file(at), buffer);
                 }
             }
             store.check_invariants();
