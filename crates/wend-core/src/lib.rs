@@ -9,6 +9,8 @@ extern crate self as wend_core;
 pub mod buffer;
 pub mod config;
 pub mod editor;
+mod file_path;
+pub use file_path::FilePath;
 pub mod frame;
 pub mod input;
 pub mod layout;

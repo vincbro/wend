@@ -7,13 +7,14 @@
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{Arc, mpsc},
+    sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
 use serde_json::Value;
 use wend_core::{
+    FilePath,
     config::{self, Server},
     input::{Failure, Input},
 };
@@ -39,8 +40,9 @@ pub(crate) use session::Document;
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
 
 enum Message {
-    Document { path: Arc<Path>, document: Document },
+    Document { path: FilePath, document: Document },
     Heard { server: usize, heard: Heard },
+    Close { path: FilePath },
     Trust { folder: Box<Path>, trusted: bool },
     Stop,
 }
@@ -71,13 +73,18 @@ impl Lsp {
     /// Tells the server of `document`'s language what the file at `path` holds, starting it
     /// first when it isn't running. A language with no server is nothing to do, and a root
     /// that isn't trusted waits until it is.
-    pub(crate) fn document(&self, path: Arc<Path>, document: Document) {
+    pub(crate) fn document(&self, path: FilePath, document: Document) {
         // Only fails when the thread panicked, which has been printed
         drop(self.messages.send(Message::Document { path, document }));
     }
 }
 
 impl Lsp {
+    /// Closes the document at `path` on the server that was told of it.
+    pub(crate) fn close(&self, path: FilePath) {
+        drop(self.messages.send(Message::Close { path }));
+    }
+
     /// Trusts `folder` or stops trusting it. The servers that may now run are started, and the
     /// ones that may no longer are killed.
     pub(crate) fn trust(&self, folder: Box<Path>, trusted: bool) {
@@ -118,7 +125,7 @@ struct Manager {
     servers: Vec<Slot>,
     trust: Trust,
     /// The newest of each document that has a server, to tell one that starts later.
-    documents: BTreeMap<Arc<Path>, Document>,
+    documents: BTreeMap<FilePath, Document>,
 }
 
 impl Manager {
@@ -126,6 +133,7 @@ impl Manager {
         for message in waiting {
             match message {
                 Message::Document { path, document } => self.sync(&path, document),
+                Message::Close { path } => self.close(&path),
                 Message::Trust { folder, trusted } => self.set_trust(&folder, trusted),
                 Message::Heard { server, heard } => self.heard(server, heard),
                 Message::Stop => break,
@@ -134,14 +142,14 @@ impl Manager {
         self.stop(waiting);
     }
 
-    fn sync(&mut self, path: &Arc<Path>, document: Document) {
+    fn sync(&mut self, path: &FilePath, document: Document) {
         // A copy shares the tables, and leaves `self` free to start the server
         let languages = self.languages.clone();
         let Some((name, server)) = languages.server_of(&document.language) else {
             return;
         };
-        let root = location::root(path, &server.roots);
-        self.documents.insert(Arc::clone(path), document.clone());
+        let root = location::root(path.as_path(), &server.roots);
+        self.documents.insert(path.clone(), document.clone());
         if !self.trust.covers(root) {
             self.check_invariants();
             return;
@@ -162,7 +170,21 @@ impl Manager {
         });
         if let Some((process, session)) = &mut self.servers[index].running {
             let mut out = Vec::new();
-            session.sync(location::uri(path), document, &mut out);
+            session.sync(location::uri(path.as_path()), document, &mut out);
+            send(process, out);
+        }
+        self.check_invariants();
+    }
+
+    fn close(&mut self, path: &FilePath) {
+        self.documents.remove(path);
+        for (process, session) in self
+            .servers
+            .iter_mut()
+            .filter_map(|slot| slot.running.as_mut())
+        {
+            let mut out = Vec::new();
+            session.close(&location::uri(path.as_path()), &mut out);
             send(process, out);
         }
         self.check_invariants();
@@ -174,7 +196,7 @@ impl Manager {
             .documents
             .iter()
             .filter(|(path, document)| !self.is_allowed(path, document))
-            .map(|(path, document)| (Arc::clone(path), document.clone()))
+            .map(|(path, document)| (path.clone(), document.clone()))
             .collect();
         if let Err(err) = self.trust.set(folder, trusted) {
             self.send_failure(Failure::Trust {
@@ -193,10 +215,13 @@ impl Manager {
     }
 
     /// Whether the root of the server of `document` is trusted.
-    fn is_allowed(&self, path: &Path, document: &Document) -> bool {
+    fn is_allowed(&self, path: &FilePath, document: &Document) -> bool {
         self.languages
             .server_of(&document.language)
-            .is_some_and(|(_, server)| self.trust.covers(location::root(path, &server.roots)))
+            .is_some_and(|(_, server)| {
+                self.trust
+                    .covers(location::root(path.as_path(), &server.roots))
+            })
     }
 
     /// Starts the server `name` as number `index`, saying why when it can't.
@@ -371,6 +396,10 @@ mod tests {
         trust
     }
 
+    fn file(path: &Path) -> FilePath {
+        FilePath::new(path).unwrap()
+    }
+
     fn document() -> Document {
         Document {
             language: "x".into(),
@@ -390,9 +419,9 @@ mod tests {
     fn a_server_that_exits_is_said_once_and_not_started_again() {
         let folder = folder("lsp-exit");
         let (lsp, answers) = start("exit 1");
-        let path: Arc<Path> = folder.join("a.x").into();
+        let path = file(&folder.join("a.x"));
 
-        lsp.document(Arc::clone(&path), document());
+        lsp.document(path.clone(), document());
         assert_eq!(reason(&answers), "it exited");
         lsp.document(path, document());
 
@@ -409,7 +438,7 @@ mod tests {
         let languages = Languages::new(config, grammars, None).unwrap();
         let lsp = Lsp::new(languages, Trust::default(), input);
 
-        lsp.document(Path::new("/p/a.x").into(), document());
+        lsp.document(file(Path::new("/p/a.x")), document());
         assert!(
             answers.recv_timeout(Duration::from_millis(300)).is_err(),
             "not even tried"
@@ -431,7 +460,7 @@ mod tests {
         let languages = Languages::new(config, grammars, None).unwrap();
         let lsp = Lsp::new(languages, everything(), input);
 
-        lsp.document(Path::new("/a.x").into(), document());
+        lsp.document(file(Path::new("/a.x")), document());
 
         assert!(reason(&answers).starts_with("cannot run wend-no-such-server"));
     }
@@ -445,7 +474,7 @@ mod tests {
             body.len()
         ));
 
-        lsp.document(folder.join("a.x").into(), document());
+        lsp.document(file(&folder.join("a.x")), document());
 
         assert_eq!(reason(&answers), "it refused to start: no");
         drop(fs::remove_dir_all(folder));
@@ -464,7 +493,7 @@ mod tests {
         );
         let (lsp, answers) = start(&script);
 
-        lsp.document(folder.join("a.x").into(), document());
+        lsp.document(file(&folder.join("a.x")), document());
         let deadline = Instant::now() + Duration::from_secs(10);
         while !fs::read_to_string(&log).is_ok_and(|said| said.contains("the text")) {
             assert!(Instant::now() < deadline, "the text never came");

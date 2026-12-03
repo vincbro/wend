@@ -5,9 +5,12 @@ use std::{
     sync::Arc,
 };
 
+use crop::Rope;
+
 use super::{Error, Result};
 use crate::{
-    buffer::Buffer,
+    FilePath,
+    buffer::{Buffer, Changes},
     config::{LanguageSettings, Languages},
     input::GrammarFiles,
     output::Output,
@@ -18,25 +21,16 @@ use crate::{
 
 mod document;
 use document::Document;
+pub(super) use document::Named;
 
 /// How many times text is parsed again after the languages it names are settled, since the text
 /// of one language can name another.
 const SETTLE_PASSES: usize = 4;
 
-/// Where a save goes and what it does to the file shown.
-#[derive(Debug)]
-pub(super) struct SavePlan {
-    pub(super) path: Box<Path>,
-    /// Whether the save is a copy that leaves the document as dirty as it was.
-    pub(super) is_copy: bool,
-    /// Whether the save names a document that had no path.
-    pub(super) names: bool,
-}
-
 /// The files that are open, and the grammars they are written in.
 ///
-/// `documents` holds every open document except the one the scratch shows, whose path is
-/// `shown_path`, so each open file lives in exactly one place. The buffer shown is the
+/// `documents` holds every open document except the one the scratch shows, whose file is
+/// `shown`, so each open file lives in exactly one place. The buffer shown is the
 /// scratch's, so what changes it takes the scratch.
 ///
 /// After every public call every hidden buffer keeps its own invariants, no path is open twice,
@@ -46,7 +40,7 @@ pub(super) struct SavePlan {
 pub(super) struct Workspace {
     documents: Vec<Document>,
     /// The file the scratch's buffer came from, none for a buffer that never had one.
-    shown_path: Option<Box<Path>>,
+    shown: Option<Named>,
     loader: Loader,
     /// The languages the frontend was asked about and hasn't answered yet, so a buffer opened
     /// meanwhile doesn't ask again.
@@ -59,7 +53,7 @@ pub(super) struct Workspace {
     /// The languages the frontend answered for with no grammar, whose names stay plain text.
     unavailable_grammars: HashSet<LanguageTag>,
     /// What each file was last sent as, with `Output::Document`.
-    sent: HashMap<Arc<Path>, Sent>,
+    sent: HashMap<FilePath, Sent>,
 }
 
 /// What a document was when `Output::Document` last told the frontend of it.
@@ -69,23 +63,26 @@ struct Sent {
     language: Option<LanguageTag>,
 }
 
-/// Notes that the document at `path` is now `now`. Returns the path to send it with, none when
-/// that is what was sent last. A path is allocated the first time only.
-fn note_sent(sent: &mut HashMap<Arc<Path>, Sent>, path: &Path, now: &Sent) -> Option<Arc<Path>> {
-    let path = match sent.get_key_value(path) {
-        Some((_, last)) if last == now => return None,
-        Some((known, _)) => Arc::clone(known),
-        None => path.into(),
-    };
-    sent.insert(Arc::clone(&path), now.clone());
-    Some(path)
+/// Notes that the document at `path` is now `now`. Returns whether that is news, and if so
+/// whether it is the first said of the path.
+fn note_sent(sent: &mut HashMap<FilePath, Sent>, path: &FilePath, now: &Sent) -> Option<bool> {
+    if sent.get(path) == Some(now) {
+        return None;
+    }
+    Some(sent.insert(path.clone(), now.clone()).is_none())
+}
+
+/// What to say changed. The first time a path is told it is the whole text, since the edits of
+/// a renamed document are of a text nobody has by this path.
+fn changes_to_tell(is_first: bool, changes: Changes) -> Changes {
+    if is_first { Changes::Replaced } else { changes }
 }
 
 impl Workspace {
     pub(super) fn new(loader: Loader) -> Self {
         Self {
             documents: vec![],
-            shown_path: None,
+            shown: None,
             loader,
             requested_languages: HashSet::new(),
             settings: HashMap::new(),
@@ -95,23 +92,20 @@ impl Workspace {
         }
     }
 
-    /// Shows the file at `path` in `scratch`, reusing its document if it's among the open
-    /// documents. The document shown before joins them.
+    /// Shows `file`, which holds `bytes`, in `scratch`, reusing its document if it's among the
+    /// open documents. The document shown before joins them.
     pub(super) fn show_file(
         &mut self,
         scratch: &mut Scratch,
-        path: Box<Path>,
+        file: Named,
         bytes: &[u8],
     ) -> Result<()> {
-        if self.shown_path.as_deref() == Some(&*path) {
+        if self.shown_path() == Some(&file.path) {
             scratch.update(bytes)?;
+            self.shown = Some(file);
             return Ok(());
         }
-        let buffer = match self
-            .documents
-            .iter()
-            .position(|document| document.path() == Some(&*path))
-        {
+        let buffer = match self.hidden_index(&file.path) {
             Some(index) => {
                 // Before it leaves the list, so bytes that can't be taken don't lose the document
                 self.documents[index].update(bytes)?;
@@ -120,8 +114,88 @@ impl Workspace {
             None => Buffer::from_bytes(bytes)?,
         };
         let hidden = scratch.open_buffer(buffer);
-        let hidden_path = self.shown_path.replace(path);
-        self.documents.push(Document::new(hidden_path, hidden));
+        let hidden_file = self.shown.replace(file);
+        self.documents.push(Document::new(hidden_file, hidden));
+        Ok(())
+    }
+
+    /// Where the document of `path` is among the ones that aren't shown.
+    fn hidden_index(&self, path: &FilePath) -> Option<usize> {
+        self.documents
+            .iter()
+            .position(|document| document.path() == Some(path))
+    }
+
+    fn is_open(&self, path: &FilePath) -> bool {
+        self.shown_path() == Some(path) || self.hidden_index(path).is_some()
+    }
+
+    /// The paths of the open documents that aren't shown, which a save of the shown text to
+    /// another path may not write over.
+    pub(super) fn hidden_files(&self) -> Box<[FilePath]> {
+        self.documents
+            .iter()
+            .filter_map(|document| document.path().cloned())
+            .collect()
+    }
+
+    /// Takes in that `rope`, the text the document of `from` had, was written to
+    /// `file`. A document with no path is named by it, and the document of that path is clean if
+    /// its text stayed. A copy of a named document changes nothing.
+    pub(super) fn saved(
+        &mut self,
+        scratch: &mut Scratch,
+        file: Named,
+        from: Option<&FilePath>,
+        rope: Rope,
+    ) {
+        if from.is_some_and(|from| *from != file.path) {
+            return;
+        }
+        if from.is_none() && self.is_open(&file.path) {
+            return;
+        }
+        if self.shown_path() == from {
+            self.shown = Some(file);
+            scratch.saved(rope);
+            return;
+        }
+        let Some(document) = self
+            .documents
+            .iter_mut()
+            .find(|document| document.path() == from)
+        else {
+            return;
+        };
+        document.set_file(file);
+        document.saved(rope);
+    }
+
+    /// Moves the document of `from`, if there is one, to `to`. The old path is closed if it was
+    /// sent, so the new one is told of as a document of its own.
+    pub(super) fn rename(
+        &mut self,
+        from: &FilePath,
+        to: FilePath,
+        outputs: &mut Vec<Output>,
+    ) -> Result<()> {
+        if !self.is_open(from) || *from == to {
+            return Ok(());
+        }
+        if self.is_open(&to) {
+            return Err(Error::PathOpen(to.as_path().into()));
+        }
+        let file = Named {
+            name: to.as_path().into(),
+            path: to,
+        };
+        if self.sent.remove(from).is_some() {
+            outputs.push(Output::Close { path: from.clone() });
+        }
+        match self.hidden_index(from) {
+            Some(index) => self.documents[index].set_file(file),
+            None => self.shown = Some(file),
+        }
         Ok(())
     }
 
@@ -130,39 +204,43 @@ impl Workspace {
     /// ones that aren't. A document is told of once for each change, and the first time for
     /// every one.
     pub(super) fn sync(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) {
-        if let Some(path) = self.shown_path.as_deref() {
+        if let Some(file) = &self.shown {
             let buffer = scratch.buffer();
             let now = Sent {
                 version: buffer.version(),
                 language: buffer.language().cloned(),
             };
-            if let Some(path) = note_sent(&mut self.sent, path, &now) {
+            if let Some(is_first) = note_sent(&mut self.sent, &file.path, &now) {
+                let rope = buffer.rope().clone();
+                let changes = scratch.take_changes();
                 outputs.push(Output::Document {
-                    path,
+                    path: file.path.clone(),
                     language: now.language,
                     version: now.version,
-                    rope: buffer.rope().clone(),
-                    changes: scratch.take_changes(),
+                    rope,
+                    changes: changes_to_tell(is_first, changes),
                 });
             }
         }
         for document in &mut self.documents {
-            let Some(path) = document.path() else {
+            let Some(path) = document.path().cloned() else {
                 continue;
             };
             let now = Sent {
                 version: document.buffer().version(),
                 language: document.buffer().language().cloned(),
             };
-            let Some(path) = note_sent(&mut self.sent, path, &now) else {
+            let Some(is_first) = note_sent(&mut self.sent, &path, &now) else {
                 continue;
             };
+            let rope = document.buffer().rope().clone();
+            let changes = document.take_changes();
             outputs.push(Output::Document {
                 path,
                 language: now.language,
                 version: now.version,
-                rope: document.buffer().rope().clone(),
-                changes: document.take_changes(),
+                rope,
+                changes: changes_to_tell(is_first, changes),
             });
         }
     }
@@ -171,37 +249,6 @@ impl Workspace {
     /// opened later may ask again.
     pub(super) fn language_failed(&mut self, tag: &LanguageTag) {
         self.requested_languages.remove(tag);
-    }
-
-    /// Works out where a save to `target` goes, the file shown if there is none.
-    ///
-    /// A save to a path writes there. For an unnamed document that names it, so it is clean and
-    /// later saves go there. For a named one it is a copy. A path that is another open
-    /// document's is refused, since each path is kept in one place.
-    pub(super) fn save_plan(&self, target: Option<&Path>) -> Result<SavePlan> {
-        let Some(path) = target.or(self.shown_path.as_deref()) else {
-            return Err(Error::NoPath);
-        };
-        let own = self.shown_path.as_deref() == Some(path);
-        let names = self.shown_path.is_none();
-        if !own
-            && self
-                .documents
-                .iter()
-                .any(|document| document.path() == Some(path))
-        {
-            return Err(Error::PathOpen(path.into()));
-        }
-        Ok(SavePlan {
-            path: path.into(),
-            is_copy: !own && !names,
-            names,
-        })
-    }
-
-    /// Names the document shown, which had no path.
-    pub(super) fn name_shown(&mut self, path: Box<Path>) {
-        self.shown_path = Some(path);
     }
 
     /// Reparses the shown buffer if its text changed, and settles the languages its text names,
@@ -351,8 +398,13 @@ impl Workspace {
     }
 
     /// The file the scratch shows, none for a buffer that never had one.
-    pub(super) fn shown_path(&self) -> Option<&Path> {
-        self.shown_path.as_deref()
+    pub(super) fn shown_path(&self) -> Option<&FilePath> {
+        self.shown.as_ref().map(|file| &file.path)
+    }
+
+    /// The name the user is shown for the file the scratch shows, if it has one.
+    pub(super) fn shown_name(&self) -> Option<&Path> {
+        self.shown.as_ref().map(|file| &*file.name)
     }
 
     /// Forgets what the frontend said of every language, since it came from a config that is
@@ -387,7 +439,7 @@ impl Workspace {
         for document in &self.documents {
             document.buffer().check_invariants();
         }
-        let paths: Vec<_> = iter::once(self.shown_path.as_deref())
+        let paths: Vec<_> = iter::once(self.shown_path())
             .chain(self.documents.iter().map(Document::path))
             .flatten()
             .collect();
@@ -395,13 +447,13 @@ impl Workspace {
             assert!(
                 !paths[..index].contains(path),
                 "show_file reuses the buffer of a file that is open, so {} is in one place",
-                path.display()
+                path.as_path().display()
             );
         }
 
         assert!(
-            self.sent.keys().all(|path| paths.contains(&&**path)),
-            "a document is only sent while it is open, and none is ever closed"
+            self.sent.keys().all(|path| paths.contains(&path)),
+            "a document is only sent while it is open, and rename closes the one it moves"
         );
         assert!(
             self.requested_languages
@@ -427,10 +479,9 @@ impl Workspace {
     }
 
     /// The text of every document that has a path, the shown one and the others.
-    pub(super) fn texts<'a>(&'a self, scratch: &'a Scratch) -> Vec<(&'a Path, &'a crop::Rope)> {
+    pub(super) fn texts<'a>(&'a self, scratch: &'a Scratch) -> Vec<(&'a FilePath, &'a Rope)> {
         let shown = self
-            .shown_path
-            .as_deref()
+            .shown_path()
             .map(|path| (path, scratch.buffer().rope()));
         let hidden = self
             .documents
@@ -441,7 +492,10 @@ impl Workspace {
 
     /// The paths of the documents that are not shown.
     pub(super) fn hidden_paths(&self) -> Vec<Option<&Path>> {
-        self.documents.iter().map(Document::path).collect()
+        self.documents
+            .iter()
+            .map(|document| document.path().map(FilePath::as_path))
+            .collect()
     }
 }
 
@@ -492,44 +546,5 @@ mod tests {
             0,
             "the buffer got the grammar while it was out of sight"
         );
-    }
-
-    #[test]
-    fn a_save_to_a_path_open_as_another_document_is_refused() {
-        let mut scratch =
-            Scratch::new(Rect::new(0, 0, Area::new(80, 24)), &Config::default()).unwrap();
-        let mut workspace = Workspace::new(Loader::new().unwrap());
-        for name in ["a.txt", "b.txt"] {
-            workspace
-                .show_file(&mut scratch, Path::new(name).into(), b"abc")
-                .unwrap();
-        }
-
-        let refused = workspace.save_plan(Some(Path::new("a.txt")));
-
-        assert!(
-            matches!(refused, Err(Error::PathOpen(_))),
-            "a path kept as another document is refused"
-        );
-    }
-
-    #[test]
-    fn a_save_without_a_target_goes_to_the_shown_path() {
-        let mut scratch =
-            Scratch::new(Rect::new(0, 0, Area::new(80, 24)), &Config::default()).unwrap();
-        let mut workspace = Workspace::new(Loader::new().unwrap());
-        assert!(
-            matches!(workspace.save_plan(None), Err(Error::NoPath)),
-            "nothing is shown from a file, so there is no path to save to"
-        );
-
-        workspace
-            .show_file(&mut scratch, Path::new("a.txt").into(), b"abc")
-            .unwrap();
-
-        let plan = workspace.save_plan(None).unwrap();
-        assert_eq!(&*plan.path, Path::new("a.txt"));
-        assert!(!plan.is_copy, "a save to the shown path is no copy");
-        assert!(!plan.names, "and the document already has a name");
     }
 }

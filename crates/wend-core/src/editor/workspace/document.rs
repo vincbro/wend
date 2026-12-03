@@ -1,25 +1,46 @@
 use std::{path::Path, sync::Arc};
 
+use crop::Rope;
+
 use crate::{
+    FilePath,
     buffer::{self, Buffer, Changes},
     syntax::Grammar,
 };
+
+/// The file a document is of: the path it is known by, and the name it was asked for by, which
+/// is the one the user is shown.
+#[derive(Debug, Clone)]
+pub(in crate::editor) struct Named {
+    pub(in crate::editor) path: FilePath,
+    pub(in crate::editor) name: Box<Path>,
+}
 
 /// A buffer and the file it came from, which a buffer doesn't know. A document without a path
 /// was never loaded from one.
 #[derive(Debug)]
 pub(super) struct Document {
-    path: Option<Box<Path>>,
+    file: Option<Named>,
     buffer: Buffer,
 }
 
 impl Document {
-    pub(super) fn new(path: Option<Box<Path>>, buffer: Buffer) -> Self {
-        Self { path, buffer }
+    pub(super) fn new(file: Option<Named>, buffer: Buffer) -> Self {
+        Self { file, buffer }
     }
 
-    pub(super) fn path(&self) -> Option<&Path> {
-        self.path.as_deref()
+    pub(super) fn path(&self) -> Option<&FilePath> {
+        self.file.as_ref().map(|file| &file.path)
+    }
+
+    /// Gives the document another file, or its first.
+    pub(super) fn set_file(&mut self, file: Named) {
+        self.file = Some(file);
+    }
+
+    /// Takes what was saved of the text, see `Buffer::saved`.
+    pub(super) fn saved(&mut self, rope: Rope) {
+        self.buffer.saved(rope);
     }
 
     pub(super) fn buffer(&self) -> &Buffer {
@@ -49,7 +70,7 @@ impl Document {
     }
 
     /// Gives up the path and the buffer.
-    pub(super) fn into_parts(self) -> (Option<Box<Path>>, Buffer) {
-        (self.path, self.buffer)
+    pub(super) fn into_parts(self) -> (Option<Named>, Buffer) {
+        (self.file, self.buffer)
     }
 }

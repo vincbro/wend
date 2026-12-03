@@ -8,9 +8,11 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use wend_core::{
-    Rope,
+    FilePath, Rope,
     input::{Failure, Input},
 };
+
+use crate::real_path;
 
 /// The reads and writes of files, done on a thread of its own so a slow disk never holds up the
 /// screen. The requests are done in the order they came in, so a read of a path that was
@@ -25,9 +27,18 @@ enum Request {
         line: Option<usize>,
     },
     Write {
-        path: Box<Path>,
+        path: FilePath,
         rope: Rope,
     },
+    SaveAs(SaveAs),
+}
+
+/// A write to a path the user typed, see `Output::SaveAs`.
+pub(crate) struct SaveAs {
+    pub(crate) path: Box<Path>,
+    pub(crate) taken: Box<[FilePath]>,
+    pub(crate) from: Option<FilePath>,
+    pub(crate) rope: Rope,
 }
 
 impl Files {
@@ -38,15 +49,21 @@ impl Files {
         Self { requests }
     }
 
-    /// Asks for the file at `path`, which comes back as `Input::File` with the same path and
-    /// `line`, or as `Input::Failed`. The path is the editor's, absolute and normal already.
+    /// Asks for the file the absolute `path` names, which comes back as `Input::File` with its
+    /// resolved path, `path` as its name and the same `line`, or as `Input::Failed`.
     pub(crate) fn read(&self, path: Box<Path>, line: Option<usize>) -> Result<()> {
         self.send(Request::Read { path, line })
     }
 
     /// Asks for `rope` to be written to `path`. Only a failure comes back, as `Input::Failed`.
-    pub(crate) fn write(&self, path: Box<Path>, rope: Rope) -> Result<()> {
+    pub(crate) fn write(&self, path: FilePath, rope: Rope) -> Result<()> {
         self.send(Request::Write { path, rope })
+    }
+
+    /// Asks for a write to a path that has to be resolved first. It comes back as
+    /// `Input::Saved`, or as `Input::Failed`.
+    pub(crate) fn save_as(&self, save: SaveAs) -> Result<()> {
+        self.send(Request::SaveAs(save))
     }
 
     fn send(&self, request: Request) -> Result<()> {
@@ -61,7 +78,8 @@ fn serve(waiting: &mpsc::Receiver<Request>, input: &mpsc::Sender<Input>) {
     for request in waiting {
         let answer = match request {
             Request::Read { path, line } => Some(read(path, line)),
-            Request::Write { path, rope } => write(path, rope.chunks()),
+            Request::Write { path, rope } => write(&path, rope.chunks()),
+            Request::SaveAs(save) => Some(save_as(save)),
         };
         let Some(answer) = answer else {
             continue;
@@ -76,16 +94,21 @@ fn serve(waiting: &mpsc::Receiver<Request>, input: &mpsc::Sender<Input>) {
 /// Reads the file the editor asked for, as the input that answers it. A file that doesn't exist
 /// yet is an empty one with that path, which the first save creates. A file that can't be read
 /// is the user's to hear about, so it answers with the failure and the editor goes on.
-fn read(path: Box<Path>, line: Option<usize>) -> Input {
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => Ok(bytes.into_boxed_slice()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Box::default()),
+fn read(name: Box<Path>, line: Option<usize>) -> Input {
+    let found = real_path::resolve(&name).and_then(|path| match fs::read(path.as_path()) {
+        Ok(bytes) => Ok((path, bytes.into_boxed_slice())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok((path, Box::default())),
         Err(error) => Err(error),
-    };
-    match bytes {
-        Ok(bytes) => Input::File { path, bytes, line },
-        Err(error) => Input::Failed(Failure::Read {
+    });
+    match found {
+        Ok((path, bytes)) => Input::File {
             path,
+            name,
+            bytes,
+            line,
+        },
+        Err(error) => Input::Failed(Failure::Read {
+            path: name,
             reason: error.to_string().into(),
         }),
     }
@@ -93,12 +116,43 @@ fn read(path: Box<Path>, line: Option<usize>) -> Input {
 
 /// Writes the text the editor asked for, and returns the failure when it can't, to tell the
 /// editor.
-fn write<'a>(path: Box<Path>, chunks: impl Iterator<Item = &'a str>) -> Option<Input> {
-    let error = write_file(&path, chunks).err()?;
+fn write<'a>(path: &FilePath, chunks: impl Iterator<Item = &'a str>) -> Option<Input> {
+    let error = write_file(path.as_path(), chunks).err()?;
     Some(Input::Failed(Failure::Write {
-        path,
+        path: path.as_path().into(),
         reason: error.to_string().into(),
     }))
+}
+
+/// Resolves the path typed, and writes there unless another document has the file.
+fn save_as(save: SaveAs) -> Input {
+    let SaveAs {
+        path: name,
+        taken,
+        from,
+        rope,
+    } = save;
+    let written = real_path::resolve(&name)
+        .map_err(|error| error.to_string())
+        .and_then(|path| {
+            if taken.contains(&path) {
+                return Err("it is already open as another document".to_owned());
+            }
+            write_file(path.as_path(), rope.chunks()).map_err(|error| error.to_string())?;
+            Ok(path)
+        });
+    match written {
+        Ok(path) => Input::Saved {
+            path,
+            name,
+            from,
+            rope,
+        },
+        Err(reason) => Input::Failed(Failure::Write {
+            path: name,
+            reason: reason.into(),
+        }),
+    }
 }
 
 /// Writes the text chunk by chunk, so it is never copied into one string first.
@@ -145,12 +199,16 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{os::unix::fs::symlink, slice, time::Duration};
 
     use super::{
         testing::{folder, pipe},
         *,
     };
+
+    fn resolved(path: &Path) -> FilePath {
+        real_path::resolve(path).unwrap()
+    }
 
     /// How long a test waits for an answer before it says there is none.
     const PATIENCE: Duration = Duration::from_secs(10);
@@ -158,12 +216,12 @@ mod tests {
     #[test]
     fn a_read_after_a_write_of_the_same_path_sees_what_was_written() {
         let folder = folder("order");
-        let path: Box<Path> = folder.join("a.txt").into();
+        let path = resolved(&folder.join("a.txt"));
         let (input, answers) = mpsc::channel();
         let files = Files::new(input);
 
         files.write(path.clone(), Rope::from("written")).unwrap();
-        files.read(path.clone(), None).unwrap();
+        files.read(path.as_path().into(), None).unwrap();
 
         match answers.recv_timeout(PATIENCE).unwrap() {
             Input::File { bytes, .. } => assert_eq!(&*bytes, b"written"),
@@ -194,9 +252,9 @@ mod tests {
         let files = Files::new(input);
 
         // A folder is no file to write to
-        files.write(folder.clone().into(), Rope::from("x")).unwrap();
+        files.write(resolved(&folder), Rope::from("x")).unwrap();
         files
-            .write(folder.join("ok.txt").into(), Rope::from("x"))
+            .write(resolved(&folder.join("ok.txt")), Rope::from("x"))
             .unwrap();
         files.read(folder.join("ok.txt").into(), None).unwrap();
 
@@ -215,13 +273,45 @@ mod tests {
     }
 
     #[test]
+    fn a_save_to_a_link_writes_its_target_unless_another_document_has_it() {
+        let folder = folder("save-as");
+        let target = resolved(&folder.join("target"));
+        let link: Box<Path> = folder.join("link").into();
+        symlink("target", &link).unwrap();
+        let (input, answers) = mpsc::channel();
+        let files = Files::new(input);
+        let save = |taken: &[FilePath]| SaveAs {
+            path: link.clone(),
+            taken: taken.into(),
+            from: None,
+            rope: Rope::from("x"),
+        };
+
+        files.save_as(save(slice::from_ref(&target))).unwrap();
+        assert!(matches!(
+            answers.recv_timeout(PATIENCE).unwrap(),
+            Input::Failed(Failure::Write { .. })
+        ));
+        assert!(!target.as_path().exists(), "nothing is written over it");
+
+        files.save_as(save(&[])).unwrap();
+        match answers.recv_timeout(PATIENCE).unwrap() {
+            Input::Saved { path, name, .. } => assert_eq!((path, name), (target.clone(), link)),
+            other => panic!("the save is answered, got {other:?}"),
+        }
+        assert_eq!(fs::read(target.as_path()).unwrap(), b"x");
+        assert!(folder.join("link").is_symlink(), "the link is still a link");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_slow_write_holds_up_the_requests_and_not_the_caller() {
         let folder = folder("slow");
         let pipe = pipe(&folder);
         let (input, answers) = mpsc::channel();
         let files = Files::new(input);
 
-        files.write(pipe.clone().into(), Rope::from("x")).unwrap();
+        files.write(resolved(&pipe), Rope::from("x")).unwrap();
         files.read(folder.join("other.txt").into(), None).unwrap();
         assert!(
             answers.recv_timeout(Duration::from_millis(200)).is_err(),

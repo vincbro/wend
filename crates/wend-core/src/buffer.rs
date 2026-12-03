@@ -276,6 +276,15 @@ impl Buffer {
         self.rope.clone()
     }
 
+    /// Takes `rope` for what is now saved, which is how a save that was answered later ends.
+    /// The buffer is clean only if that is its text, which comparing them costs as much as they
+    /// are long.
+    pub(crate) fn saved(&mut self, rope: Rope) {
+        self.is_dirty = self.rope != rope;
+        self.clean_rope = rope;
+        self.check_invariants();
+    }
+
     /// Brings the tree up to date with the text. Does nothing for plain text, or when the tree
     /// already is.
     pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
@@ -473,6 +482,21 @@ mod tests {
 
         assert_eq!(rope.to_string(), "abcd");
         assert!(!buffer.is_dirty(), "the saved text is the clean state");
+    }
+
+    #[test]
+    fn a_save_answered_late_is_clean_only_if_the_text_stayed() {
+        let mut buffer = Buffer::from("a");
+        buffer.edit(1..1, "b");
+        let rope = buffer.rope().clone();
+        buffer.saved(rope.clone());
+        assert!(!buffer.is_dirty(), "the text is what was saved");
+
+        buffer.edit(2..2, "c");
+        buffer.saved(rope);
+        assert!(buffer.is_dirty(), "typed after the text was taken");
+        buffer.revert();
+        assert_eq!(buffer.rope().to_string(), "ab");
     }
 
     #[test]

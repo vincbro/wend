@@ -1,7 +1,7 @@
 //! The `wend` binary: the terminal frontend for `wend-core`.
 
 use std::{
-    env,
+    env, fs,
     io::{self, Write},
     panic,
     path::{Path, PathBuf},
@@ -38,6 +38,7 @@ mod input;
 mod language;
 mod lsp;
 mod process;
+mod real_path;
 mod resolve;
 mod router;
 mod screen;
@@ -200,7 +201,10 @@ fn send_start(
     file: Option<String>,
 ) -> Result<()> {
     // First, since every path that comes after is read against where the editor is
-    let home = env::var_os("HOME").map(PathBuf::from);
+    // Resolved as the files are, or a home behind a link would hold none of them
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .map(|home| fs::canonicalize(&home).unwrap_or(home));
     input_tx
         .send(Input::Places(Places::new(root, home.as_deref())))
         .context("the editor stopped before it was told where it is")?;

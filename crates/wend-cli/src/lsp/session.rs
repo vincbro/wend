@@ -9,13 +9,14 @@ use anyhow::{Result, bail};
 use az::SaturatingAs;
 use lsp_types::{
     ClientCapabilities, ClientInfo, ConfigurationParams, DidChangeConfigurationParams,
-    DidChangeTextDocumentParams, DidOpenTextDocumentParams, GeneralClientCapabilities,
-    InitializeParams, InitializedParams, PositionEncodingKind, TextDocumentContentChangeEvent,
-    TextDocumentItem, Uri, VersionedTextDocumentIdentifier, WindowClientCapabilities,
-    WorkspaceClientCapabilities, WorkspaceFolder,
+    DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams,
+    GeneralClientCapabilities, InitializeParams, InitializedParams, PositionEncodingKind,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri,
+    VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkspaceClientCapabilities,
+    WorkspaceFolder,
     notification::{
-        DidChangeConfiguration, DidChangeTextDocument, DidOpenTextDocument, Exit, Initialized,
-        Notification,
+        DidChangeConfiguration, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
+        Exit, Initialized, Notification,
     },
     request::{
         Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
@@ -108,6 +109,19 @@ impl Session {
             }
             Phase::Running => self.tell(uri, &document, out),
             Phase::Closing => {}
+        }
+        self.check_invariants();
+    }
+
+    /// Forgets the document at `uri`, and tells the server if it was told of it.
+    pub(super) fn close(&mut self, uri: &Uri, out: &mut Vec<Value>) {
+        if let Phase::Starting(held) = &mut self.phase {
+            held.remove(uri.as_str());
+        } else if self.opened.remove(uri.as_str()) && matches!(self.phase, Phase::Running) {
+            let params = DidCloseTextDocumentParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+            };
+            out.push(notification(DidCloseTextDocument::METHOD, &params));
         }
         self.check_invariants();
     }
@@ -394,6 +408,27 @@ mod tests {
             ["textDocument/didOpen", "textDocument/didChange"]
         );
         assert_eq!(out[1]["params"]["contentChanges"], json!([{"text": "b"}]));
+    }
+
+    #[test]
+    fn a_closed_document_is_opened_again_as_a_new_one() {
+        let (mut session, mut out) = started(Value::Null);
+        ready(&mut session, &mut out);
+        out.clear();
+
+        session.sync(uri("file:///p/a"), document(5, "a"), &mut out);
+        session.close(&uri("file:///p/a"), &mut out);
+        session.close(&uri("file:///p/a"), &mut out);
+        session.sync(uri("file:///p/a"), document(0, "b"), &mut out);
+
+        assert_eq!(
+            methods(&out),
+            [
+                "textDocument/didOpen",
+                "textDocument/didClose",
+                "textDocument/didOpen"
+            ]
+        );
     }
 
     #[test]

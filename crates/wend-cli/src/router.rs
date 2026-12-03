@@ -4,7 +4,7 @@ use anyhow::Result;
 use wend_core::{frame::Frame, input::Input, output::Output};
 
 use crate::{
-    files::Files,
+    files::{Files, SaveAs},
     language::Languages,
     lsp::{Document, Lsp},
     search::Search,
@@ -76,8 +76,20 @@ impl Router {
                     self.lsp.document(path, document);
                 }
             }
+            Output::Close { path } => self.lsp.close(path),
             Output::Trust { folder, trusted } => self.lsp.trust(folder, trusted),
             Output::Write { path, rope } => self.files.write(path, rope)?,
+            Output::SaveAs {
+                path,
+                taken,
+                from,
+                rope,
+            } => self.files.save_as(SaveAs {
+                path,
+                taken,
+                from,
+                rope,
+            })?,
             Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),
             Output::Shell { id, command } => self.shell.start(id, &command),
@@ -94,7 +106,7 @@ mod tests {
     use std::{fs, iter, path::Path, time::Duration};
 
     use wend_core::{
-        Rope,
+        FilePath, Rope,
         buffer::Changes,
         config::Config,
         frame::Area,
@@ -162,7 +174,7 @@ mod tests {
 
         let outputs = [
             Output::Write {
-                path: pipe.clone().into(),
+                path: FilePath::new(&pipe).unwrap(),
                 rope: Rope::from("x"),
             },
             Output::Read {
@@ -220,7 +232,7 @@ mod tests {
             input.clone(),
         );
         let document = Output::Document {
-            path: Path::new("/p/a.x").into(),
+            path: FilePath::new(Path::new("/p/a.x")).unwrap(),
             language: Some(LanguageTag::new("x")),
             version: 1,
             rope: Rope::from("x"),

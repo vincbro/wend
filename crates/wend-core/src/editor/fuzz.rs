@@ -1,13 +1,14 @@
 //! Drives an editor the way a frontend does, with random inputs, and checks its invariants
 //! after each one (S-INVARIANTS).
 
-use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path};
 
 use crop::Rope;
 use proptest::{collection, prelude::*};
 
 use super::{Editor, FRAME_COUNT};
 use crate::{
+    FilePath,
     buffer::Changes,
     config::{Config, LanguageSettings},
     frame::{Area, Frame},
@@ -27,6 +28,15 @@ const GRAMMAR_TAGS: [&str; 3] = ["rust", "markdown", "klingon"];
 /// One thing a frontend can do to the editor, with its arguments.
 #[derive(Debug, Clone)]
 enum Call {
+    Saved {
+        path: usize,
+        from: Option<usize>,
+        text: String,
+    },
+    Renamed {
+        from: usize,
+        to: usize,
+    },
     Key(Key),
     Action(Action),
     Resize(Area),
@@ -112,6 +122,10 @@ fn call() -> impl Strategy<Value = Call> {
         4 => action.prop_map(Call::Action),
         2 => area.prop_map(Call::Resize),
         2 => (0..PATHS.len(), bytes).prop_map(|(path, bytes)| Call::File { path, bytes }),
+        1 => (0..PATHS.len(), prop::option::of(0..PATHS.len()), text_box_fuzz::text())
+            .prop_map(|(path, from, text)| Call::Saved { path, from, text }),
+        1 => (0..PATHS.len(), 0..PATHS.len())
+            .prop_map(|(from, to)| Call::Renamed { from, to }),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
         1 => (
@@ -134,6 +148,10 @@ fn call() -> impl Strategy<Value = Call> {
     ]
 }
 
+fn fuzz_path(index: usize) -> FilePath {
+    FilePath::new(&Path::new("/").join(PATHS[index])).unwrap()
+}
+
 /// What the frontend was last told of a document, which is all a language server would know.
 struct Told {
     version: u64,
@@ -146,7 +164,7 @@ struct Frontend {
     area: Area,
     held: Vec<Frame>,
     /// The documents the editor said it holds, by path.
-    told: HashMap<Arc<Path>, Told>,
+    told: HashMap<FilePath, Told>,
 }
 
 impl Frontend {
@@ -185,9 +203,20 @@ impl Frontend {
                 Input::Resize(area)
             }
             Call::File { path, bytes } => Input::File {
-                path: Path::new(PATHS[path]).into(),
+                path: fuzz_path(path),
+                name: fuzz_path(path).as_path().into(),
                 bytes: bytes.into(),
                 line: None,
+            },
+            Call::Saved { path, from, text } => Input::Saved {
+                path: fuzz_path(path),
+                name: fuzz_path(path).as_path().into(),
+                from: from.map(fuzz_path),
+                rope: Rope::from(text),
+            },
+            Call::Renamed { from, to } => Input::Renamed {
+                from: fuzz_path(from),
+                to: fuzz_path(to),
             },
             Call::Drawn(index) => {
                 if self.held.is_empty() {
@@ -274,6 +303,12 @@ impl Frontend {
                     changes,
                     ..
                 } => self.take_document(path, version, rope, &changes),
+                Output::Close { path } => {
+                    assert!(
+                        self.told.remove(&path).is_some(),
+                        "only what was told is closed"
+                    );
+                }
                 _ => {}
             }
         }
@@ -286,7 +321,7 @@ impl Frontend {
 
 impl Frontend {
     /// Checks what a document says of itself against what was said before, and keeps it.
-    fn take_document(&mut self, path: Arc<Path>, version: u64, rope: Rope, changes: &Changes) {
+    fn take_document(&mut self, path: FilePath, version: u64, rope: Rope, changes: &Changes) {
         match (self.told.get(&path), changes) {
             (None, Changes::Edits(_)) => {
                 panic!("the first time a document is told it is the whole text, got {changes:?}")
@@ -327,7 +362,7 @@ impl Frontend {
             assert!(
                 told == Some(rope),
                 "{} was told as it is now, got {:?}, holds {:?}",
-                path.display(),
+                path.as_path().display(),
                 told.map(ToString::to_string),
                 rope.to_string()
             );

@@ -12,6 +12,7 @@ use std::{
 
 use criterion::{BenchmarkId, Criterion, Throughput};
 use wend_core::{
+    FilePath,
     config::Config,
     editor::Editor,
     frame::{Area, Frame},
@@ -22,6 +23,11 @@ use wend_core::{
     output::Output,
     text_box::{Direction, Motion},
 };
+
+/// The path of `name` in the root of the file system.
+fn file_path(name: &str) -> FilePath {
+    FilePath::new(&Path::new("/").join(name)).expect("a name joined to the root is absolute")
+}
 
 /// File sizes in bytes.
 const SIZES: [usize; 3] = [100_000, 1_000_000, 10_000_000];
@@ -79,7 +85,8 @@ fn opened(text: &str) -> (Editor, Frame) {
         .expect("the wasm engine starts on every supported platform");
     // The file reaches the editor the way the frontend sends it, and the editor draws it
     let file = Input::File {
-        path: Path::new("bench.txt").into(),
+        path: file_path("bench.txt"),
+        name: Path::new("/").join("bench.txt").into(),
         bytes: text.as_bytes().into(),
         line: None,
     };

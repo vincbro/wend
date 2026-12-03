@@ -9,6 +9,7 @@ use super::{Document, INITIALIZE_ID, SHUTDOWN_ID, Session};
 #[derive(Debug, Clone)]
 enum Call {
     Sync(u8, String),
+    Close(u8),
     Answer(u64, bool),
     Request(String),
     Shutdown,
@@ -17,6 +18,7 @@ enum Call {
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         4 => (0..3_u8, "\\PC{0,6}").prop_map(|(file, text)| Call::Sync(file, text)),
+        1 => (0..3_u8).prop_map(Call::Close),
         2 => (0..4_u64, any::<bool>()).prop_map(|(id, fails)| Call::Answer(id, fails)),
         1 => prop_oneof!["workspace/configuration", "client/registerCapability", "\\PC{0,8}"]
             .prop_map(Call::Request),
@@ -50,6 +52,10 @@ impl Server {
                     self.documents.insert(uri.to_owned(), now).is_none(),
                     "a document is opened once"
                 );
+            }
+            Some("textDocument/didClose") => {
+                assert!(self.initialized && !self.shut_down, "only while it runs");
+                assert!(self.documents.remove(uri).is_some(), "closed after opened");
             }
             Some("textDocument/didChange") => {
                 assert!(self.initialized && !self.shut_down, "only while it runs");
@@ -86,6 +92,13 @@ proptest! {
                         model.insert(uri.clone(), (i64::try_from(version).unwrap(), text));
                     }
                     session.sync(uri.parse().unwrap(), document, &mut out);
+                }
+                Call::Close(file) => {
+                    let uri = format!("file:///p/{file}");
+                    if !session.is_closing() {
+                        model.remove(&uri);
+                    }
+                    session.close(&uri.parse().unwrap(), &mut out);
                 }
                 Call::Answer(id, fails) => {
                     let answer = if fails {

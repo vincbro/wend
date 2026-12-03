@@ -212,6 +212,11 @@ impl TextBox {
         &self.buffer
     }
 
+    /// Takes what was saved of the text, see `Buffer::saved`.
+    pub(crate) fn saved(&mut self, rope: crop::Rope) {
+        self.buffer.saved(rope);
+    }
+
     /// What happened to the text since this was last called, see `Buffer::take_changes`.
     pub fn take_changes(&mut self) -> Changes {
         self.buffer.take_changes()

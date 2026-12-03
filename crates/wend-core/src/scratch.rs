@@ -108,6 +108,12 @@ impl Scratch {
         }
     }
 
+    /// Takes what was saved of the shown text, see `Buffer::saved`.
+    pub(crate) fn saved(&mut self, rope: Rope) {
+        self.text_box.saved(rope);
+        self.check_invariants();
+    }
+
     /// Puts the cursor on `line`, counted from 1, see `TextBox::go_to_line`.
     pub fn go_to_line(&mut self, line: usize) {
         self.text_box.go_to_line(line);

@@ -20,7 +20,7 @@ mod error;
 mod route;
 mod workspace;
 pub use error::{Error, Result};
-use workspace::Workspace;
+use workspace::{Named, Workspace};
 
 /// How many frames pass between the editor and the frontend. The frontend keeps the one on
 /// screen to draw only what differs from it, so one is always away, and the others are the
@@ -187,10 +187,16 @@ impl Editor {
             Input::Key(key) => self.key_press(key),
             // Not `resize`, which checks the editor is drawn, and in a batch it is not yet
             Input::Resize(area) => self.fit_to(area),
-            Input::File { path, bytes, line } => {
-                let language = self.config.languages.detect(&path).cloned();
-                let asked_path = path.clone();
-                self.workspace.show_file(&mut self.scratch, path, &bytes)?;
+            Input::File {
+                path,
+                name,
+                bytes,
+                line,
+            } => {
+                let language = self.config.languages.detect(&name).cloned();
+                let asked_path = name.clone();
+                let file = Named { path, name };
+                self.workspace.show_file(&mut self.scratch, file, &bytes)?;
                 if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
                     self.outputs.push(Output::Language {
                         tag,
@@ -200,6 +206,21 @@ impl Editor {
                 if let Some(line) = line {
                     self.scratch.go_to_line(line);
                 }
+            }
+            Input::Saved {
+                path,
+                name,
+                from,
+                rope,
+            } => {
+                let message = format!("saved {}", self.places.shown(&name));
+                self.status_bar.show(MessageKind::Info, &message);
+                let file = Named { path, name };
+                self.workspace
+                    .saved(&mut self.scratch, file, from.as_ref(), rope);
+            }
+            Input::Renamed { from, to } => {
+                self.workspace.rename(&from, to, &mut self.outputs)?;
             }
             Input::Drawn(frame) => self.frame_pool.place(frame),
             Input::Language {
@@ -285,7 +306,7 @@ impl Editor {
     /// was forgotten with the config it came from.
     fn ask_about_shown_language(&mut self) {
         self.workspace.forget_languages();
-        let Some(path) = self.workspace.shown_path().map(Box::<Path>::from) else {
+        let Some(path) = self.workspace.shown_name().map(Box::<Path>::from) else {
             return;
         };
         let language = self.config.languages.detect(&path).cloned();
@@ -414,6 +435,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        FilePath,
         config::Actions,
         input::{
             action::{Action, EditorAction, TextBoxAction},
@@ -672,16 +694,17 @@ mod tests {
     #[test]
     fn a_file_opens_and_then_updates() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        let path: Box<Path> = Path::new("a.txt").into();
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
         let file = |bytes: &[u8]| Input::File {
             path: path.clone(),
+            name: path.as_path().into(),
             bytes: bytes.into(),
             line: None,
         };
 
         editor.apply(file(b"abc"));
         assert_eq!(text(&editor), "abc");
-        assert_eq!(editor.workspace.shown_path(), Some(&*path));
+        assert_eq!(editor.workspace.shown_path(), Some(&path));
 
         editor.apply(file(b"xyz"));
         assert_eq!(

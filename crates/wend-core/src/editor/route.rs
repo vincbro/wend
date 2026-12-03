@@ -84,32 +84,44 @@ impl Editor {
 
     /// Does an action of the scratch's group, and writes what it gives back.
     ///
-    /// A save with a path writes there. For an unnamed document that names it, so it is clean
-    /// and later saves go there. For a named one it is a copy: the document keeps its path and
-    /// stays as dirty as it was.
+    /// A save without a path writes the document to its own. One with a path asks the frontend
+    /// to resolve it and write there, and what that does to the document is decided when it
+    /// answers with `Input::Saved`.
     fn perform_scratch(&mut self, action: &ScratchAction) -> Result<()> {
         match action {
-            ScratchAction::Save(target) => {
-                let target = target.as_deref().map(|typed| self.places.absolute(typed));
-                let plan = self.workspace.save_plan(target.as_deref())?;
-                let Some(rope) = self.scratch.act(action, plan.is_copy) else {
+            ScratchAction::Save(None) => {
+                let Some(path) = self.workspace.shown_path().cloned() else {
+                    return Err(Error::NoPath);
+                };
+                let Some(rope) = self.scratch.act(action, false) else {
                     return Ok(());
                 };
-                if plan.names {
-                    self.workspace.name_shown(plan.path.clone());
-                }
                 // Said before the frontend writes, a write that fails replaces it with the error
-                let message = format!("saved {}", self.places.shown(&plan.path));
-                self.status_bar.show(MessageKind::Info, &message);
+                self.say_saved();
                 // Before the write, so what a server is told is what is on disk
                 self.sync_documents();
-                self.outputs.push(Output::Write {
-                    path: plan.path,
+                self.outputs.push(Output::Write { path, rope });
+            }
+            ScratchAction::Save(Some(typed)) => {
+                let Some(rope) = self.scratch.act(action, true) else {
+                    return Ok(());
+                };
+                self.outputs.push(Output::SaveAs {
+                    path: self.places.expand(typed),
+                    taken: self.workspace.hidden_files(),
+                    from: self.workspace.shown_path().cloned(),
                     rope,
                 });
             }
         }
         Ok(())
+    }
+
+    fn say_saved(&mut self) {
+        if let Some(name) = self.workspace.shown_name() {
+            let message = format!("saved {}", self.places.shown(name));
+            self.status_bar.show(MessageKind::Info, &message);
+        }
     }
 
     /// Closes the open overlay, and stops the command it shows, if it does.
@@ -125,11 +137,11 @@ impl Editor {
     fn perform_editor(&mut self, action: &EditorAction) {
         match action {
             EditorAction::Open(path) => self.outputs.push(Output::Read {
-                path: self.places.absolute(path),
+                path: self.places.expand(path),
                 line: None,
             }),
             EditorAction::OpenAt { path, line } => self.outputs.push(Output::Read {
-                path: self.places.absolute(path),
+                path: self.places.expand(path),
                 line: Some(*line),
             }),
             EditorAction::OpenCommandLine => {
@@ -163,6 +175,8 @@ mod tests {
 
     use super::*;
     use crate::{
+        FilePath,
+        buffer::Changes,
         config::Config,
         frame::Area,
         input::{
@@ -172,6 +186,11 @@ mod tests {
         },
         places::Places,
     };
+
+    /// The path of `name` in the root of the file system.
+    fn file_path(name: &str) -> FilePath {
+        FilePath::new(&Path::new("/").join(name)).unwrap()
+    }
 
     #[test]
     fn a_text_box_action_reaches_the_scratch_under_an_open_overlay() {
@@ -505,7 +524,8 @@ mod tests {
     fn save_writes_the_shown_text_to_its_path() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.apply(Input::File {
-            path: Path::new("a.txt").into(),
+            path: file_path("a.txt"),
+            name: Path::new("/").join("a.txt").into(),
             bytes: b"abc".as_slice().into(),
             line: None,
         });
@@ -515,7 +535,7 @@ mod tests {
         assert!(
             editor.drain_outputs().any(|output| matches!(
                 output,
-                Output::Write { path, rope } if &*path == Path::new("a.txt") && rope == "abc"
+                Output::Write { path, rope } if path == file_path("a.txt") && rope == "abc"
             )),
             "the path of the file and its text"
         );
@@ -525,7 +545,8 @@ mod tests {
     fn a_save_says_so_as_info_and_a_failed_write_replaces_it_with_the_error() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.apply(Input::File {
-            path: Path::new("a.txt").into(),
+            path: file_path("a.txt"),
+            name: Path::new("/").join("a.txt").into(),
             bytes: b"abc".as_slice().into(),
             line: None,
         });
@@ -548,11 +569,23 @@ mod tests {
         );
     }
 
-    fn written(editor: &mut Editor) -> Vec<(Box<Path>, String)> {
+    /// The saves to a typed path the editor asked for: the path, and what is `taken`.
+    fn saves_as(editor: &mut Editor) -> Vec<(Box<Path>, Box<[FilePath]>)> {
         editor
             .drain_outputs()
             .filter_map(|output| match output {
-                Output::Write { path, rope } => Some((path, rope.to_string())),
+                Output::SaveAs { path, taken, .. } => Some((path, taken)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The paths of the writes the editor asked for.
+    fn written(editor: &mut Editor) -> Vec<FilePath> {
+        editor
+            .drain_outputs()
+            .filter_map(|output| match output {
+                Output::Write { path, .. } => Some(path),
                 _ => None,
             })
             .collect()
@@ -562,88 +595,129 @@ mod tests {
         Action::parse(Scope::Scratch, &format!("write {path}")).unwrap()
     }
 
-    #[test]
-    fn writing_an_unnamed_document_to_a_path_names_it() {
-        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+    /// Answers the save to a typed path that the editor asks for, as the frontend would after
+    /// writing it to `to`.
+    fn answer_save(editor: &mut Editor, to: &str) {
+        let saved = editor.drain_outputs().find_map(|output| match output {
+            Output::SaveAs {
+                path, from, rope, ..
+            } => Some(Input::Saved {
+                path: file_path(to),
+                name: path,
+                from,
+                rope,
+            }),
+            _ => None,
+        });
+        editor.apply(saved.expect("the editor asks for the save"));
+    }
+
+    fn open(editor: &mut Editor, name: &str) {
+        editor.apply(Input::File {
+            path: file_path(name),
+            name: Path::new("/").join(name).into(),
+            bytes: b"abc".as_slice().into(),
+            line: None,
+        });
+    }
+
+    fn type_x(editor: &mut Editor) {
         editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
         editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
+    }
+
+    #[test]
+    fn writing_an_unnamed_document_to_a_path_names_it_once_it_is_written() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        type_x(&mut editor);
 
         editor.perform(&save_to("new.txt"));
-        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        answer_save(&mut editor, "real.txt");
 
-        let writes = written(&mut editor);
+        assert_eq!(editor.message(), Some("saved new.txt"), "by the name typed");
+        assert!(!editor.scratch.buffer().is_dirty());
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
         assert_eq!(
-            writes,
-            vec![
-                (Path::new("/new.txt").into(), "x".to_owned()),
-                (Path::new("/new.txt").into(), "x".to_owned())
-            ],
-            "the second save goes to the name it was given"
+            written(&mut editor),
+            [file_path("real.txt")],
+            "the next save goes to the file it resolved to"
         );
     }
 
     #[test]
     fn writing_a_named_document_to_another_path_is_a_copy() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        editor.apply(Input::File {
-            path: Path::new("/a.txt").into(),
-            bytes: b"abc".as_slice().into(),
-            line: None,
-        });
-        editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
-        editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
 
         editor.perform(&save_to("b.txt"));
-        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        answer_save(&mut editor, "b.txt");
 
-        let writes = written(&mut editor);
-        assert_eq!(writes[0].0.as_ref(), Path::new("/b.txt"));
+        assert!(
+            editor.scratch.buffer().is_dirty(),
+            "its own file is as it was"
+        );
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
         assert_eq!(
-            writes[1].0.as_ref(),
-            Path::new("/a.txt"),
+            written(&mut editor),
+            [file_path("a.txt")],
             "the document kept its path"
         );
     }
 
     #[test]
-    fn a_copy_leaves_the_document_dirty() {
+    fn writing_a_document_to_another_name_of_its_file_saves_it() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        editor.apply(Input::File {
-            path: Path::new("/a.txt").into(),
-            bytes: b"abc".as_slice().into(),
-            line: None,
-        });
-        editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
-        editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
-        editor.perform(&save_to("b.txt"));
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
 
-        editor.perform(&Action::TextBox(TextBoxAction::Revert));
+        editor.perform(&save_to("link"));
+        answer_save(&mut editor, "a.txt");
 
-        assert!(
-            !editor.scratch.buffer().rope().to_string().contains('x'),
-            "a revert goes back to the file's text, not to the copy's"
-        );
+        assert!(!editor.scratch.buffer().is_dirty());
     }
 
     #[test]
-    fn writing_to_a_path_open_as_another_document_is_refused() {
+    fn a_save_to_a_typed_path_says_which_files_it_may_not_write_over() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
-        for name in ["/a.txt", "/b.txt"] {
-            editor.apply(Input::File {
-                path: Path::new(name).into(),
-                bytes: b"abc".as_slice().into(),
-                line: None,
-            });
-        }
+        open(&mut editor, "a.txt");
+        open(&mut editor, "b.txt");
 
         editor.perform(&save_to("a.txt"));
 
+        let saves = saves_as(&mut editor);
+        assert_eq!(&*saves[0].1, [file_path("a.txt")]);
+    }
+
+    #[test]
+    fn a_renamed_file_keeps_its_document_and_is_saved_to_its_new_path() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
+        editor.drain_outputs().for_each(drop);
+
+        editor.apply(Input::Renamed {
+            from: file_path("a.txt"),
+            to: file_path("b.txt"),
+        });
+        let outputs: Vec<_> = editor.drain_outputs().collect();
         assert!(
-            editor
-                .message()
-                .is_some_and(|message| message.contains("already open"))
+            outputs.iter().any(
+                |output| matches!(output, Output::Close { path } if *path == file_path("a.txt"))
+            ),
+            "the old path is closed"
         );
-        assert!(written(&mut editor).is_empty(), "nothing written");
+        assert!(
+            outputs.iter().any(|output| matches!(
+                output,
+                Output::Document { path, changes: Changes::Replaced, .. }
+                    if *path == file_path("b.txt")
+            )),
+            "a server is told of the new path as of a new document"
+        );
+
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        assert_eq!(written(&mut editor), [file_path("b.txt")]);
     }
 
     fn places_in(root: &str) -> Input {
@@ -674,18 +748,15 @@ mod tests {
     }
 
     #[test]
-    fn a_file_written_to_a_typed_path_is_the_one_opened_with_another_spelling() {
+    fn the_way_up_in_a_path_typed_is_left_to_the_frontend() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.apply(places_in("/work"));
-        editor.perform(&save_to("b.txt"));
-        let written_to = written(&mut editor);
 
-        editor.perform(&Action::parse(Scope::Scratch, "open /work/./src/../b.txt").unwrap());
+        editor.perform(&Action::parse(Scope::Scratch, "open src/../b.txt").unwrap());
 
         assert_eq!(
             asked_to_read(&mut editor),
-            [written_to[0].0.clone()],
-            "both spellings are one path, so there is one document"
+            [Box::<Path>::from(Path::new("/work/src/../b.txt"))]
         );
     }
 
@@ -694,7 +765,8 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.apply(places_in("/work"));
         editor.apply(Input::File {
-            path: Path::new("/work/src/a.txt").into(),
+            path: file_path("work/src/a.txt"),
+            name: Path::new("/work/src/a.txt").into(),
             bytes: b"abc".as_slice().into(),
             line: None,
         });
@@ -728,14 +800,16 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         for name in ["/a.txt", "/b.txt"] {
             editor.apply(Input::File {
-                path: Path::new(name).into(),
+                path: file_path(name),
+                name: Path::new("/").join(name).into(),
                 bytes: b"abc".as_slice().into(),
                 line: None,
             });
         }
 
         editor.apply(Input::File {
-            path: Path::new("/a.txt").into(),
+            path: file_path("a.txt"),
+            name: Path::new("/a.txt").into(),
             bytes: b"\xff".as_slice().into(),
             line: None,
         });

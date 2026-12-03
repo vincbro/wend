@@ -4,6 +4,7 @@ use std::{num::NonZeroUsize, path::Path};
 mod grammar;
 
 use wend_core::{
+    FilePath,
     config::{Config, LanguageSettings},
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
@@ -16,6 +17,11 @@ use wend_core::{
     places::Places,
     syntax::{Highlight, LanguageTag},
 };
+
+/// The path of `name` in the root of the file system.
+fn file_path(name: &str) -> FilePath {
+    FilePath::new(&Path::new("/").join(name)).expect("a name joined to the root is absolute")
+}
 
 /// Applies `input` and hands the frames back the way a frontend does once they are drawn.
 /// Returns everything the editor sent.
@@ -71,7 +77,8 @@ fn editor(text: &str, cols: u16, rows: u16) -> Editor {
     let mut editor = Editor::new(Area::new(cols, rows + STATUS_ROWS), &Config::default())
         .expect("the wasm engine starts");
     let file = Input::File {
-        path: Path::new("a.txt").into(),
+        path: file_path("a.txt"),
+        name: Path::new("/").join("a.txt").into(),
         bytes: text.as_bytes().into(),
         line: None,
     };
@@ -270,7 +277,8 @@ mod tests {
     fn opened(name: &str, text: &str, cols: u16) -> (Editor, Vec<Output>) {
         let mut editor = Editor::new(Area::new(cols, 3 + STATUS_ROWS), &Config::default()).unwrap();
         let file = Input::File {
-            path: Path::new(name).into(),
+            path: file_path(name),
+            name: Path::new("/").join(name).into(),
             bytes: text.as_bytes().into(),
             line: None,
         };
@@ -292,17 +300,18 @@ mod tests {
 
     #[test]
     fn a_file_of_a_language_asks_the_frontend_about_it_once() {
-        let (mut editor, outputs) = opened("src/a.rs", "fn a() {}", 200);
+        let (mut editor, outputs) = opened("/src/a.rs", "fn a() {}", 200);
 
         assert_eq!(
             language_asked(&outputs),
-            [("rust".to_owned(), "src/a.rs".to_owned())],
+            [("rust".to_owned(), "/src/a.rs".to_owned())],
             "the language comes from the ending, and the file it is asked for goes with it"
         );
         let again = exchange(
             &mut editor,
             Input::File {
-                path: Path::new("src/b.rs").into(),
+                path: file_path("src/b.rs"),
+                name: Path::new("/").join("src/b.rs").into(),
                 bytes: b"fn b() {}".as_slice().into(),
                 line: None,
             },
@@ -415,7 +424,8 @@ mod tests {
         let frame = last_frame(exchange(
             &mut editor,
             Input::File {
-                path: Path::new("b.txt").into(),
+                path: file_path("b.txt"),
+                name: Path::new("/").join("b.txt").into(),
                 bytes: b"abc".as_slice().into(),
                 line: None,
             },
@@ -496,7 +506,8 @@ mod tests {
     fn keys_in_frame_out() {
         let mut editor = Editor::new(Area::new(20, 3), &Config::default()).unwrap();
         let file = Input::File {
-            path: Path::new("a.txt").into(),
+            path: file_path("a.txt"),
+            name: Path::new("/").join("a.txt").into(),
             bytes: b"abc".as_slice().into(),
             line: None,
         };
@@ -524,7 +535,8 @@ mod tests {
     fn highlights_reach_the_frame_once_the_grammar_loads() {
         let mut editor = Editor::new(Area::new(20, 3), &Config::default()).unwrap();
         let file = Input::File {
-            path: Path::new("a.rs").into(),
+            path: file_path("a.rs"),
+            name: Path::new("/").join("a.rs").into(),
             bytes: b"fn main() {}".as_slice().into(),
             line: None,
         };
@@ -553,7 +565,8 @@ mod tests {
 
     fn rust_file() -> Input {
         Input::File {
-            path: Path::new("a.rs").into(),
+            path: file_path("a.rs"),
+            name: Path::new("/").join("a.rs").into(),
             bytes: b"fn main() {}".as_slice().into(),
             line: None,
         }
@@ -704,7 +717,8 @@ mod tests {
     fn markdown_with(text: &str) -> (Editor, Vec<Output>) {
         let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
         editor.apply(Input::File {
-            path: Path::new("a.md").into(),
+            path: file_path("a.md"),
+            name: Path::new("/").join("a.md").into(),
             bytes: text.as_bytes().into(),
             line: None,
         });
@@ -752,7 +766,8 @@ mod tests {
     fn a_language_that_is_loaded_already_is_not_asked_for() {
         let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
         editor.apply(Input::File {
-            path: Path::new("a.md").into(),
+            path: file_path("a.md"),
+            name: Path::new("/").join("a.md").into(),
             bytes: "```rust\nfn a() {}\n```\n".as_bytes().into(),
             line: None,
         });
@@ -826,7 +841,8 @@ mod tests {
         send(
             &mut editor,
             Input::File {
-                path: Path::new("a.md").into(),
+                path: file_path("a.md"),
+                name: Path::new("/").join("a.md").into(),
                 bytes: text.as_bytes().into(),
                 line: None,
             },
@@ -926,7 +942,8 @@ mod tests {
         exchange(&mut editor, rust_language());
 
         let second = Input::File {
-            path: Path::new("b.rs").into(),
+            path: file_path("b.rs"),
+            name: Path::new("/").join("b.rs").into(),
             bytes: b"fn other() {}".as_slice().into(),
             line: None,
         };
@@ -1187,7 +1204,8 @@ mod tests {
 
     fn rust_file_named(name: &str) -> Input {
         Input::File {
-            path: Path::new(name).into(),
+            path: file_path(name),
+            name: Path::new("/").join(name).into(),
             bytes: b"fn main() {}".as_slice().into(),
             line: None,
         }
@@ -1411,7 +1429,8 @@ mod search {
         let frame = last_frame(exchange(
             &mut editor,
             Input::File {
-                path: Path::new("a.txt").into(),
+                path: file_path("a.txt"),
+                name: Path::new("/").join("a.txt").into(),
                 bytes: lines.as_bytes().into(),
                 line: Some(3),
             },
@@ -1612,7 +1631,8 @@ mod find {
         let frame = last_frame(exchange(
             &mut editor,
             Input::File {
-                path: Path::new("a.txt").into(),
+                path: file_path("a.txt"),
+                name: Path::new("/").join("a.txt").into(),
                 bytes: numbered(10).as_bytes().into(),
                 line: Some(5),
             },
@@ -1639,7 +1659,7 @@ mod documents {
         output::Output,
     };
 
-    use super::{editor, exchange};
+    use super::{editor, exchange, file_path};
 
     /// What the frontend was told of documents: the path, the version and what happened.
     fn told(outputs: &[Output]) -> Vec<(String, u64, Changes)> {
@@ -1651,7 +1671,11 @@ mod documents {
                     version,
                     changes,
                     ..
-                } => Some((path.display().to_string(), *version, changes.clone())),
+                } => Some((
+                    path.as_path().display().to_string(),
+                    *version,
+                    changes.clone(),
+                )),
                 _ => None,
             })
             .collect()
@@ -1663,7 +1687,8 @@ mod documents {
 
     fn file(path: &str, text: &str) -> Input {
         Input::File {
-            path: Path::new(path).into(),
+            path: file_path(path),
+            name: Path::new("/").join(path).into(),
             bytes: text.as_bytes().into(),
             line: None,
         }
@@ -1682,7 +1707,7 @@ mod documents {
         let outputs = exchange(&mut editor, file("b.txt", "x"));
         assert_eq!(
             told(&outputs),
-            [("b.txt".to_owned(), 0, Changes::Replaced)],
+            [("/b.txt".to_owned(), 0, Changes::Replaced)],
             "the first time is the whole text"
         );
     }
@@ -1695,7 +1720,7 @@ mod documents {
         let outputs = exchange(&mut editor, key('x'));
 
         let [(path, version, changes)] = told(&outputs).try_into().unwrap();
-        assert_eq!(path, "a.txt");
+        assert_eq!(path, "/a.txt");
         assert_eq!(version, 1, "one edit since the file was loaded");
         assert!(
             matches!(&changes, Changes::Edits(edits) if edits.len() == 1),
@@ -1797,7 +1822,7 @@ mod documents {
         paths.sort();
         assert_eq!(
             paths,
-            ["a.txt", "b.txt"],
+            ["/a.txt", "/b.txt"],
             "the one left behind is told as well"
         );
     }

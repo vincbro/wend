@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf, sync::mpsc};
 
 use proptest::{prelude::*, test_runner::Config as Runner};
-use wend_core::{Rope, config::Config};
+use wend_core::{FilePath, Rope, config::Config};
 
 use super::*;
 use crate::files::testing::folder;
@@ -9,6 +9,7 @@ use crate::files::testing::folder;
 #[derive(Debug, Clone)]
 enum Call {
     Sync { file: usize, language: usize },
+    Close { file: usize },
     Heard { server: usize, closed: bool },
     Trust { project: usize, trusted: bool },
 }
@@ -39,6 +40,7 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         3 => (0..FILES.len(), 0..LANGUAGES.len())
             .prop_map(|(file, language)| Call::Sync { file, language }),
+        1 => (0..FILES.len()).prop_map(|file| Call::Close { file }),
         1 => (0..8_usize, any::<bool>())
             .prop_map(|(server, closed)| Call::Heard { server, closed }),
         2 => (0..PROJECTS.len(), any::<bool>())
@@ -89,7 +91,13 @@ proptest! {
                         version: 1,
                         rope: Rope::from("x"),
                     };
-                    manager.sync(&folder.join(FILES[file]).into(), document);
+                    let path = FilePath::new(&folder.join(FILES[file])).unwrap();
+                    manager.sync(&path, document);
+                }
+                Call::Close { file } => {
+                    let path = FilePath::new(&folder.join(FILES[file])).unwrap();
+                    manager.close(&path);
+                    prop_assert!(!manager.documents.contains_key(&path), "{path:?} is kept");
                 }
                 Call::Heard { server, closed } if !manager.servers.is_empty() => {
                     let heard = if closed {
@@ -109,7 +117,7 @@ proptest! {
             for (path, document) in &manager.documents {
                 let allowed = manager.is_allowed(path, document);
                 let has_one = manager.servers.iter().any(|slot| {
-                    !slot.revoked && path.starts_with(&slot.root)
+                    !slot.revoked && path.as_path().starts_with(&slot.root)
                 });
                 prop_assert!(!allowed || has_one, "{path:?} has no server");
             }

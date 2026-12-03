@@ -24,6 +24,7 @@ use std::{
 
 use criterion::{BenchmarkGroup, BenchmarkId, Criterion, Throughput, measurement::WallTime};
 use wend_core::{
+    FilePath,
     config::{Config, LanguageSettings},
     editor::Editor,
     frame::{Area, Frame},
@@ -53,6 +54,11 @@ mod draw;
 )]
 #[path = "../src/theme.rs"]
 mod theme;
+
+/// The path of `name` in the root of the file system.
+fn file_path(name: &str) -> FilePath {
+    FilePath::new(&Path::new("/").join(name)).expect("a name joined to the root is absolute")
+}
 
 /// File sizes in bytes.
 const SIZES: [usize; 2] = [100_000, 1_000_000];
@@ -296,7 +302,8 @@ impl Session {
             source: text.to_owned(),
         };
         session.deliver(Input::File {
-            path: Path::new(kind.file()).into(),
+            path: file_path(kind.file()),
+            name: Path::new("/").join(kind.file()).into(),
             bytes: text.as_bytes().into(),
             line: None,
         });
@@ -324,6 +331,8 @@ impl Session {
                     self.editor.apply(Input::Grammar { tag, grammar });
                 }
                 Output::Write { .. }
+                | Output::SaveAs { .. }
+                | Output::Close { .. }
                 | Output::Document { .. }
                 | Output::Read { .. }
                 | Output::Search { .. }
@@ -373,7 +382,8 @@ impl Session {
     /// the buffer a new text with no edit for the trees to follow.
     fn reload(&mut self) {
         self.deliver(Input::File {
-            path: Path::new(self.file).into(),
+            path: file_path(self.file),
+            name: Path::new("/").join(self.file).into(),
             bytes: self.source.as_bytes().into(),
             line: None,
         });

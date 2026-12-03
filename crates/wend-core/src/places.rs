@@ -1,8 +1,8 @@
 use std::path::{Component, Path, PathBuf};
 
 /// Where the editor stands in the file system, which only the frontend can say: the root the
-/// user works in and their home. With them the editor talks of files in one spelling, the
-/// absolute and normal one, and shows the user the shortest true name for it.
+/// user works in and their home. With them the editor reads the paths the user
+/// types, and shows the user the shortest true name for it.
 ///
 /// Until the frontend says, the root is the root of the file system and there is no home, so
 /// every path is shown as it is.
@@ -14,14 +14,14 @@ pub struct Places {
 
 impl Places {
     /// Places with `root` as the folder that relative paths start from, and `home` as what `~`
-    /// stands for. Both are made absolute and normal the way every path is, so a relative `root`
+    /// stands for. Both are made absolute and normal, so a relative `root`
     /// is taken to start at the root of the file system.
     #[must_use]
     pub fn new(root: &Path, home: Option<&Path>) -> Self {
         let from_top = Self::default();
         Self {
-            root: from_top.absolute(root),
-            home: home.map(|home| from_top.absolute(home)),
+            root: from_top.normal(root),
+            home: home.map(|home| from_top.normal(home)),
         }
     }
 
@@ -31,12 +31,11 @@ impl Places {
         &self.root
     }
 
-    /// The absolute and normal spelling of `typed`, a path as a user writes it. A leading `~` is
-    /// the home, a relative path starts at the root, and `.`, `..` and repeated slashes are
-    /// taken out. No file is looked at, so a link is not followed and a file that isn't there
-    /// yet has one spelling like any other.
+    /// The absolute spelling of `typed`, a path as a user writes it: a leading `~` is the home
+    /// and a relative path starts at the root. A `..` stays, since what it means after a link is
+    /// for the disk to say.
     #[must_use]
-    pub fn absolute(&self, typed: &Path) -> Box<Path> {
+    pub fn expand(&self, typed: &Path) -> Box<Path> {
         let mut components = typed.components().peekable();
         let mut path = match (components.peek(), &self.home) {
             (Some(Component::Normal(name)), Some(home)) if *name == "~" => {
@@ -46,7 +45,14 @@ impl Places {
             _ if typed.is_absolute() => PathBuf::new(),
             _ => self.root.to_path_buf(),
         };
-        for component in components {
+        path.extend(components);
+        path.into_boxed_path()
+    }
+
+    /// `typed` expanded, with `.` and `..` taken out by text alone.
+    fn normal(&self, typed: &Path) -> Box<Path> {
+        let mut path = PathBuf::new();
+        for component in self.expand(typed).components() {
             match component {
                 Component::CurDir => {}
                 Component::ParentDir => go_up(&mut path),
@@ -131,7 +137,7 @@ mod tests {
         ) {
             let home = has_home.then_some(Path::new("/home/x"));
             let places = Places::new(Path::new("/work/wend"), home);
-            let path = places.absolute(Path::new(&typed));
+            let path = places.normal(Path::new(&typed));
 
             prop_assert!(path.is_absolute(), "got {path:?} from {typed:?}");
             prop_assert!(
@@ -139,7 +145,7 @@ mod tests {
                 "no dots are left, got {path:?} from {typed:?}"
             );
             prop_assert_eq!(
-                places.absolute(&path),
+                places.normal(&path),
                 path,
                 "a path that is absolute and normal stays as it is"
             );
@@ -153,8 +159,8 @@ mod tests {
     #[test]
     fn a_relative_and_an_absolute_spelling_are_one_path() {
         assert_eq!(
-            places().absolute(Path::new("src/a.rs")),
-            places().absolute(Path::new("/work/wend/src/a.rs")),
+            places().normal(Path::new("src/a.rs")),
+            places().normal(Path::new("/work/wend/src/a.rs")),
             "a relative path starts at the root"
         );
     }
@@ -162,7 +168,7 @@ mod tests {
     #[test]
     fn dots_and_slashes_are_taken_out() {
         assert_eq!(
-            &*places().absolute(Path::new("/a/./b/../c//d/")),
+            &*places().normal(Path::new("/a/./b/../c//d/")),
             Path::new("/a/c/d"),
             "a dot goes, a double dot takes its parent with it, and the slashes are one"
         );
@@ -170,9 +176,9 @@ mod tests {
 
     #[test]
     fn the_parent_of_the_root_is_the_root() {
-        assert_eq!(&*places().absolute(Path::new("/../../a")), Path::new("/a"));
+        assert_eq!(&*places().normal(Path::new("/../../a")), Path::new("/a"));
         assert_eq!(
-            &*places().absolute(Path::new("../../../../../a")),
+            &*places().normal(Path::new("../../../../../a")),
             Path::new("/a"),
             "going up from a relative path ends at the root too"
         );
@@ -183,12 +189,12 @@ mod tests {
         let places = places();
 
         assert_eq!(
-            &*places.absolute(Path::new("~/a.txt")),
+            &*places.normal(Path::new("~/a.txt")),
             Path::new("/home/x/a.txt")
         );
-        assert_eq!(&*places.absolute(Path::new("~")), Path::new("/home/x"));
+        assert_eq!(&*places.normal(Path::new("~")), Path::new("/home/x"));
         assert_eq!(
-            &*places.absolute(Path::new("a/~/b")),
+            &*places.normal(Path::new("a/~/b")),
             Path::new("/work/wend/a/~/b"),
             "a folder called ~ further in is a folder"
         );
@@ -197,7 +203,7 @@ mod tests {
     #[test]
     fn a_tilde_is_a_name_without_a_home() {
         assert_eq!(
-            &*Places::default().absolute(Path::new("~/a")),
+            &*Places::default().normal(Path::new("~/a")),
             Path::new("/~/a"),
             "nothing says where the home is"
         );

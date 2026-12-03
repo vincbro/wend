@@ -1,8 +1,10 @@
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
 use crop::Rope;
 
-use crate::{buffer::Changes, frame::Frame, input::action::SearchKind, syntax::LanguageTag};
+use crate::{
+    FilePath, buffer::Changes, frame::Frame, input::action::SearchKind, syntax::LanguageTag,
+};
 
 /// What the editor asks of the frontend.
 #[derive(Debug)]
@@ -10,29 +12,45 @@ pub enum Output {
     /// Asks the frontend to write `rope` to `path`. Copying a rope only shares its nodes, so
     /// the core never copies the text to save it.
     Write {
-        path: Box<Path>,
+        path: FilePath,
         rope: Rope,
     },
-    /// Asks the frontend to read the file at `path`, which it answers with `Input::File`
-    /// carrying the same `line`, the one to put the cursor on once the file is shown.
+    /// Asks the frontend to write `rope` to a path the user typed, which it has to resolve
+    /// first. A path that resolves to one of `taken`, the other open documents, is not written.
+    /// It answers with `Input::Saved`, carrying `from` and `rope` back: the path of the
+    /// document the text is of, and the text.
+    SaveAs {
+        path: Box<Path>,
+        taken: Box<[FilePath]>,
+        from: Option<FilePath>,
+        rope: Rope,
+    },
+    /// Asks the frontend to read the file at `path`, as the user typed it from the root: links
+    /// and `..` are still in it. It answers with `Input::File` carrying the same `line`, the one
+    /// to put the cursor on once the file is shown.
     Read {
         path: Box<Path>,
         line: Option<usize>,
     },
     /// Tells the frontend what the document at `path` holds now, for a language server. The first
     /// one for a path opens it, and each one after it comes when the text or the language of the
-    /// document changed since the last. `version` goes up with every change of the text and never
-    /// down. `rope` is the whole text (a copy shares its nodes), and `changes` is what happened
+    /// document changed since the last. While the document is open, `version` goes up with every
+    /// change of the text and never down. After a `Close` of the path it may start again. `rope` is the whole text (a copy shares its nodes), and `changes` is what happened
     /// since the last one, for a server that takes only the difference. It is sent before
     /// anything that depends on it, such as a write, and at the end of the batch that changed it,
     /// so what a server is told is never behind what is shown. A document with no path is never
-    /// sent, and a document is never closed.
+    /// sent.
     Document {
-        path: Arc<Path>,
+        path: FilePath,
         language: Option<LanguageTag>,
         version: u64,
         rope: Rope,
         changes: Changes,
+    },
+    /// The document at `path` is no longer one, since its file was renamed. A server that was
+    /// told of it is told to close it, and the path may be told of again as a new document.
+    Close {
+        path: FilePath,
     },
     /// The screen to draw. Send it back with `Input::Drawn` once it is drawn, the editor
     /// has no other frames to draw into.

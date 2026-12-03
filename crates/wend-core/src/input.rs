@@ -1,6 +1,9 @@
 use std::path::Path;
 
+use crop::Rope;
+
 use crate::{
+    FilePath,
     config::{Config, LanguageSettings},
     frame::{Area, Frame},
     input::{action::Action, key::Key},
@@ -45,16 +48,29 @@ pub enum Input {
     Action(Action),
     Resize(Area),
     Key(Key),
-    /// What the file at `path` holds now, whether the editor asked for it or it changed. Which
-    /// language it is written in is the editor's to say, from the endings in the config. The
-    /// `path` is absolute and normal, the one `Output::Read` asked for or the frontend watches,
-    /// since the editor only reads the paths the user types, never the ones it is given. `line`
-    /// is the one `Output::Read` carried, which the frontend sends back with the file, so the
-    /// editor keeps nothing while it waits.
+    /// What the file at `path` holds now, whether the editor asked for it or it changed. `name`
+    /// is what it was asked for by, which differs from `path` when a link was followed: it is
+    /// what the user is shown, and which language the file is written in is the editor's to say
+    /// from its ending. `line` is the one `Output::Read` carried, which the frontend sends back
+    /// with the file, so the editor keeps nothing while it waits.
     File {
-        path: Box<Path>,
+        path: FilePath,
+        name: Box<Path>,
         bytes: Box<[u8]>,
         line: Option<usize>,
+    },
+    /// The text of `Output::SaveAs` is written. `path` is where it went and `name` what was
+    /// typed for it. The rest is what `Output::SaveAs` carried.
+    Saved {
+        path: FilePath,
+        name: Box<Path>,
+        from: Option<FilePath>,
+        rope: Rope,
+    },
+    /// The file at `from` is now at `to`, moved by something outside the editor.
+    Renamed {
+        from: FilePath,
+        to: FilePath,
     },
     /// A frame from `Output::Frame`, handed back once it is on screen so the editor can
     /// draw into it again.

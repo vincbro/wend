@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use proptest::{collection, prelude::*};
+use crop::Rope;
+use proptest::{collection, option, prelude::*};
 
 use super::{Buffer, Error};
 use crate::{
@@ -15,9 +16,15 @@ use crate::{
 /// the buffer holds when the call runs, so they are always inside it.
 #[derive(Debug, Clone)]
 enum Call {
-    Edit { at: usize, len: usize, text: String },
+    Edit {
+        at: usize,
+        len: usize,
+        text: String,
+    },
     Revert,
     Save,
+    /// A save that is answered later, of the given text, or of the one there when it is None.
+    Saved(Option<String>),
     Update(Vec<u8>),
     SetLanguage(Option<&'static str>),
     Attach,
@@ -49,6 +56,7 @@ fn call() -> impl Strategy<Value = Call> {
             .prop_map(|(at, len, text)| Call::Edit { at, len, text }),
         1 => Just(Call::Revert),
         1 => Just(Call::Save),
+        1 => option::of(text_box_fuzz::text()).prop_map(Call::Saved),
         1 => bytes.prop_map(Call::Update),
         1 => language.prop_map(Call::SetLanguage),
         1 => Just(Call::Attach),
@@ -128,6 +136,12 @@ impl Model {
                 self.clean.clone_from(&self.text);
                 self.is_dirty = false;
             }
+            Call::Saved(written) => {
+                let written = written.unwrap_or_else(|| self.text.clone());
+                buffer.saved(Rope::from(written.as_str()));
+                self.is_dirty = self.text != written;
+                self.clean = written;
+            }
             Call::Update(bytes) => match str::from_utf8(&bytes) {
                 Ok(new) => {
                     buffer.update(&bytes).unwrap();
@@ -179,7 +193,7 @@ proptest! {
             prop_assert_eq!(
                 buffer.is_dirty(),
                 model.is_dirty,
-                "dirty from the first edit until a revert or a save"
+                "dirty from the first edit until a revert or a save of the text"
             );
         }
     }
