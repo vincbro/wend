@@ -433,6 +433,8 @@ impl Editor {
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
         self.config.clone_from(config);
+        // The border is read at the draw, so no element knows it changed
+        self.is_stale = true;
         self.ask_about_shown_language();
         Ok(())
     }
@@ -484,6 +486,7 @@ impl Editor {
     fn draw(&mut self, frame: &mut Frame) {
         let bounds = Rect::new(0, 0, self.area);
         let mut canvas = Canvas::root(frame);
+        canvas.set_border(self.config.border);
         // The status bar docks first, so the scratch gets the rows that are left
         self.update_status_bar();
         let free = canvas.child(&mut self.status_bar, bounds);

@@ -13,6 +13,17 @@ pub struct Search {
     pub text: Box<str>,
 }
 
+/// How the lines around a floating box are drawn, and the lines inside one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Border {
+    #[default]
+    Rounded,
+    Square,
+    Double,
+    Thick,
+}
+
 /// How the view follows the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

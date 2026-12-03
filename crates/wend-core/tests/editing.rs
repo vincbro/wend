@@ -1084,6 +1084,26 @@ mod tests {
     }
 
     #[test]
+    fn the_config_says_how_borders_are_drawn() {
+        for (name, corner) in [
+            ("rounded", "╭"),
+            ("square", "┌"),
+            ("double", "╔"),
+            ("thick", "┏"),
+        ] {
+            let config = Config::parse(&format!("border = \"{name}\"")).unwrap();
+            let mut editor = Editor::new(Area::new(40, 10), &config).unwrap();
+
+            let frame = press(&mut editor, ":");
+
+            let drawn = frame
+                .iter()
+                .any(|(_, cell)| cell.grapheme.as_str_sanitize() == corner);
+            assert!(drawn, "{name}");
+        }
+    }
+
+    #[test]
     fn the_command_line_opens_in_insert_mode_and_escape_closes_it_from_normal_mode() {
         let mut editor = editor("abc", 100, 20);
 
@@ -1925,11 +1945,11 @@ mod growable {
         let rows = screen(frame);
         let top = rows
             .iter()
-            .position(|row| row.contains('┌'))
+            .position(|row| row.contains('╭'))
             .expect("a float");
         let bottom = rows
             .iter()
-            .position(|row| row.contains('└'))
+            .position(|row| row.contains('╰'))
             .expect("a float");
         (top, bottom - top + 1)
     }

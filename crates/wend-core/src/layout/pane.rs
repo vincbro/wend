@@ -1,4 +1,5 @@
 use crate::{
+    config::Border,
     frame::{Area, Cell, CellPosition, Content, Grapheme, Rect, Style},
     layout::{Canvas, Element, Layout},
 };
@@ -54,32 +55,78 @@ impl<Inner: Element> Element for Pane<Inner> {
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        for row in 0..rect.area.rows {
-            for col in 0..rect.area.cols {
-                let pos = CellPosition::new(rect.col + col, rect.row + row);
-                canvas.write(pos, cell(border_glyph(col, row, rect.area)));
-            }
-        }
+        draw_outline(rect, Content::Border, canvas);
         canvas.child(&mut self.inner, rect.inset(Self::BORDER));
     }
 }
 
+/// The characters a border is drawn with.
+pub(super) struct Lines {
+    top_left: char,
+    top_right: char,
+    bottom_left: char,
+    bottom_right: char,
+    pub(super) horizontal: char,
+    vertical: char,
+}
+
+impl Lines {
+    pub(super) fn of(border: Border) -> Self {
+        let [
+            top_left,
+            top_right,
+            bottom_left,
+            bottom_right,
+            horizontal,
+            vertical,
+        ] = match border {
+            Border::Rounded => ['╭', '╮', '╰', '╯', '─', '│'],
+            Border::Square => ['┌', '┐', '└', '┘', '─', '│'],
+            Border::Double => ['╔', '╗', '╚', '╝', '═', '║'],
+            Border::Thick => ['┏', '┓', '┗', '┛', '━', '┃'],
+        };
+        Self {
+            top_left,
+            top_right,
+            bottom_left,
+            bottom_right,
+            horizontal,
+            vertical,
+        }
+    }
+}
+
+/// Blanks `rect` and draws a border around the edge of it as `content`, in the style of
+/// `canvas`.
+pub(crate) fn draw_outline(rect: Rect, content: Content, canvas: &mut Canvas<'_>) {
+    let lines = Lines::of(canvas.border());
+    for row in 0..rect.area.rows {
+        for col in 0..rect.area.cols {
+            let pos = CellPosition::new(rect.col + col, rect.row + row);
+            canvas.write(
+                pos,
+                cell(border_glyph(&lines, col, row, rect.area), content),
+            );
+        }
+    }
+}
+
 /// Returns the line drawn at `col` and `row` of a pane of `area`, none inside the border.
-fn border_glyph(col: u16, row: u16, area: Area) -> Option<char> {
+fn border_glyph(lines: &Lines, col: u16, row: u16, area: Area) -> Option<char> {
     let (left, right) = (col == 0, col + 1 == area.cols);
     let (top, bottom) = (row == 0, row + 1 == area.rows);
     match (top, bottom, left, right) {
-        (true, _, true, _) => Some('┌'),
-        (true, _, _, true) => Some('┐'),
-        (_, true, true, _) => Some('└'),
-        (_, true, _, true) => Some('┘'),
-        (true, ..) | (_, true, ..) => Some('─'),
-        (_, _, true, _) | (_, _, _, true) => Some('│'),
+        (true, _, true, _) => Some(lines.top_left),
+        (true, _, _, true) => Some(lines.top_right),
+        (_, true, true, _) => Some(lines.bottom_left),
+        (_, true, _, true) => Some(lines.bottom_right),
+        (true, ..) | (_, true, ..) => Some(lines.horizontal),
+        (_, _, true, _) | (_, _, _, true) => Some(lines.vertical),
         _ => None,
     }
 }
 
-fn cell(glyph: Option<char>) -> Cell {
+fn cell(glyph: Option<char>, content: Content) -> Cell {
     let Some(glyph) = glyph else {
         return Cell {
             grapheme: Grapheme::blank(),
@@ -89,7 +136,7 @@ fn cell(glyph: Option<char>) -> Cell {
     Cell {
         grapheme: Grapheme::from_char(glyph),
         style: Style {
-            content: Content::Border,
+            content,
             ..Style::default()
         },
         ..Cell::default()
@@ -149,7 +196,7 @@ mod tests {
 
         assert_eq!(
             [text(&frame, 0), text(&frame, 1), text(&frame, 2)],
-            [" ┌──┐ ", " │x │ ", " └──┘ "],
+            [" ╭──╮ ", " │x │ ", " ╰──╯ "],
             "the element is inside the border"
         );
         assert_eq!(text(&frame, 3), "      ", "nothing outside the pane");

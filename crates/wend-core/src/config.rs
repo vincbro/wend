@@ -25,7 +25,7 @@ pub use keys::{Bindings, KeyTrees, Keys, Leader, Overrides, Target};
 pub use languages::Languages;
 pub use resolvable::Resolvable;
 pub use servers::{Server, Servers, Value};
-pub use settings::{LanguageSettings, LineNumbers, Scroll, Search, Text};
+pub use settings::{Border, LanguageSettings, LineNumbers, Scroll, Search, Text};
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
 /// hold what it changes.
@@ -37,6 +37,7 @@ pub const DEFAULT: &str = include_str!("../../../config/default.toml");
 pub struct Config {
     /// The name of the theme the frontend draws with. The core only carries it.
     pub theme: Box<str>,
+    pub border: Border,
     pub keys: Keys,
     pub scroll: Scroll,
     pub text: Text,

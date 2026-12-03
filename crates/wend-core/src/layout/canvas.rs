@@ -1,5 +1,8 @@
 use super::Element;
-use crate::frame::{Cell, CellPosition, Frame, Layer, Rect};
+use crate::{
+    config::Border,
+    frame::{Cell, CellPosition, Frame, Layer, Rect},
+};
 
 /// Where an element draws: a frame, cut down to the rect the element was given and on the
 /// layer it belongs to.
@@ -11,6 +14,8 @@ pub struct Canvas<'frame> {
     frame: &'frame mut Frame,
     clip: Rect,
     layer: Layer,
+    /// How the lines drawn on it look, which its children take after.
+    border: Border,
 }
 
 impl<'frame> Canvas<'frame> {
@@ -22,7 +27,17 @@ impl<'frame> Canvas<'frame> {
             clip: Rect::new(0, 0, frame.area()),
             frame,
             layer: Layer::BOTTOM,
+            border: Border::default(),
         }
+    }
+
+    /// Draws lines in `border` from here on, on this canvas and its children.
+    pub(crate) fn set_border(&mut self, border: Border) {
+        self.border = border;
+    }
+
+    pub(crate) fn border(&self) -> Border {
+        self.border
     }
 
     /// Fits `child` into `free`, draws it and returns the free space it leaves.
@@ -36,6 +51,7 @@ impl<'frame> Canvas<'frame> {
             frame: &mut *self.frame,
             clip: placed.intersection(self.clip),
             layer: self.layer.lift(layout.lift()),
+            border: self.border,
         };
         child.render(placed, &mut canvas);
         left_over

@@ -1,4 +1,4 @@
-use super::Canvas;
+use super::{Canvas, pane::Lines};
 use crate::frame::{Cell, CellPosition, Content, Grapheme, Rect, Style};
 
 /// Draws a line over `rect`, to set apart what is above it from what is below. A rect of more
@@ -8,7 +8,7 @@ pub(crate) fn draw(rect: Rect, canvas: &mut Canvas<'_>) {
         return;
     }
     let cell = Cell {
-        grapheme: Grapheme::from_char('─'),
+        grapheme: Grapheme::from_char(Lines::of(canvas.border()).horizontal),
         style: Style {
             content: Content::Border,
             ..Style::default()

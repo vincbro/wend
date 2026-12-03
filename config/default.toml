@@ -6,6 +6,9 @@
 # themes folder next to this one. `wend theme <name>` prints a built-in one to copy from.
 theme = "default"
 
+# The lines around floating boxes and messages: "rounded", "square", "double" or "thick".
+border = "rounded"
+
 # Keys. A combo is the keys typed in a row: `gs`, `<C-x>` for control, `<A-x>` for alt,
 # `<esc>` `<enter>` `<tab>` `<backspace>` `<space>` for the named keys, `<lt>` for `<`
 # and `<leader>` for the leader key. An action is a name, or a list of names that run
