@@ -16,7 +16,9 @@ use crate::{
 };
 
 mod frame_pool;
+mod hover;
 use frame_pool::FramePool;
+use hover::Hover;
 mod notifications;
 pub use notifications::MessageKind;
 use notifications::Notifications;
@@ -59,6 +61,11 @@ pub struct Editor {
     /// memory is reused.
     notes: Vec<Note>,
     candidates: Vec<Candidate>,
+    /// What is wrong where the cursor is, drawn next to it.
+    hover: Hover,
+    /// The cursor's byte and whether the box was hidden when it was last filled, none to fill
+    /// it again.
+    hovered: Option<(usize, bool)>,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
@@ -102,6 +109,8 @@ impl Editor {
             server_logs: ServerLogs::default(),
             notes: Vec::new(),
             candidates: Vec::new(),
+            hover: Hover::default(),
+            hovered: None,
             status_bar: StatusBar::new(),
             notifications: Notifications::new(config.messages),
             shown_name: String::new(),
@@ -190,16 +199,20 @@ impl Editor {
         self.scratch
             .set_marks(marks.filter(|&(_, severity)| underline.shows(severity)));
         self.note_diagnostics();
+        self.hovered = None;
     }
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
     fn draw_if_stale(&mut self) {
         // Before asking what is dirty, since new marks make the scratch so
         self.mark_diagnostics();
+        // After the marks, which say where each diagnostic is now
+        self.update_hover();
         self.update_status_bar();
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
+            || self.hover.is_dirty()
             || self.overlays.is_dirty()
             || self.notifications.is_dirty();
         if !is_stale {
@@ -518,6 +531,7 @@ impl Editor {
         self.config.clone_from(config);
         // What is shown of them is the config's to say, so they are marked again
         self.marked = None;
+        self.hovered = None;
         // The border is read at the draw, so no element knows it changed
         self.is_stale = true;
         self.ask_about_shown_language();
@@ -576,6 +590,12 @@ impl Editor {
         self.update_status_bar();
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
+        if let Some(cursor) = self.scratch.cursor_position() {
+            let settings = &self.config.diagnostics;
+            let most = Area::new(settings.hover_max_width, settings.hover_max_height);
+            // Before the overlays, which are over it
+            self.hover.render(cursor, free, most, &mut canvas);
+        }
         // A float is placed in the whole frame, so it doesn't matter what is free
         self.overlays.render(bounds, &mut canvas);
         // Last and on the top layer, so nothing is ever over a message

@@ -43,6 +43,11 @@ pub enum Border {
 pub struct Diagnostics {
     /// The least severe shown after the end of its line.
     pub inline: Level,
+    /// The least severe shown in the box under the cursor.
+    pub hover: Level,
+    /// The most columns and rows that box takes, its border included.
+    pub hover_max_width: u16,
+    pub hover_max_height: u16,
     /// The least severe underlined.
     pub underline: Level,
     /// What is in front of the text after a line.

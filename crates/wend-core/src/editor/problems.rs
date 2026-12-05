@@ -5,13 +5,10 @@ use std::{fmt::Write, ops::Range};
 use super::{Editor, MessageKind};
 use crate::{
     diagnostics::{Item, Ranges, Severity},
-    input::action::ScratchAction,
+    input::{Mode, action::ScratchAction},
     overlay::{Entry, Listed},
     scratch::Note,
 };
-
-/// A diagnostic as a jump says it: where it is, what kind of message it is and its words.
-type Said = (Range<usize>, MessageKind, String);
 
 /// A diagnostic that may be written after its line: the line, how bad it is, and where it is
 /// among the reports of the file.
@@ -117,24 +114,9 @@ impl Editor {
         self.scratch.set_notes(&mut self.notes);
     }
 
-    /// Selects the diagnostic `action` goes to and says what it is, or says there is none.
+    /// Selects the diagnostic `action` goes to, or says there is none.
     pub(super) fn go_to_diagnostic(&mut self, action: &ScratchAction) {
         self.sync_documents();
-        let (there, none) = self.jump_of(action);
-        let Some((range, ..)) = there.first().cloned() else {
-            self.notifications.push(MessageKind::Info, none);
-            return;
-        };
-        // The worst last, so it is the one on top
-        for (_, kind, text) in there.iter().rev() {
-            self.notifications.push(*kind, text);
-        }
-        self.scratch.select_range(&range);
-    }
-
-    /// The diagnostics that start where `action` goes, the worst first, and what to say when
-    /// there are none.
-    fn jump_of(&self, action: &ScratchAction) -> (Vec<Said>, &'static str) {
         let at = self.scratch.first_selected();
         let problems = self.problems();
         let mut starts = problems.iter().map(|problem| problem.range.start);
@@ -149,21 +131,82 @@ impl Editor {
             ),
             ScratchAction::FirstDiagnostic => (starts.next(), "no diagnostics in this file"),
             ScratchAction::LastDiagnostic => (starts.next_back(), "no diagnostics in this file"),
-            ScratchAction::Save(_) => (None, ""),
+            ScratchAction::Save(_) => return,
         };
-        let there = problems
+        // The first of those that start there is the worst, and the box says them all
+        let range = problems
             .iter()
-            .filter(|problem| Some(problem.range.start) == start)
-            .map(|problem| {
-                let item = problem.item;
-                (
-                    problem.range.clone(),
-                    kind(item.severity),
-                    message(item, self.config.diagnostics.show_source),
-                )
-            })
-            .collect();
-        (there, none)
+            .find(|problem| Some(problem.range.start) == start)
+            .map(|problem| problem.range.clone());
+        drop(problems);
+        match range {
+            Some(range) => self.scratch.select_range(&range),
+            None => self.notifications.push(MessageKind::Info, none),
+        }
+    }
+
+    /// Says in the box next to the cursor what is wrong where it is, and takes the box away
+    /// when nothing is, while text is typed and while an overlay is open.
+    pub(super) fn update_hover(&mut self) {
+        let is_hidden = self.scratch.mode() == Mode::Insert || self.overlays.is_open();
+        let at = (self.scratch.head_byte(), is_hidden);
+        // Asked again only when the cursor or the marks moved, as the messages are copied
+        if self.hovered == Some(at) {
+            return;
+        }
+        self.hovered = Some(at);
+        let head = at.0;
+        self.hover.clear();
+        if !is_hidden {
+            self.fill_hover(head);
+        }
+        self.hover.finish();
+        let line = self.hover.is_shown().then(|| {
+            let rope = self.scratch.buffer().rope();
+            rope.line_of_byte(head)
+        });
+        self.scratch.hide_note(line);
+    }
+
+    /// Adds to the box what is wrong with the byte `head`, the worst first.
+    fn fill_hover(&mut self, head: usize) {
+        let Some(path) = self.workspace.shown_path() else {
+            return;
+        };
+        let settings = &self.config.diagnostics;
+        let reports = self.diagnostics.reports(path);
+        // The list the notes are picked from, which is free between two of its uses
+        self.candidates.clear();
+        for (report, said) in reports.iter().enumerate() {
+            let Ranges::Placed(ranges) = said.ranges() else {
+                continue;
+            };
+            let under =
+                ranges
+                    .iter()
+                    .zip(said.items())
+                    .enumerate()
+                    .filter(|(_, (range, found))| {
+                        settings.hover.shows(found.severity)
+                            && (range.start..range.end.max(range.start + 1)).contains(&head)
+                    });
+            self.candidates
+                .extend(under.map(|(item, (_, found))| Candidate {
+                    line: 0,
+                    rank: rank(found.severity),
+                    report,
+                    item,
+                }));
+        }
+        self.candidates.sort_unstable();
+        for candidate in &self.candidates {
+            let item = &reports[candidate.report].items()[candidate.item];
+            let text = self.hover.add(item.severity);
+            text.push_str(&item.message);
+            if settings.show_source {
+                write_source(text, item);
+            }
+        }
     }
 
     /// Opens the window for the diagnostics of the cursor's line, or of the whole file when
@@ -301,13 +344,5 @@ fn word(severity: Severity) -> &'static str {
         Severity::Warning => "warning",
         Severity::Information => "info",
         Severity::Hint => "hint",
-    }
-}
-
-fn kind(severity: Severity) -> MessageKind {
-    match severity {
-        Severity::Error => MessageKind::Error,
-        Severity::Warning => MessageKind::Warning,
-        Severity::Information | Severity::Hint => MessageKind::Info,
     }
 }

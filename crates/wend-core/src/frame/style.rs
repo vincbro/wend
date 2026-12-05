@@ -39,6 +39,11 @@ pub enum Content {
     InlineWarning,
     InlineInformation,
     InlineHint,
+    /// The box under the cursor, for an error and likewise for the other severities.
+    HoverError,
+    HoverWarning,
+    HoverInformation,
+    HoverHint,
     /// The count of errors in the status bar, and likewise for warnings.
     StatusError,
     StatusWarning,

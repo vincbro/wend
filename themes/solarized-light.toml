@@ -262,6 +262,26 @@ modifiers = ["italic"]
 foreground = "#93a1a1"
 modifiers = ["italic"]
 
+# The box under the cursor, its text and its border, for an error.
+# Example: foreground = "#ea83a5", background = "#242425".
+[hover_error]
+foreground = "#dc322f"
+
+# The box under the cursor, its text and its border, for a warning.
+# Example: foreground = "#ea83a5", background = "#242425".
+[hover_warning]
+foreground = "#b58900"
+
+# The box under the cursor, its text and its border, for something to tell of.
+# Example: foreground = "#ea83a5", background = "#242425".
+[hover_information]
+foreground = "#2aa198"
+
+# The box under the cursor, its text and its border, for a hint.
+# Example: foreground = "#ea83a5", background = "#242425".
+[hover_hint]
+foreground = "#93a1a1"
+
 # What is under text a language server finds an error in. The text keeps its colors.
 # Example: underline = "curly", underline_color = "#ea83a5".
 [diagnostic_error]

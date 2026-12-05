@@ -58,6 +58,8 @@ pub struct Scratch {
     /// The blank columns between a line and its note.
     gap: u16,
     is_notes_dirty: bool,
+    /// A line whose note is left out, since something else says it.
+    hidden_note: Option<usize>,
 }
 
 impl Scratch {
@@ -76,6 +78,7 @@ impl Scratch {
             notes: Vec::new(),
             gap: config.diagnostics.gap,
             is_notes_dirty: false,
+            hidden_note: None,
         };
         scratch.fit();
         scratch.check_invariants();
@@ -131,6 +134,17 @@ impl Scratch {
             self.is_notes_dirty = true;
         }
         self.check_invariants();
+    }
+
+    /// Leaves out the note of `line`, or none with none.
+    pub(crate) fn hide_note(&mut self, line: Option<usize>) {
+        self.is_notes_dirty |= self.hidden_note != line;
+        self.hidden_note = line;
+    }
+
+    /// The byte the head is at.
+    pub(crate) fn head_byte(&self) -> usize {
+        self.text_box.selection().head()
     }
 
     /// Takes what was saved of the shown text, see `Buffer::saved`.
@@ -355,7 +369,8 @@ impl Scratch {
         );
         // The cursor's line keeps its background under its note
         let head_line = self.text_box.head_line();
-        for (row, line, cols) in self.text_box.line_ends() {
+        let ends = self.text_box.line_ends();
+        for (row, line, cols) in ends.filter(|&(_, line, _)| Some(line) != self.hidden_note) {
             let Ok(at) = self.notes.binary_search_by_key(&line, |note| note.line) else {
                 continue;
             };

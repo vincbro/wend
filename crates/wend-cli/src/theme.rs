@@ -231,6 +231,12 @@ pub(crate) struct Theme {
     pub(crate) inline_warning: Rule,
     pub(crate) inline_information: Rule,
     pub(crate) inline_hint: Rule,
+    /// The text and the border of the box under the cursor for an error, and likewise for the
+    /// other severities.
+    pub(crate) hover_error: Rule,
+    pub(crate) hover_warning: Rule,
+    pub(crate) hover_information: Rule,
+    pub(crate) hover_hint: Rule,
     pub(crate) selection: Rule,
     /// What select mode changes in the selection, over `selection`.
     #[serde(default)]
@@ -326,6 +332,10 @@ impl Theme {
             Content::InlineWarning => self.inline_warning,
             Content::InlineInformation => self.inline_information,
             Content::InlineHint => self.inline_hint,
+            Content::HoverError => self.hover_error,
+            Content::HoverWarning => self.hover_warning,
+            Content::HoverInformation => self.hover_information,
+            Content::HoverHint => self.hover_hint,
             Content::Status => self.status,
             Content::StatusError => self.status.over(self.error),
             Content::StatusWarning => self.status.over(self.warning),
@@ -770,7 +780,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 46, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 50, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),

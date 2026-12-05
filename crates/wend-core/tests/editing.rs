@@ -2374,7 +2374,6 @@ mod problems {
         let mut editor = with_problems();
 
         assert_eq!(line(&mut editor, "gn"), 1);
-        assert_eq!(editor.message(), Some("bad thing\nand why (rustc)"));
         assert_eq!(line(&mut editor, "gn"), 2);
         assert_eq!(line(&mut editor, "gn"), 2, "there is none after");
         assert_eq!(editor.message(), Some("no diagnostic after the cursor"));
@@ -2432,6 +2431,48 @@ mod problems {
     }
 
     #[test]
+    fn the_cursor_on_flagged_text_opens_a_box_that_takes_the_place_of_the_line_note() {
+        let mut editor = with_problems();
+
+        let shown = screen(&press(&mut editor, "gn"));
+        assert!(shown.contains("│ bad thing"), "{shown}");
+        assert!(shown.contains("│ and why (rustc)"), "{shown}");
+        assert!(!shown.contains("● bad thing"), "the box says it: {shown}");
+
+        let shown = screen(&press(&mut editor, "\u{1b}i"));
+        assert!(!shown.contains('╭'), "hidden while typing: {shown}");
+        assert!(shown.contains("● bad thing"), "{shown}");
+
+        let shown = screen(&press(&mut editor, "\u{1b}gs"));
+        assert!(!shown.contains('╭'), "not on anything flagged: {shown}");
+        assert!(shown.contains("● bad thing"), "{shown}");
+    }
+
+    #[test]
+    fn the_box_goes_above_the_cursor_when_there_is_no_room_below() {
+        let mut editor = editor("a\nb\nc\nd\none two", 60, 5);
+        // So the cursor can be on the bottom row
+        let config = Config::parse("[scroll]\nmargin = 0\n").unwrap();
+        exchange(&mut editor, Input::Config(Box::new(config)));
+        let items = [at(4, Severity::Error, "low")];
+        exchange(
+            &mut editor,
+            Input::Diagnostics {
+                path: file_path("a.txt"),
+                server: "ra".into(),
+                version: None,
+                unit: Unit::Utf16,
+                items: items.into(),
+            },
+        );
+
+        let frame = press(&mut editor, "gn");
+
+        let box_row = (0..5).find(|&row| row_text(&frame, row).contains('╭'));
+        assert!(box_row.expect("a box") < frame.cursor().unwrap().row);
+    }
+
+    #[test]
     fn the_window_of_the_file_lists_them_all_and_jumps_to_the_one_picked() {
         let mut editor = with_problems();
 
@@ -2442,7 +2483,7 @@ mod problems {
         assert!(shown.contains("3:5  warning: odd thing (rustc)"), "{shown}");
 
         let frame = press(&mut editor, "jj\n");
-        assert!(!screen(&frame).contains('╭'), "it closed");
+        assert!(!screen(&frame).contains("3:5"), "it closed");
         assert_eq!(frame.cursor().unwrap().row, 2, "on the warning");
     }
 
