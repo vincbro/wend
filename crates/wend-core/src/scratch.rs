@@ -1,36 +1,25 @@
-use std::{mem, num::NonZeroUsize, ops::Range, sync::Arc};
+use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 
 use crop::Rope;
 
 use crate::{
     buffer::{Buffer, Changes},
     config::{Config, LineNumbers, Target},
-    diagnostics::Severity,
-    frame::{Area, CellPosition, Content, Rect, Style},
+    frame::{CellPosition, Rect},
     input::{
         Mode,
         action::{Action, TextBoxAction},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size, text},
-    number,
+    layout::{Canvas, Element, Fit, Layout, Size},
     syntax::{Grammar, LanguageTag, Loader},
-    text_box::{self, TextBox},
+    text_box::{self, TextBox, annotations::AnnotationList},
 };
 
 mod gutter;
 use gutter::Gutter;
 #[cfg(test)]
 mod fuzz;
-
-/// What is written after the end of a line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Note {
-    /// The line it is of, counted from 0.
-    pub(crate) line: usize,
-    pub(crate) severity: Severity,
-    pub(crate) text: String,
-}
 
 /// The columns of text a text box is wide at most, for a language that says nothing else.
 const MAX_TEXT_WIDTH: u16 = 100;
@@ -39,8 +28,7 @@ const MAX_TEXT_WIDTH: u16 = 100;
 /// left, both centered in the rect it fills.
 ///
 /// The width of the gutter follows the line count, so after every call that can change the
-/// text it fits the text box to what the gutter leaves. The notes written after the lines are
-/// one for a line at most, in the order of the lines. `check_invariants` checks both.
+/// text it fits the text box to what the gutter leaves. `check_invariants` checks it did.
 #[derive(Debug, Clone)]
 pub struct Scratch {
     text_box: TextBox,
@@ -53,13 +41,6 @@ pub struct Scratch {
     tab_width: Option<NonZeroUsize>,
     /// The columns between tab stops the config says.
     config_tab_width: NonZeroUsize,
-    /// What is written after the lines, in the order of the lines, one for a line at most.
-    notes: Vec<Note>,
-    /// The blank columns between a line and its note.
-    gap: u16,
-    is_notes_dirty: bool,
-    /// A line whose note is left out, since something else says it.
-    hidden_note: Option<usize>,
 }
 
 impl Scratch {
@@ -75,10 +56,6 @@ impl Scratch {
             max_width: MAX_TEXT_WIDTH,
             tab_width: None,
             config_tab_width: config.text.tab_width,
-            notes: Vec::new(),
-            gap: config.diagnostics.gap,
-            is_notes_dirty: false,
-            hidden_note: None,
         };
         scratch.fit();
         scratch.check_invariants();
@@ -121,30 +98,15 @@ impl Scratch {
         self.check_invariants();
     }
 
-    /// Replaces what is drawn as wrong, see `TextBox::set_marks`.
-    pub(crate) fn set_marks(&mut self, marks: impl Iterator<Item = (Range<usize>, Severity)>) {
-        self.text_box.set_marks(marks);
-    }
-
-    /// Replaces what is written after the lines with `notes`, which are in the order of their
-    /// lines. What was there is left in `notes`, for its memory to be used again.
-    pub(crate) fn set_notes(&mut self, notes: &mut Vec<Note>) {
-        if self.notes != *notes {
-            mem::swap(&mut self.notes, notes);
-            self.is_notes_dirty = true;
-        }
+    /// Replaces what is said of the text, see `TextBox::set_annotations`.
+    pub(crate) fn set_annotations(&mut self, list: &mut AnnotationList) {
+        self.text_box.set_annotations(list);
         self.check_invariants();
     }
 
-    /// Leaves out the note of `line`, or none with none.
-    pub(crate) fn hide_note(&mut self, line: Option<usize>) {
-        self.is_notes_dirty |= self.hidden_note != line;
-        self.hidden_note = line;
-    }
-
-    /// The byte the head is at.
-    pub(crate) fn head_byte(&self) -> usize {
-        self.text_box.selection().head()
+    /// Takes the box next to the cursor away, see `TextBox::set_hover_off`.
+    pub(crate) fn set_hover_off(&mut self, is_off: bool) {
+        self.text_box.set_hover_off(is_off);
     }
 
     /// Takes what was saved of the shown text, see `Buffer::saved`.
@@ -225,8 +187,6 @@ impl Scratch {
     /// Follows the scroll, text and line number settings and the keys of `config` from the
     /// next frame on. A config that fails leaves the scratch as it was.
     pub fn set_config(&mut self, config: &Config) -> text_box::Result<()> {
-        self.gap = config.diagnostics.gap;
-        self.is_notes_dirty = true;
         self.text_box.set_config(config)?;
         self.line_numbers = config.line_numbers;
         self.config_tab_width = config.text.tab_width;
@@ -310,11 +270,6 @@ impl Scratch {
         if !cfg!(debug_assertions) {
             return;
         }
-        assert!(
-            self.notes
-                .is_sorted_by(|left, right| left.line < right.line),
-            "a line has one note, and they are given in the order of the lines"
-        );
 
         self.text_box.check_invariants();
         assert_eq!(
@@ -332,7 +287,7 @@ impl Scratch {
 
 impl Element for Scratch {
     fn is_dirty(&self) -> bool {
-        self.text_box.is_dirty() || self.is_notes_dirty
+        self.text_box.is_dirty()
     }
 
     /// Takes all the room it is given, and centers the text in it itself.
@@ -344,6 +299,9 @@ impl Element for Scratch {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         self.resize(rect);
         let text_rect = self.text_rect();
+        // A note after a line may use the room the centered text leaves
+        let spill = (rect.col + rect.area.cols).saturating_sub(text_rect.col + text_rect.area.cols);
+        self.text_box.set_note_spill(spill);
         canvas.child(&mut self.text_box, text_rect);
         let head = self
             .text_box
@@ -351,45 +309,6 @@ impl Element for Scratch {
             .map(|(row, line)| gutter::Head { row, line });
         self.gutter
             .render(canvas, self.block(), self.text_box.rows_with_text(), head);
-        self.render_notes(rect, canvas);
-    }
-}
-
-impl Scratch {
-    /// Writes each note after the end of its line, as far as `rect` goes, which is past the
-    /// text when the text is centered.
-    fn render_notes(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        self.is_notes_dirty = false;
-        let text_rect = self.text_rect();
-        let to_edge = (rect.col + rect.area.cols).saturating_sub(text_rect.col);
-        let room = Rect::new(
-            text_rect.col,
-            text_rect.row,
-            Area::new(to_edge, text_rect.area.rows),
-        );
-        // The cursor's line keeps its background under its note
-        let head_line = self.text_box.head_line();
-        let ends = self.text_box.line_ends();
-        for (row, line, cols) in ends.filter(|&(_, line, _)| Some(line) != self.hidden_note) {
-            let Ok(at) = self.notes.binary_search_by_key(&line, |note| note.line) else {
-                continue;
-            };
-            let note = &self.notes[at];
-            let style = Style {
-                content: match note.severity {
-                    Severity::Error => Content::InlineError,
-                    Severity::Warning => Content::InlineWarning,
-                    Severity::Information => Content::InlineInformation,
-                    Severity::Hint => Content::InlineHint,
-                },
-                line: line == head_line,
-                ..Style::default()
-            };
-            // The last slot of a line is for its break, where the cursor can be, so one blank
-            // column at least keeps it from being covered
-            let col = cols.saturating_sub(1) + usize::from(self.gap.max(1));
-            text::write(canvas, room, number::exact(row), col, &note.text, style);
-        }
     }
 }
 
@@ -398,8 +317,9 @@ mod tests {
     use super::*;
     use crate::{
         buffer::Buffer,
-        frame::{CellPosition, Frame},
+        frame::{Area, CellPosition, Frame},
         input::key::{Key, KeyCode},
+        number,
         text_box::{Direction, Motion},
     };
 

@@ -4,7 +4,7 @@ use crate::{
     buffer::{Buffer, Changes},
     config::{Config, Target},
     diagnostics::Severity,
-    frame::{CellPosition, Rect},
+    frame::{CellPosition, Content, Rect},
     input::{
         Mode,
         action::{Action, TextBoxAction},
@@ -14,9 +14,12 @@ use crate::{
     syntax::{Grammar, Highlight, LanguageTag, Loader},
 };
 
+pub(crate) mod annotations;
+use annotations::Annotations;
 mod edit;
 mod error;
 mod find;
+mod hover_box;
 pub use error::{Error, Result};
 use find::FindPrompt;
 mod grapheme;
@@ -77,7 +80,11 @@ pub struct TextBox {
     /// The bytes drawn as wrong, and how badly, in the order they start and none empty. They
     /// are the owner's, who sets them again when the text changes.
     marks: Vec<(ops::Range<usize>, Severity)>,
-    /// Scratch space for `set_marks`, kept so that its memory is reused.
+    annotations: Annotations,
+    /// Stretches of the text drawn as their owner says, in the order they start, for text that
+    /// has no syntax to color it.
+    tints: Vec<(ops::Range<usize>, Content)>,
+    /// Scratch space for the marks of `set_annotations`, kept so that its memory is reused.
     next_marks: Vec<(ops::Range<usize>, Severity)>,
     /// Scratch space for `render`, kept so that its memory is reused.
     open_marks: Vec<(usize, Severity)>,
@@ -112,6 +119,8 @@ impl TextBox {
             selection: Selection::point(0),
             open_highlights: vec![],
             marks: vec![],
+            annotations: Annotations::default(),
+            tints: vec![],
             next_marks: vec![],
             open_marks: vec![],
             word_scratch: vec![],
@@ -224,20 +233,12 @@ impl TextBox {
         &self.buffer
     }
 
-    /// Replaces what is drawn as wrong with `marks`, which come in no order. An empty range is
-    /// drawn on the byte it is at, so it shows.
-    pub(crate) fn set_marks(&mut self, marks: impl Iterator<Item = (ops::Range<usize>, Severity)>) {
-        self.next_marks.clear();
-        self.next_marks.extend(
-            marks.map(|(range, severity)| (range.start..range.end.max(range.start + 1), severity)),
-        );
-        self.next_marks
-            .sort_unstable_by_key(|(range, severity)| (range.start, range.end, *severity));
-        if self.next_marks != self.marks {
-            mem::swap(&mut self.marks, &mut self.next_marks);
-            self.is_dirty = true;
-        }
-        self.check_invariants();
+    /// Draws the stretches `tints` as they say, which are in the order they start and apart.
+    /// They are of the text as it is, so a new buffer has none.
+    pub(crate) fn set_tints(&mut self, tints: &[(ops::Range<usize>, Content)]) {
+        self.tints.clear();
+        self.tints.extend_from_slice(tints);
+        self.is_dirty = true;
     }
 
     /// Takes what was saved of the text, see `Buffer::saved`.
@@ -471,6 +472,9 @@ impl TextBox {
         self.viewport
             .set_config(config.scroll.margin, config.text.tab_width);
         self.set_selection(self.selection, ColumnPolicy::Sync);
+        // What of the annotations is shown is the config's to say
+        self.annotations.forget_hover();
+        self.show_annotations();
         self.check_invariants();
         Ok(())
     }
@@ -534,6 +538,7 @@ impl TextBox {
     /// Shows `new_buffer` from its start and returns the buffer shown until now.
     pub fn open_buffer(&mut self, mut new_buffer: Buffer) -> Buffer {
         mem::swap(&mut new_buffer, &mut self.buffer);
+        self.tints.clear();
         self.clip_to_line_limit();
         self.owner_changed_text();
         // The old selection and scroll are byte and line offsets into the old buffer
@@ -549,12 +554,13 @@ impl TextBox {
         if !cfg!(debug_assertions) {
             return;
         }
+        self.annotations.check_invariants();
 
         self.buffer.check_invariants();
         assert!(
             self.marks.is_sorted_by_key(|(range, _)| range.start)
                 && self.marks.iter().all(|(range, _)| !range.is_empty()),
-            "set_marks sorts them and widens the empty ones"
+            "set_annotations sorts them and widens the empty ones"
         );
         assert!(
             !self.limits.is_frozen() || self.find.is_none(),

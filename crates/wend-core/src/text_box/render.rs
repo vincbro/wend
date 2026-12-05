@@ -75,6 +75,14 @@ impl Element for TextBox {
             {
                 cell.style.content = Content::Text(highlight);
             }
+            if let Slot::Glyph(glyph) = slot
+                && let Some(&(_, content)) = self
+                    .tints
+                    .iter()
+                    .find(|(bytes, _)| bytes.contains(&glyph.start()))
+            {
+                cell.style.content = content;
+            }
             canvas.write(Self::cell_position(rect, pos), cell);
         }
         if let Some(cursor) = cursor.filter(|_| !self.limits.is_frozen()) {
@@ -83,6 +91,8 @@ impl Element for TextBox {
 
         drop(highlights);
         self.open_highlights = open;
+        let at = cursor.filter(|_| !self.limits.is_frozen());
+        self.render_annotations(at, canvas);
         self.render_find(canvas);
         self.mark_drawn();
     }

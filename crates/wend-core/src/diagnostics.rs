@@ -225,24 +225,6 @@ impl Store {
         self.revision
     }
 
-    /// The bytes of the open document of `path` that something is wrong with, and how badly, in
-    /// no order. They may overlap.
-    pub(crate) fn marks(
-        &self,
-        path: &FilePath,
-    ) -> impl Iterator<Item = (Range<usize>, Severity)> + '_ {
-        self.reports(path).iter().flat_map(|report| {
-            let placed = match &report.ranges {
-                Ranges::Placed(ranges) => &**ranges,
-                Ranges::Sent { .. } | Ranges::Lost => &[],
-            };
-            placed
-                .iter()
-                .cloned()
-                .zip(report.items.iter().map(|item| item.severity))
-        })
-    }
-
     /// The reports of the file at `path`, one for each server that finds something wrong.
     #[must_use]
     pub fn reports(&self, path: &FilePath) -> &[Report] {

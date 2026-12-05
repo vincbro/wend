@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use proptest::{collection, prelude::*};
 
-use super::{Direction, Motion, Selection, TextBox};
+use super::{Direction, Motion, Selection, TextBox, annotations::AnnotationList};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -68,11 +68,14 @@ impl Call {
             Self::CursorPosition => {
                 view.cursor_position();
             }
-            Self::Mark(marks) => view.set_marks(
-                marks
-                    .into_iter()
-                    .map(|(start, len)| (start..start + len, Severity::Error)),
-            ),
+            Self::Mark(marks) => {
+                let mut list = AnnotationList::default();
+                for (start, len) in marks {
+                    let annotation = list.add(start..start + len, Severity::Error);
+                    annotation.message.push_str("wrong");
+                }
+                view.set_annotations(&mut list);
+            }
             Self::Update(text) => view.update(text.as_bytes()).unwrap(),
             Self::Query(query, from) => {
                 view.set_query(&query);

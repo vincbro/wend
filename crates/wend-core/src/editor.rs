@@ -10,15 +10,14 @@ use crate::{
     output::Output,
     overlay::Overlays,
     places::Places,
-    scratch::{Note, Scratch},
+    scratch::Scratch,
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
+    text_box::annotations::AnnotationList,
 };
 
 mod frame_pool;
-mod hover;
 use frame_pool::FramePool;
-use hover::Hover;
 mod notifications;
 pub use notifications::MessageKind;
 use notifications::Notifications;
@@ -26,7 +25,6 @@ mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod error;
 mod problems;
-use problems::Candidate;
 mod route;
 mod server_logs;
 use server_logs::ServerLogs;
@@ -57,15 +55,8 @@ pub struct Editor {
     servers: BTreeMap<ServerKey, ServerState>,
     /// What the language servers wrote to their logs.
     server_logs: ServerLogs,
-    /// The notes being made for the scratch, and what they are picked from, kept so that their
-    /// memory is reused.
-    notes: Vec<Note>,
-    candidates: Vec<Candidate>,
-    /// What is wrong where the cursor is, drawn next to it.
-    hover: Hover,
-    /// The cursor's byte and whether the box was hidden when it was last filled, none to fill
-    /// it again.
-    hovered: Option<(usize, bool)>,
+    /// The annotations being made for the scratch, kept so that their memory is reused.
+    annotations: AnnotationList,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
@@ -107,10 +98,7 @@ impl Editor {
             marked: None,
             servers: BTreeMap::new(),
             server_logs: ServerLogs::default(),
-            notes: Vec::new(),
-            candidates: Vec::new(),
-            hover: Hover::default(),
-            hovered: None,
+            annotations: AnnotationList::default(),
             status_bar: StatusBar::new(),
             notifications: Notifications::new(config.messages),
             shown_name: String::new(),
@@ -194,25 +182,19 @@ impl Editor {
             return;
         }
         self.marked = Some((revision, path.clone()));
-        let underline = self.config.diagnostics.underline;
-        let marks = self.diagnostics.marks(path);
-        self.scratch
-            .set_marks(marks.filter(|&(_, severity)| underline.shows(severity)));
-        self.note_diagnostics();
-        self.hovered = None;
+        self.annotate();
     }
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
     fn draw_if_stale(&mut self) {
         // Before asking what is dirty, since new marks make the scratch so
         self.mark_diagnostics();
-        // After the marks, which say where each diagnostic is now
-        self.update_hover();
+        // An overlay is where the box would be
+        self.scratch.set_hover_off(self.overlays.is_open());
         self.update_status_bar();
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
-            || self.hover.is_dirty()
             || self.overlays.is_dirty()
             || self.notifications.is_dirty();
         if !is_stale {
@@ -531,7 +513,6 @@ impl Editor {
         self.config.clone_from(config);
         // What is shown of them is the config's to say, so they are marked again
         self.marked = None;
-        self.hovered = None;
         // The border is read at the draw, so no element knows it changed
         self.is_stale = true;
         self.ask_about_shown_language();
@@ -590,12 +571,6 @@ impl Editor {
         self.update_status_bar();
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
-        if let Some(cursor) = self.scratch.cursor_position() {
-            let settings = &self.config.diagnostics;
-            let most = Area::new(settings.hover_max_width, settings.hover_max_height);
-            // Before the overlays, which are over it
-            self.hover.render(cursor, free, most, &mut canvas);
-        }
         // A float is placed in the whole frame, so it doesn't matter what is free
         self.overlays.render(bounds, &mut canvas);
         // Last and on the top layer, so nothing is ever over a message

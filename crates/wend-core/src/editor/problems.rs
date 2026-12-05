@@ -5,20 +5,10 @@ use std::{fmt::Write, ops::Range};
 use super::{Editor, MessageKind};
 use crate::{
     diagnostics::{Item, Ranges, Severity},
-    input::{Mode, action::ScratchAction},
+    input::action::ScratchAction,
     overlay::{Entry, Listed},
-    scratch::Note,
+    text_box::annotations,
 };
-
-/// A diagnostic that may be written after its line: the line, how bad it is, and where it is
-/// among the reports of the file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) struct Candidate {
-    line: usize,
-    rank: u8,
-    report: usize,
-    item: usize,
-}
 
 /// One diagnostic of the file shown, and where it is in the text.
 struct Problem<'a> {
@@ -47,71 +37,32 @@ impl Editor {
                 item,
             })
             .collect();
-        problems.sort_by_key(|problem| (problem.range.start, rank(problem.item.severity)));
+        problems.sort_by_key(|problem| {
+            (
+                problem.range.start,
+                annotations::rank(problem.item.severity),
+            )
+        });
         problems
     }
 
-    /// Gives the scratch what to write after each line of the file shown: the worst of what is
-    /// on it, and how many more there are.
-    pub(super) fn note_diagnostics(&mut self) {
+    /// Hands the scratch everything that is wrong with the file shown.
+    pub(super) fn annotate(&mut self) {
         let Some(path) = self.workspace.shown_path() else {
             return;
         };
-        let settings = &self.config.diagnostics;
-        let rope = self.scratch.buffer().rope();
-        let reports = self.diagnostics.reports(path);
-        self.candidates.clear();
-        for (report, said) in reports.iter().enumerate() {
-            let Ranges::Placed(ranges) = said.ranges() else {
+        self.annotations.clear();
+        for report in self.diagnostics.reports(path) {
+            let Ranges::Placed(ranges) = report.ranges() else {
                 continue;
             };
-            let shown = ranges
-                .iter()
-                .zip(said.items())
-                .enumerate()
-                .filter(|(_, (_, found))| settings.inline.shows(found.severity));
-            self.candidates
-                .extend(shown.map(|(item, (range, found))| Candidate {
-                    line: rope.line_of_byte(range.start),
-                    rank: rank(found.severity),
-                    report,
-                    item,
-                }));
-        }
-        self.candidates.sort_unstable();
-        let mut count = 0;
-        for on_line in self
-            .candidates
-            .chunk_by(|left, right| left.line == right.line)
-        {
-            let worst = on_line[0];
-            let item = &reports[worst.report].items()[worst.item];
-            if count == self.notes.len() {
-                self.notes.push(Note {
-                    line: 0,
-                    severity: item.severity,
-                    text: String::new(),
-                });
-            }
-            let note = &mut self.notes[count];
-            count += 1;
-            (note.line, note.severity) = (worst.line, item.severity);
-            let text = &mut note.text;
-            text.clear();
-            text.push_str(&settings.marker);
-            if !text.is_empty() {
-                text.push(' ');
-            }
-            text.push_str(item.message.lines().next().unwrap_or_default());
-            if settings.show_source {
-                write_source(text, item);
-            }
-            if settings.show_count && on_line.len() > 1 {
-                write!(text, " (+{})", on_line.len() - 1).expect("writing to a string can't fail");
+            for (range, item) in ranges.iter().zip(report.items()) {
+                let annotation = self.annotations.add(range.clone(), item.severity);
+                annotation.message.push_str(&item.message);
+                write_source(&mut annotation.source, item);
             }
         }
-        self.notes.truncate(count);
-        self.scratch.set_notes(&mut self.notes);
+        self.scratch.set_annotations(&mut self.annotations);
     }
 
     /// Selects the diagnostic `action` goes to, or says there is none.
@@ -142,70 +93,6 @@ impl Editor {
         match range {
             Some(range) => self.scratch.select_range(&range),
             None => self.notifications.push(MessageKind::Info, none),
-        }
-    }
-
-    /// Says in the box next to the cursor what is wrong where it is, and takes the box away
-    /// when nothing is, while text is typed and while an overlay is open.
-    pub(super) fn update_hover(&mut self) {
-        let is_hidden = self.scratch.mode() == Mode::Insert || self.overlays.is_open();
-        let at = (self.scratch.head_byte(), is_hidden);
-        // Asked again only when the cursor or the marks moved, as the messages are copied
-        if self.hovered == Some(at) {
-            return;
-        }
-        self.hovered = Some(at);
-        let head = at.0;
-        self.hover.clear();
-        if !is_hidden {
-            self.fill_hover(head);
-        }
-        self.hover.finish();
-        let line = self.hover.is_shown().then(|| {
-            let rope = self.scratch.buffer().rope();
-            rope.line_of_byte(head)
-        });
-        self.scratch.hide_note(line);
-    }
-
-    /// Adds to the box what is wrong with the byte `head`, the worst first.
-    fn fill_hover(&mut self, head: usize) {
-        let Some(path) = self.workspace.shown_path() else {
-            return;
-        };
-        let settings = &self.config.diagnostics;
-        let reports = self.diagnostics.reports(path);
-        // The list the notes are picked from, which is free between two of its uses
-        self.candidates.clear();
-        for (report, said) in reports.iter().enumerate() {
-            let Ranges::Placed(ranges) = said.ranges() else {
-                continue;
-            };
-            let under =
-                ranges
-                    .iter()
-                    .zip(said.items())
-                    .enumerate()
-                    .filter(|(_, (range, found))| {
-                        settings.hover.shows(found.severity)
-                            && (range.start..range.end.max(range.start + 1)).contains(&head)
-                    });
-            self.candidates
-                .extend(under.map(|(item, (_, found))| Candidate {
-                    line: 0,
-                    rank: rank(found.severity),
-                    report,
-                    item,
-                }));
-        }
-        self.candidates.sort_unstable();
-        for candidate in &self.candidates {
-            let item = &reports[candidate.report].items()[candidate.item];
-            let text = self.hover.add(item.severity);
-            text.push_str(&item.message);
-            if settings.show_source {
-                write_source(text, item);
-            }
         }
     }
 
@@ -309,32 +196,22 @@ impl Editor {
 /// What `item` says, with who found it and the code it has when `show_source` is true.
 fn message(item: &Item, show_source: bool) -> String {
     let mut text = item.message.to_string();
-    if show_source {
+    if show_source && (item.source.is_some() || item.code.is_some()) {
+        text.push_str(" (");
         write_source(&mut text, item);
+        text.push(')');
     }
     text
 }
 
-/// Adds who found `item` and the code it has to `out`, when it says either.
+/// Adds who found `item` and the code it has to `out`, a space between the two.
 fn write_source(out: &mut String, item: &Item) {
-    let mut between = " (";
-    for part in [&item.source, &item.code].into_iter().flatten() {
-        out.push_str(between);
+    let parts = [&item.source, &item.code].into_iter().flatten();
+    for (at, part) in parts.enumerate() {
+        if at > 0 {
+            out.push(' ');
+        }
         out.push_str(part);
-        between = " ";
-    }
-    if between == " " {
-        out.push(')');
-    }
-}
-
-/// How bad a severity is, the worst the lowest.
-fn rank(severity: Severity) -> u8 {
-    match severity {
-        Severity::Error => 0,
-        Severity::Warning => 1,
-        Severity::Information => 2,
-        Severity::Hint => 3,
     }
 }
 
