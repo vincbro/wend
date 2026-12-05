@@ -2,26 +2,22 @@
 
 use unicode_segmentation::UnicodeSegmentation;
 
+use super::Canvas;
 use crate::{
-    frame::{Cell, CellPosition, Content, Grapheme, Rect, Style},
-    layout::Canvas,
+    frame::{Cell, CellPosition, Grapheme, Rect, Style},
     number,
 };
 
 /// Writes `text` on the row `row` of `rect` from its column `col`, up to the last grapheme that
 /// fits whole. Returns the column after it.
-pub(super) fn write(
+pub(crate) fn write(
     canvas: &mut Canvas<'_>,
     rect: Rect,
     row: u16,
     mut col: usize,
     text: &str,
-    content: Content,
+    style: Style,
 ) -> usize {
-    let style = Style {
-        content,
-        ..Style::default()
-    };
     for symbol in text.graphemes(true) {
         let grapheme = Grapheme::from_bytes_iter(symbol.bytes());
         let width = grapheme.width();

@@ -502,6 +502,21 @@ impl TextBox {
         self.viewport.wrap().last_row().map_or(0, |row| row + 1)
     }
 
+    /// The screen rows on which a line ends: the row, the line, and the columns of the row
+    /// that the line takes.
+    pub(crate) fn line_ends(&self) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        let wrap = self.viewport.wrap();
+        (0..self.rect.area.height()).filter_map(move |row| {
+            let metadata = wrap.row_metadata(row)?;
+            let is_end = match wrap.row_metadata(row + 1) {
+                Some(next) => next.line != metadata.line,
+                // The bottom row, past which the line may go on
+                None => metadata.to_byte >= self.line_end(metadata.line),
+            };
+            is_end.then_some((row, metadata.line, metadata.len))
+        })
+    }
+
     /// Returns the screen row the head is on and the line it is in, none if it is off screen.
     #[must_use]
     pub(crate) fn head_row_and_line(&self) -> Option<(usize, usize)> {

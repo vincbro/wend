@@ -2,11 +2,11 @@ use std::{fmt::Write, mem};
 
 use unicode_width::UnicodeWidthStr;
 
-use super::{servers, text};
+use super::servers;
 use crate::{
-    frame::{Content, Rect},
+    frame::{Content, Rect, Style},
     input::Mode,
-    layout::{Canvas, Edge, Element, Layout, Size},
+    layout::{Canvas, Edge, Element, Layout, Size, text},
     server::ServerState,
 };
 
@@ -255,7 +255,7 @@ impl StatusBar {
             Mode::Select => (" SEL ", Content::StatusSelect),
             Mode::Insert => (" INS ", Content::StatusInsert),
         };
-        text::write(canvas, rect, 0, 0, mode, content);
+        text::write(canvas, rect, 0, 0, mode, Style::from(content));
 
         let mark_cols = if self.is_unsaved { 2 } else { 0 };
         let name_cols = self.name.width() + mark_cols;
@@ -268,16 +268,23 @@ impl StatusBar {
         let mut col = right;
         for (at, piece) in self.right_pieces(least).enumerate() {
             col += if at == 0 { 1 } else { piece.gap };
-            col = text::write(canvas, rect, 0, col, piece.text, piece.content);
+            col = text::write(canvas, rect, 0, col, piece.text, Style::from(piece.content));
         }
         if with_name.is_none() {
             return;
         }
         // In the middle of the whole row, unless one of the sides is there
         let start = ((cols - name_cols) / 2).clamp(MODE_COLS + 1, right - name_cols);
-        let end = text::write(canvas, rect, 0, start, &self.name, Content::Status);
+        let end = text::write(
+            canvas,
+            rect,
+            0,
+            start,
+            &self.name,
+            Style::from(Content::Status),
+        );
         if self.is_unsaved {
-            text::write(canvas, rect, 0, end, " ●", Content::Status);
+            text::write(canvas, rect, 0, end, " ●", Style::from(Content::Status));
         }
     }
 }
@@ -301,7 +308,7 @@ impl Element for StatusBar {
         }
         // The background reaches the end of the row, past what is said
         for col in 0..rect.area.width() {
-            text::write(canvas, rect, 0, col, " ", Content::Status);
+            text::write(canvas, rect, 0, col, " ", Style::from(Content::Status));
         }
         self.render_facts(rect, canvas);
     }

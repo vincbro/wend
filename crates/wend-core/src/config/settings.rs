@@ -2,6 +2,8 @@ use std::num::NonZeroUsize;
 
 use serde::Deserialize;
 
+use crate::diagnostics::Severity;
+
 /// How the frontend finds what the search overlay lists.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,6 +35,48 @@ pub enum Border {
     Square,
     Double,
     Thick,
+}
+
+/// How what the language servers find wrong is shown in the text.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Diagnostics {
+    /// The least severe shown after the end of its line.
+    pub inline: Level,
+    /// The least severe underlined.
+    pub underline: Level,
+    /// What is in front of the text after a line.
+    pub marker: Box<str>,
+    /// Whether that text says how many more the line has.
+    pub show_count: bool,
+    /// The blank columns between a line and its text, at least one.
+    pub gap: u16,
+    /// Whether a message says who found it, and the code it has.
+    pub show_source: bool,
+}
+
+/// The least severe of what is shown, each taking in the ones worse than it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Level {
+    Error,
+    Warning,
+    Info,
+    Hint,
+    Off,
+}
+
+impl Level {
+    #[must_use]
+    pub fn shows(self, severity: Severity) -> bool {
+        match self {
+            Self::Error => severity == Severity::Error,
+            Self::Warning => matches!(severity, Severity::Error | Severity::Warning),
+            Self::Info => severity != Severity::Hint,
+            Self::Hint => true,
+            Self::Off => false,
+        }
+    }
 }
 
 /// How the view follows the cursor.

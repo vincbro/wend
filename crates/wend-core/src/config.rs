@@ -25,7 +25,9 @@ pub use keys::{Bindings, KeyTrees, Keys, Leader, Overrides, Target};
 pub use languages::Languages;
 pub use resolvable::Resolvable;
 pub use servers::{Server, Servers, Value};
-pub use settings::{Border, LanguageSettings, LineNumbers, Messages, Scroll, Search, Text};
+pub use settings::{
+    Border, Diagnostics, LanguageSettings, Level, LineNumbers, Messages, Scroll, Search, Text,
+};
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
 /// hold what it changes.
@@ -44,6 +46,7 @@ pub struct Config {
     pub line_numbers: LineNumbers,
     pub search: Search,
     pub messages: Messages,
+    pub diagnostics: Diagnostics,
     /// Which language each file is, by its ending.
     pub languages: Languages,
     /// Where the grammars the languages are highlighted with come from.

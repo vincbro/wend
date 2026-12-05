@@ -12,4 +12,5 @@ pub(crate) use pane::draw_outline;
 mod place;
 pub use place::{Align, Edge, Fit, Layout};
 mod size;
+pub(crate) mod text;
 pub use size::Size;

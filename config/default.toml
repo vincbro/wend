@@ -217,6 +217,16 @@ min_digits = 3
 # The blank columns between the numbers and the text.
 padding = 1
 
+# How what the language servers find wrong is shown in the text. A level is the least severe
+# shown, "error", "warning", "info" or "hint", each taking in the worse ones, or "off".
+[diagnostics]
+inline = "hint"    # after the end of its line
+underline = "hint" # under the text it is of
+marker = "●"       # in front of the text after a line
+show_count = true  # whether that text says how many more the line has, as (+1)
+gap = 4            # the blank columns between a line and its text, at least 1
+show_source = true # whether a message says who found it, as (rustc E0308)
+
 [messages]
 # How many messages are kept, at least 1.
 history = 100

@@ -225,6 +225,12 @@ pub(crate) struct Theme {
     pub(crate) diagnostic_warning: Rule,
     pub(crate) diagnostic_information: Rule,
     pub(crate) diagnostic_hint: Rule,
+    /// The message after the end of a line with an error, and likewise for the other
+    /// severities.
+    pub(crate) inline_error: Rule,
+    pub(crate) inline_warning: Rule,
+    pub(crate) inline_information: Rule,
+    pub(crate) inline_hint: Rule,
     pub(crate) selection: Rule,
     /// What select mode changes in the selection, over `selection`.
     #[serde(default)]
@@ -316,6 +322,10 @@ impl Theme {
             Content::CurrentLineNumber => self.current_line_number,
             Content::Marker => self.marker,
             Content::Border => self.border,
+            Content::InlineError => self.inline_error,
+            Content::InlineWarning => self.inline_warning,
+            Content::InlineInformation => self.inline_information,
+            Content::InlineHint => self.inline_hint,
             Content::Status => self.status,
             Content::StatusError => self.status.over(self.error),
             Content::StatusWarning => self.status.over(self.warning),
@@ -760,7 +770,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 42, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 46, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),

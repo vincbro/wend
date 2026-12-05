@@ -3,11 +3,10 @@ use std::{collections::VecDeque, iter, time::Duration};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-use super::text;
 use crate::{
     config::Messages,
-    frame::{Area, Content, Rect},
-    layout::{self, Canvas},
+    frame::{Area, Content, Rect, Style},
+    layout::{self, Canvas, text},
     number,
 };
 
@@ -208,7 +207,7 @@ fn draw(notice: &Notice, rect: Rect, row: u16, canvas: &mut Canvas<'_>) -> u16 {
     );
     layout::draw_outline(block, content, canvas);
     for (at, line) in (1..rows - 1).zip(lines(&notice.text, room)) {
-        text::write(canvas, block, at, 2, line, content);
+        text::write(canvas, block, at, 2, line, Style::from(content));
     }
     row + rows
 }

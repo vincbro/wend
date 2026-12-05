@@ -7,10 +7,21 @@ use crate::{
     diagnostics::{Item, Ranges, Severity},
     input::action::ScratchAction,
     overlay::{Entry, Listed},
+    scratch::Note,
 };
 
 /// A diagnostic as a jump says it: where it is, what kind of message it is and its words.
 type Said = (Range<usize>, MessageKind, String);
+
+/// A diagnostic that may be written after its line: the line, how bad it is, and where it is
+/// among the reports of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Candidate {
+    line: usize,
+    rank: u8,
+    report: usize,
+    item: usize,
+}
 
 /// One diagnostic of the file shown, and where it is in the text.
 struct Problem<'a> {
@@ -41,6 +52,69 @@ impl Editor {
             .collect();
         problems.sort_by_key(|problem| (problem.range.start, rank(problem.item.severity)));
         problems
+    }
+
+    /// Gives the scratch what to write after each line of the file shown: the worst of what is
+    /// on it, and how many more there are.
+    pub(super) fn note_diagnostics(&mut self) {
+        let Some(path) = self.workspace.shown_path() else {
+            return;
+        };
+        let settings = &self.config.diagnostics;
+        let rope = self.scratch.buffer().rope();
+        let reports = self.diagnostics.reports(path);
+        self.candidates.clear();
+        for (report, said) in reports.iter().enumerate() {
+            let Ranges::Placed(ranges) = said.ranges() else {
+                continue;
+            };
+            let shown = ranges
+                .iter()
+                .zip(said.items())
+                .enumerate()
+                .filter(|(_, (_, found))| settings.inline.shows(found.severity));
+            self.candidates
+                .extend(shown.map(|(item, (range, found))| Candidate {
+                    line: rope.line_of_byte(range.start),
+                    rank: rank(found.severity),
+                    report,
+                    item,
+                }));
+        }
+        self.candidates.sort_unstable();
+        let mut count = 0;
+        for on_line in self
+            .candidates
+            .chunk_by(|left, right| left.line == right.line)
+        {
+            let worst = on_line[0];
+            let item = &reports[worst.report].items()[worst.item];
+            if count == self.notes.len() {
+                self.notes.push(Note {
+                    line: 0,
+                    severity: item.severity,
+                    text: String::new(),
+                });
+            }
+            let note = &mut self.notes[count];
+            count += 1;
+            (note.line, note.severity) = (worst.line, item.severity);
+            let text = &mut note.text;
+            text.clear();
+            text.push_str(&settings.marker);
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(item.message.lines().next().unwrap_or_default());
+            if settings.show_source {
+                write_source(text, item);
+            }
+            if settings.show_count && on_line.len() > 1 {
+                write!(text, " (+{})", on_line.len() - 1).expect("writing to a string can't fail");
+            }
+        }
+        self.notes.truncate(count);
+        self.scratch.set_notes(&mut self.notes);
     }
 
     /// Selects the diagnostic `action` goes to and says what it is, or says there is none.
@@ -82,7 +156,11 @@ impl Editor {
             .filter(|problem| Some(problem.range.start) == start)
             .map(|problem| {
                 let item = problem.item;
-                (problem.range.clone(), kind(item.severity), message(item))
+                (
+                    problem.range.clone(),
+                    kind(item.severity),
+                    message(item, self.config.diagnostics.show_source),
+                )
             })
             .collect();
         (there, none)
@@ -170,7 +248,7 @@ impl Editor {
                 write!(text, "{}:{}  ", first + 1, column + 1)
                     .expect("writing to a string can't fail");
             }
-            let message = message(problem.item);
+            let message = message(problem.item, self.config.diagnostics.show_source);
             let mut parts = message.lines();
             let word = word(problem.item.severity);
             write!(text, "{word}: {}", parts.next().unwrap_or_default())
@@ -185,18 +263,26 @@ impl Editor {
     }
 }
 
-/// What `item` says, with who found it and the code it has.
-fn message(item: &Item) -> String {
+/// What `item` says, with who found it and the code it has when `show_source` is true.
+fn message(item: &Item, show_source: bool) -> String {
     let mut text = item.message.to_string();
-    let by: Vec<_> = [&item.source, &item.code]
-        .into_iter()
-        .flatten()
-        .map(|part| &**part)
-        .collect();
-    if !by.is_empty() {
-        write!(text, " ({})", by.join(" ")).expect("writing to a string can't fail");
+    if show_source {
+        write_source(&mut text, item);
     }
     text
+}
+
+/// Adds who found `item` and the code it has to `out`, when it says either.
+fn write_source(out: &mut String, item: &Item) {
+    let mut between = " (";
+    for part in [&item.source, &item.code].into_iter().flatten() {
+        out.push_str(between);
+        out.push_str(part);
+        between = " ";
+    }
+    if between == " " {
+        out.push(')');
+    }
 }
 
 /// How bad a severity is, the worst the lowest.

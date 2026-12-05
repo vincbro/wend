@@ -2391,6 +2391,46 @@ mod problems {
             .collect()
     }
 
+    /// The rows of the screen of `editor` after a draw of all of it.
+    fn rows_of(editor: &mut Editor) -> Vec<String> {
+        let frame = editor.frame();
+        (0..frame.area().rows)
+            .map(|row| row_text(&frame, row))
+            .collect()
+    }
+
+    #[test]
+    fn each_line_with_a_problem_says_it_after_its_text() {
+        let mut editor = with_problems();
+
+        let rows = rows_of(&mut editor);
+
+        assert!(!rows[0].contains('●'), "{rows:?}");
+        assert!(
+            rows[1].starts_with("the bad    ● bad thing (rustc)"),
+            "{rows:?}"
+        );
+        assert!(
+            rows[2].starts_with("and odd    ● odd thing (rustc)"),
+            "{rows:?}"
+        );
+    }
+
+    #[test]
+    fn the_config_says_what_is_written_after_a_line() {
+        let mut editor = with_problems();
+        let config = Config::parse(
+            "[diagnostics]\ninline = \"error\"\nmarker = \"\"\ngap = 1\nshow_source = false\n",
+        )
+        .unwrap();
+
+        exchange(&mut editor, Input::Config(Box::new(config)));
+        let rows = rows_of(&mut editor);
+
+        assert_eq!(rows[1], "the bad bad thing");
+        assert_eq!(rows[2], "and odd", "a warning is below the level");
+    }
+
     #[test]
     fn the_window_of_the_file_lists_them_all_and_jumps_to_the_one_picked() {
         let mut editor = with_problems();
@@ -2402,7 +2442,7 @@ mod problems {
         assert!(shown.contains("3:5  warning: odd thing (rustc)"), "{shown}");
 
         let frame = press(&mut editor, "jj\n");
-        assert!(!screen(&frame).contains("odd thing"), "it closed");
+        assert!(!screen(&frame).contains('╭'), "it closed");
         assert_eq!(frame.cursor().unwrap().row, 2, "on the warning");
     }
 

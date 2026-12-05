@@ -33,6 +33,12 @@ pub enum Content {
     Border,
     /// The status bar, apart from its mode.
     Status,
+    /// The message of an error after the end of its line, and likewise for the other
+    /// severities.
+    InlineError,
+    InlineWarning,
+    InlineInformation,
+    InlineHint,
     /// The count of errors in the status bar, and likewise for warnings.
     StatusError,
     StatusWarning,
@@ -47,6 +53,16 @@ pub enum Content {
     Info,
     /// A message that says something is not as it should be, and the editor goes on.
     Warning,
+}
+
+impl From<Content> for Style {
+    /// A style of `content` alone, with no layer over it.
+    fn from(content: Content) -> Self {
+        Self {
+            content,
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(test)]

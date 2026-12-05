@@ -10,7 +10,7 @@ use crate::{
     output::Output,
     overlay::Overlays,
     places::Places,
-    scratch::Scratch,
+    scratch::{Note, Scratch},
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
 };
@@ -24,11 +24,11 @@ mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod error;
 mod problems;
+use problems::Candidate;
 mod route;
 mod server_logs;
 use server_logs::ServerLogs;
 mod servers;
-mod text;
 mod workspace;
 pub use error::{Error, Result};
 use workspace::{Named, Workspace};
@@ -55,6 +55,10 @@ pub struct Editor {
     servers: BTreeMap<ServerKey, ServerState>,
     /// What the language servers wrote to their logs.
     server_logs: ServerLogs,
+    /// The notes being made for the scratch, and what they are picked from, kept so that their
+    /// memory is reused.
+    notes: Vec<Note>,
+    candidates: Vec<Candidate>,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
@@ -96,6 +100,8 @@ impl Editor {
             marked: None,
             servers: BTreeMap::new(),
             server_logs: ServerLogs::default(),
+            notes: Vec::new(),
+            candidates: Vec::new(),
             status_bar: StatusBar::new(),
             notifications: Notifications::new(config.messages),
             shown_name: String::new(),
@@ -179,7 +185,11 @@ impl Editor {
             return;
         }
         self.marked = Some((revision, path.clone()));
-        self.scratch.set_marks(self.diagnostics.marks(path));
+        let underline = self.config.diagnostics.underline;
+        let marks = self.diagnostics.marks(path);
+        self.scratch
+            .set_marks(marks.filter(|&(_, severity)| underline.shows(severity)));
+        self.note_diagnostics();
     }
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
@@ -506,6 +516,8 @@ impl Editor {
         self.overlays.set_config(config)?;
         self.notifications.set_config(config.messages);
         self.config.clone_from(config);
+        // What is shown of them is the config's to say, so they are marked again
+        self.marked = None;
         // The border is read at the draw, so no element knows it changed
         self.is_stale = true;
         self.ask_about_shown_language();
