@@ -112,7 +112,7 @@ mod tests {
     fn start(input: &mpsc::Sender<Input>) -> Router {
         let config = Config::default();
         Router::new(
-            Files::new(input.clone()),
+            Files::new(input.clone(), |_| {}),
             Search::new(&config.search, input.clone()),
             Shell::new(input.clone()),
             Lsp::new(
@@ -213,7 +213,7 @@ mod tests {
         let languages = Languages::new(config, grammars, None).unwrap();
         let (input, answers) = mpsc::channel();
         let mut router = Router::new(
-            Files::new(input.clone()),
+            Files::new(input.clone(), |_| {}),
             Search::new(&Config::default().search, input.clone()),
             Shell::new(input.clone()),
             Lsp::new(languages.clone(), Trust::default(), input.clone()),

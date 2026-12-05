@@ -9,6 +9,7 @@ use crate::files::testing::folder;
 #[derive(Debug, Clone)]
 enum Call {
     Sync { file: usize, language: usize },
+    Save { file: usize },
     Close { file: usize },
     Heard { server: usize, closed: bool },
     Trust { project: usize, trusted: bool },
@@ -41,6 +42,7 @@ fn call() -> impl Strategy<Value = Call> {
         3 => (0..FILES.len(), 0..LANGUAGES.len())
             .prop_map(|(file, language)| Call::Sync { file, language }),
         1 => (0..FILES.len()).prop_map(|file| Call::Close { file }),
+        1 => (0..FILES.len()).prop_map(|file| Call::Save { file }),
         1 => (0..8_usize, any::<bool>())
             .prop_map(|(server, closed)| Call::Heard { server, closed }),
         2 => (0..PROJECTS.len(), any::<bool>())
@@ -67,6 +69,7 @@ fn manager(input: mpsc::Sender<Input>) -> (Manager, mpsc::Receiver<Message>) {
         servers: Vec::new(),
         trust: Trust::default(),
         documents: BTreeMap::new(),
+        unsaid: BTreeSet::new(),
         told: BTreeMap::new(),
     };
     (manager, waiting)
@@ -94,6 +97,9 @@ proptest! {
                     };
                     let path = FilePath::new(&folder.join(FILES[file])).unwrap();
                     manager.sync(&path, document);
+                }
+                Call::Save { file } => {
+                    manager.saved(FilePath::new(&folder.join(FILES[file])).unwrap());
                 }
                 Call::Close { file } => {
                     let path = FilePath::new(&folder.join(FILES[file])).unwrap();

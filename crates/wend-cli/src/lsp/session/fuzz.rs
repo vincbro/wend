@@ -10,6 +10,7 @@ use super::{Document, INITIALIZE_ID, SHUTDOWN_ID, Session};
 enum Call {
     Sync(u8, String),
     Close(u8),
+    Save(u8),
     Answer(u64, bool),
     Request(String),
     Publish(String),
@@ -21,6 +22,7 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         4 => (0..3_u8, "\\PC{0,6}").prop_map(|(file, text)| Call::Sync(file, text)),
         1 => (0..3_u8).prop_map(Call::Close),
+        1 => (0..3_u8).prop_map(Call::Save),
         2 => (0..4_u64, any::<bool>()).prop_map(|(id, fails)| Call::Answer(id, fails)),
         1 => prop_oneof!["workspace/configuration", "client/registerCapability", "\\PC{0,8}"]
             .prop_map(Call::Request),
@@ -56,6 +58,10 @@ impl Server {
                     self.documents.insert(uri.to_owned(), now).is_none(),
                     "a document is opened once"
                 );
+            }
+            Some("textDocument/didSave") => {
+                assert!(self.initialized && !self.shut_down, "only while it runs");
+                assert!(self.documents.contains_key(uri), "saved after opened");
             }
             Some("textDocument/didClose") => {
                 assert!(self.initialized && !self.shut_down, "only while it runs");
@@ -103,6 +109,10 @@ proptest! {
                         model.remove(&uri);
                     }
                     session.close(&uri.parse().unwrap(), &mut out);
+                }
+                Call::Save(file) => {
+                    let uri = format!("file:///p/{file}");
+                    session.saved(&uri.parse().unwrap(), &mut out);
                 }
                 Call::Answer(id, fails) => {
                     let answer = if fails {

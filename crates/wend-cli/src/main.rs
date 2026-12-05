@@ -103,11 +103,12 @@ fn edit(file: Option<String>) -> Result<()> {
     let trust = Trust::load(config::trust_file());
     let is_trusted = trust.covers(&root);
     // Everything that isn't drawing is on a thread of its own, behind the router
+    let lsp = Lsp::new(languages.clone(), trust, input_tx.clone());
     let mut router = Router::new(
-        Files::new(input_tx.clone()),
+        Files::new(input_tx.clone(), lsp.saver()),
         search::Search::new(&config.search, input_tx.clone()),
         shell::Shell::new(input_tx.clone()),
-        Lsp::new(languages.clone(), trust, input_tx.clone()),
+        lsp,
         languages,
         input_tx.clone(),
     );

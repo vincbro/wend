@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::{Result, anyhow};
 use wend_core::{
-    Rope,
+    FilePath, Rope,
     input::{Failure, Input, Message},
     output::SaveTarget,
 };
@@ -34,10 +34,14 @@ enum Request {
 }
 
 impl Files {
-    /// Starts the thread, which ends when `input` has no receiver or this is dropped.
-    pub(crate) fn new(input: mpsc::Sender<Input>) -> Self {
+    /// Starts the thread, which ends when `input` has no receiver or this is dropped. `saved`
+    /// is told of each file once it is written, before the editor hears of it.
+    pub(crate) fn new(
+        input: mpsc::Sender<Input>,
+        saved: impl Fn(&FilePath) + Send + 'static,
+    ) -> Self {
         let (requests, waiting) = mpsc::channel();
-        thread::spawn(move || serve(&waiting, &input));
+        thread::spawn(move || serve(&waiting, &input, &saved));
         Self { requests }
     }
 
@@ -61,12 +65,20 @@ impl Files {
 }
 
 /// Does the requests as they come, until the editor is gone.
-fn serve(waiting: &mpsc::Receiver<Request>, input: &mpsc::Sender<Input>) {
+fn serve(
+    waiting: &mpsc::Receiver<Request>,
+    input: &mpsc::Sender<Input>,
+    saved: &impl Fn(&FilePath),
+) {
     for request in waiting {
         let answer = match request {
             Request::Read { path, line } => read(path, line),
             Request::Save { to, rope } => save(to, rope),
         };
+        // First, so what the editor says of the file next comes after
+        if let Input::Saved { path, .. } = &answer {
+            saved(path);
+        }
         // The editor is gone when this fails, and nobody is left to hear it
         if input.send(answer).is_err() {
             return;
@@ -190,8 +202,6 @@ pub(crate) mod testing {
 mod tests {
     use std::{os::unix::fs::symlink, slice, time::Duration};
 
-    use wend_core::FilePath;
-
     use super::{
         testing::{folder, pipe},
         *,
@@ -216,7 +226,7 @@ mod tests {
         let folder = folder("order");
         let path = resolved(&folder.join("a.txt"));
         let (input, answers) = mpsc::channel();
-        let files = Files::new(input);
+        let files = Files::new(input, |_| {});
 
         files.save(own(&path), Rope::from("written")).unwrap();
         files.read(path.as_path().into(), None).unwrap();
@@ -236,7 +246,7 @@ mod tests {
     fn a_file_that_does_not_exist_is_an_empty_one() {
         let folder = folder("missing");
         let (input, answers) = mpsc::channel();
-        let files = Files::new(input);
+        let files = Files::new(input, |_| {});
 
         files.read(folder.join("new.txt").into(), None).unwrap();
 
@@ -248,10 +258,30 @@ mod tests {
     }
 
     #[test]
+    fn only_a_file_that_was_written_is_said_to_be_saved() {
+        let folder = folder("said-saved");
+        let (input, answers) = mpsc::channel();
+        let (saved, written) = mpsc::channel();
+        let files = Files::new(input, move |path| saved.send(path.clone()).unwrap());
+        let ok = resolved(&folder.join("ok.txt"));
+
+        // A folder is no file to write to
+        files
+            .save(own(&resolved(&folder)), Rope::from("x"))
+            .unwrap();
+        files.save(own(&ok), Rope::from("x")).unwrap();
+        answers.recv_timeout(PATIENCE).unwrap();
+        answers.recv_timeout(PATIENCE).unwrap();
+
+        assert_eq!(written.try_iter().collect::<Vec<_>>(), [ok]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn every_save_is_answered() {
         let folder = folder("answered");
         let (input, answers) = mpsc::channel();
-        let files = Files::new(input);
+        let files = Files::new(input, |_| {});
         let ok = resolved(&folder.join("ok.txt"));
 
         // A folder is no file to write to
@@ -283,7 +313,7 @@ mod tests {
         let link: Box<Path> = folder.join("link").into();
         symlink("target", &link).unwrap();
         let (input, answers) = mpsc::channel();
-        let files = Files::new(input);
+        let files = Files::new(input, |_| {});
         let save = |taken: &[FilePath]| {
             let to = SaveTarget::Typed {
                 path: link.clone(),
@@ -315,7 +345,7 @@ mod tests {
         let folder = folder("slow");
         let pipe = pipe(&folder);
         let (input, answers) = mpsc::channel();
-        let files = Files::new(input);
+        let files = Files::new(input, |_| {});
 
         files.save(own(&resolved(&pipe)), Rope::from("x")).unwrap();
         files.read(folder.join("other.txt").into(), None).unwrap();

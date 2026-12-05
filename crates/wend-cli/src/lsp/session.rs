@@ -10,15 +10,16 @@ use az::SaturatingAs;
 use lsp_types::{
     ClientCapabilities, ClientInfo, ConfigurationParams, DiagnosticSeverity,
     DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, GeneralClientCapabilities, InitializeParams, InitializedParams,
-    NumberOrString, PositionEncodingKind, ProgressParams, ProgressParamsValue,
-    PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams, TextDocumentClientCapabilities,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem, Uri,
-    VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkDoneProgress,
-    WorkspaceClientCapabilities, WorkspaceFolder,
+    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GeneralClientCapabilities,
+    InitializeParams, InitializedParams, NumberOrString, PositionEncodingKind, ProgressParams,
+    ProgressParamsValue, PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams,
+    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentSyncClientCapabilities, Uri, VersionedTextDocumentIdentifier,
+    WindowClientCapabilities, WorkDoneProgress, WorkspaceClientCapabilities, WorkspaceFolder,
     notification::{
         DidChangeConfiguration, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
-        Exit, Initialized, LogMessage, Notification, Progress, PublishDiagnostics,
+        DidSaveTextDocument, Exit, Initialized, LogMessage, Notification, Progress,
+        PublishDiagnostics,
     },
     request::{
         Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
@@ -182,6 +183,21 @@ impl Session {
             Phase::Closing => {}
         }
         self.check_invariants();
+    }
+
+    /// Tells the server the file at `uri` was written, if it has it open. Returns whether it
+    /// does.
+    pub(super) fn saved(&mut self, uri: &Uri, out: &mut Vec<Value>) -> bool {
+        let is_open = matches!(self.phase, Phase::Running) && self.opened.contains(uri.as_str());
+        if is_open {
+            let params = DidSaveTextDocumentParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                text: None,
+            };
+            out.push(notification(DidSaveTextDocument::METHOD, &params));
+        }
+        self.check_invariants();
+        is_open
     }
 
     /// Forgets the document at `uri`, and tells the server if it was told of it.
@@ -422,6 +438,10 @@ fn initialize_params(folder: &WorkspaceFolder, options: Option<Value>) -> Initia
                 ..GeneralClientCapabilities::default()
             }),
             text_document: Some(TextDocumentClientCapabilities {
+                synchronization: Some(TextDocumentSyncClientCapabilities {
+                    did_save: Some(true),
+                    ..TextDocumentSyncClientCapabilities::default()
+                }),
                 publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
                     version_support: Some(true),
                     ..PublishDiagnosticsClientCapabilities::default()

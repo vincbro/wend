@@ -5,7 +5,7 @@
 //! process serves every language that lists it there.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::Path,
     sync::mpsc,
     thread,
@@ -45,6 +45,7 @@ enum Message {
     Document { path: FilePath, document: Document },
     Heard { server: usize, heard: Heard },
     Close { path: FilePath },
+    Saved { path: FilePath },
     Trust { folder: Box<Path>, trusted: bool },
     Stop,
 }
@@ -65,6 +66,7 @@ impl Lsp {
             servers: Vec::new(),
             trust,
             documents: BTreeMap::new(),
+            unsaid: BTreeSet::new(),
             told: BTreeMap::new(),
         };
         Self {
@@ -83,6 +85,16 @@ impl Lsp {
 }
 
 impl Lsp {
+    /// What to call once a file is written, which tells its server it was saved. It is called
+    /// from the thread that writes, so it holds nothing of this.
+    pub(crate) fn saver(&self) -> impl Fn(&FilePath) + Send + use<> {
+        let messages = self.messages.clone();
+        move |path: &FilePath| {
+            // Only fails once the thread of the servers has ended
+            drop(messages.send(Message::Saved { path: path.clone() }));
+        }
+    }
+
     /// Closes the document at `path` on the server that was told of it.
     pub(crate) fn close(&self, path: FilePath) {
         drop(self.messages.send(Message::Close { path }));
@@ -130,6 +142,9 @@ struct Manager {
     trust: Trust,
     /// The newest of each document that has a server, to tell one that starts later.
     documents: BTreeMap<FilePath, Document>,
+    /// The files saved that no server had open, since a file saved under a new name is told to
+    /// its server only after.
+    unsaid: BTreeSet<FilePath>,
     /// What the editor was last told of each server, so it is only told what changed.
     told: BTreeMap<ServerKey, ServerState>,
 }
@@ -140,6 +155,7 @@ impl Manager {
             match message {
                 Message::Document { path, document } => self.sync(&path, document),
                 Message::Close { path } => self.close(&path),
+                Message::Saved { path } => self.saved(path),
                 Message::Trust { folder, trusted } => self.set_trust(&folder, trusted),
                 Message::Heard { server, heard } => self.heard(server, heard),
                 Message::Stop => break,
@@ -188,8 +204,31 @@ impl Manager {
         });
         if let Some((process, session)) = &mut self.servers[index].running {
             let mut out = Vec::new();
-            session.sync(location::uri(path.as_path()), document, &mut out);
+            let uri = location::uri(path.as_path());
+            session.sync(uri.clone(), document, &mut out);
+            if self.unsaid.remove(path) {
+                session.saved(&uri, &mut out);
+            }
             send(process, out);
+        }
+        self.check_invariants();
+    }
+
+    /// Tells the server that has the file at `path` open that it was saved.
+    fn saved(&mut self, path: FilePath) {
+        let uri = location::uri(path.as_path());
+        let mut is_said = false;
+        for (process, session) in self
+            .servers
+            .iter_mut()
+            .filter_map(|slot| slot.running.as_mut())
+        {
+            let mut out = Vec::new();
+            is_said |= session.saved(&uri, &mut out);
+            send(process, out);
+        }
+        if !is_said && !self.documents.contains_key(&path) {
+            self.unsaid.insert(path);
         }
         self.check_invariants();
     }
@@ -617,6 +656,50 @@ mod tests {
                 logged.push_str(&text);
             }
         }
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_server_is_told_that_a_file_it_has_open_was_saved() {
+        let folder = folder("lsp-saved");
+        let received = folder.join("received");
+        let body = r#"{"id":1,"result":{"capabilities":{}}}"#;
+        let (lsp, _answers) = start(&format!(
+            "printf \"Content-Length: {}\\r\\n\\r\\n%s\" '{body}'; exec 3>&1; exec cat > {}",
+            body.len(),
+            received.display()
+        ));
+        // The server keeps its output open while it writes down what it is sent, or it is taken
+        // to have ended
+        let path = file(&folder.join("a.x"));
+        let new = file(&folder.join("new.x"));
+        let saved = lsp.saver();
+
+        lsp.document(path.clone(), document());
+        // Until the server is running, a save is nothing to tell it
+        let said = |what: &str| {
+            fs::read_to_string(&received)
+                .unwrap_or_default()
+                .matches(what)
+                .count()
+        };
+        let wait = |what: &str, count| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while said(what) < count {
+                assert!(Instant::now() < deadline, "{what} is sent");
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        wait("textDocument/didOpen", 1);
+        saved(&path);
+        wait("textDocument/didSave", 1);
+
+        // Saved under a new name, and opened after
+        saved(&new);
+        lsp.document(new, document());
+        wait("textDocument/didSave", 2);
+
+        drop(lsp);
         drop(fs::remove_dir_all(folder));
     }
 
