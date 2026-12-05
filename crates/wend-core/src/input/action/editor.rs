@@ -21,6 +21,10 @@ pub enum EditorAction {
     OpenCommandLine,
     /// Opens the search, which lists what the frontend finds and opens the one picked.
     OpenSearch(SearchKind),
+    /// Opens a window with what is wrong with the cursor's line.
+    OpenLineDiagnostics,
+    /// Opens a window with what is wrong with the whole file, which jumps to the one picked.
+    OpenFileDiagnostics,
     /// Opens the list of the language servers.
     OpenServers,
     /// Opens the list that asks whether the folder the editor works in is trusted.
@@ -76,6 +80,8 @@ impl EditorAction {
             Self::OpenTestOverlay => "open_test_overlay",
             Self::OpenCommandLine => "open_command_line",
             Self::OpenSearch(_) => "open_search",
+            Self::OpenLineDiagnostics => "line_diagnostics",
+            Self::OpenFileDiagnostics => "file_diagnostics",
             Self::OpenServers => "lsp",
             Self::OpenTrust => "trust",
             Self::CloseOverlay => "close_overlay",
@@ -93,6 +99,8 @@ impl EditorAction {
             Self::OpenCommandLine => "type a command",
             Self::OpenSearch(SearchKind::Files) => "search for a file",
             Self::OpenSearch(SearchKind::Text) => "search for text in the files",
+            Self::OpenLineDiagnostics => "show the diagnostics of the line",
+            Self::OpenFileDiagnostics => "list the diagnostics of the file",
             Self::OpenServers => "list the language servers",
             Self::OpenTrust => "choose whether this folder is trusted",
             Self::CloseOverlay => "close the overlay",
@@ -108,6 +116,8 @@ impl EditorAction {
             "open_test_overlay" => Self::OpenTestOverlay,
             "open_command_line" => Self::OpenCommandLine,
             "open_search" => Self::OpenSearch(SearchKind::Files),
+            "line_diagnostics" => Self::OpenLineDiagnostics,
+            "file_diagnostics" => Self::OpenFileDiagnostics,
             "lsp" => Self::OpenServers,
             "trust" => Self::OpenTrust,
             "close_overlay" => Self::CloseOverlay,

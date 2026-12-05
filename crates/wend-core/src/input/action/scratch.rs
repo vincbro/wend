@@ -7,6 +7,11 @@ use std::path::Path;
 pub enum ScratchAction {
     /// Writes the document to the path, or to its own file when there is none.
     Save(Option<Box<Path>>),
+    /// Selects what the language servers find wrong next after the cursor.
+    NextDiagnostic,
+    PreviousDiagnostic,
+    FirstDiagnostic,
+    LastDiagnostic,
 }
 
 impl ScratchAction {
@@ -14,6 +19,10 @@ impl ScratchAction {
     pub const fn name(&self) -> &'static str {
         match self {
             Self::Save(_) => "save",
+            Self::NextDiagnostic => "next_diagnostic",
+            Self::PreviousDiagnostic => "previous_diagnostic",
+            Self::FirstDiagnostic => "first_diagnostic",
+            Self::LastDiagnostic => "last_diagnostic",
         }
     }
 
@@ -21,6 +30,10 @@ impl ScratchAction {
     pub const fn description(&self) -> &'static str {
         match self {
             Self::Save(_) => "save",
+            Self::NextDiagnostic => "go to the next diagnostic",
+            Self::PreviousDiagnostic => "go to the previous diagnostic",
+            Self::FirstDiagnostic => "go to the first diagnostic",
+            Self::LastDiagnostic => "go to the last diagnostic",
         }
     }
 
@@ -39,6 +52,10 @@ impl ScratchAction {
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
             "save" | "write" | "s" | "w" => Self::Save(None),
+            "next_diagnostic" => Self::NextDiagnostic,
+            "previous_diagnostic" => Self::PreviousDiagnostic,
+            "first_diagnostic" => Self::FirstDiagnostic,
+            "last_diagnostic" => Self::LastDiagnostic,
             _ => return None,
         })
     }

@@ -119,6 +119,18 @@ impl Scratch {
         )
     }
 
+    /// Selects `range` of the text, see `TextBox::select_range`.
+    pub(crate) fn select_range(&mut self, range: &Range<usize>) {
+        self.text_box.select_range(range);
+        self.fit();
+        self.check_invariants();
+    }
+
+    /// The bytes of the grapheme the selection starts on.
+    pub(crate) fn first_selected(&self) -> Range<usize> {
+        self.text_box.first_selected()
+    }
+
     /// Puts the cursor on `line`, counted from 1, see `TextBox::go_to_line`.
     pub fn go_to_line(&mut self, line: usize) {
         self.text_box.go_to_line(line);

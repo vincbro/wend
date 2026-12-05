@@ -56,6 +56,24 @@ impl TextBox {
         self.selection
     }
 
+    /// Selects the text of `range`, or puts the cursor at it when it is empty, and scrolls it
+    /// into view. The range is of the text as it is now.
+    pub(crate) fn select_range(&mut self, range: &Range<usize>) {
+        let selection = if range.end > range.start {
+            self.match_selection(range, Direction::Forward)
+        } else {
+            Selection::point(range.start)
+        };
+        self.show_match(selection);
+        self.check_invariants();
+    }
+
+    /// The bytes of the grapheme the selection starts on, empty at the end of the text.
+    pub(crate) fn first_selected(&self) -> Range<usize> {
+        let start = self.selection.start();
+        start..self.clamped_grapheme_end(start)
+    }
+
     /// Puts the selection back to what it was, which the owner took with `selection`.
     pub fn restore_selection(&mut self, selection: Selection) {
         self.set_selection(selection, ColumnPolicy::Sync);

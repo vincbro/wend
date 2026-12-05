@@ -23,6 +23,7 @@ use notifications::Notifications;
 mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod error;
+mod problems;
 mod route;
 mod server_logs;
 use server_logs::ServerLogs;
@@ -289,21 +290,7 @@ impl Editor {
                 name,
                 bytes,
                 line,
-            } => {
-                let language = self.config.languages.detect(&name).cloned();
-                let asked_path = name.clone();
-                let file = Named { path, name };
-                self.workspace.show_file(&mut self.scratch, file, &bytes)?;
-                if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
-                    self.outputs.push(Output::Language {
-                        tag,
-                        path: asked_path,
-                    });
-                }
-                if let Some(line) = line {
-                    self.scratch.go_to_line(line);
-                }
-            }
+            } => self.take_file(path, name, &bytes, line)?,
             Input::Saved {
                 path,
                 name,
@@ -361,6 +348,8 @@ impl Editor {
             Input::Server { key, state } => {
                 let result = self.take_server(&key, state);
                 self.list_servers();
+                // A server that ended takes what it found with it
+                self.refresh_diagnostics();
                 result?;
             }
             Input::ServerLog { key, text } => self.take_server_log(&key, &text),
@@ -373,8 +362,38 @@ impl Editor {
             } => {
                 self.take_diagnostics(&path, server, version, unit, items);
                 self.list_servers();
+                self.refresh_diagnostics();
             }
         }
+        Ok(())
+    }
+
+    /// Shows the file at `path`, which holds `bytes`, and asks for its language.
+    fn take_file(
+        &mut self,
+        path: FilePath,
+        name: Box<Path>,
+        bytes: &[u8],
+        line: Option<usize>,
+    ) -> Result<()> {
+        let language = self.config.languages.detect(&name).cloned();
+        let asked_path = name.clone();
+        // The window is of the file shown, so it closes when another takes its place
+        if self.workspace.shown_path() != Some(&path) && self.overlays.diagnostics_mut().is_some() {
+            self.close_overlay();
+        }
+        let file = Named { path, name };
+        self.workspace.show_file(&mut self.scratch, file, bytes)?;
+        if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
+            self.outputs.push(Output::Language {
+                tag,
+                path: asked_path,
+            });
+        }
+        if let Some(line) = line {
+            self.scratch.go_to_line(line);
+        }
+        self.refresh_diagnostics();
         Ok(())
     }
 

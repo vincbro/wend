@@ -6,6 +6,8 @@ pub enum OverlayKind {
     Command,
     Search,
     Find,
+    /// The window of what is wrong with a line or a file.
+    Diagnostics,
     /// The list of the language servers and their logs.
     Servers,
     /// The window that shows what a command prints.
@@ -50,6 +52,7 @@ pub enum OverlayAction {
     Command(CommandAction),
     Search(SearchAction),
     Find(FindAction),
+    Diagnostics(DiagnosticsAction),
     Servers(ServersAction),
     Trust(TrustAction),
 }
@@ -69,6 +72,13 @@ pub enum CommandAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchAction {
     /// Closes the search and opens the file on the line the results' cursor is on.
+    Pick,
+}
+
+/// What the window of diagnostics does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiagnosticsAction {
+    /// Closes the window and selects the diagnostic the cursor is on.
     Pick,
 }
 
@@ -105,6 +115,7 @@ impl OverlayAction {
             Self::Search(SearchAction::Pick) => "pick_result",
             Self::Find(FindAction::Confirm) => "confirm_find",
             Self::Find(FindAction::Close) => "close_find",
+            Self::Diagnostics(DiagnosticsAction::Pick) => "pick_diagnostic",
             Self::Servers(ServersAction::Log) => "open_log",
             Self::Trust(TrustAction::Pick) => "pick_trust",
         }
@@ -118,6 +129,7 @@ impl OverlayAction {
             Self::Search(SearchAction::Pick) => "open the file on the line picked",
             Self::Find(FindAction::Confirm) => "keep the match selected",
             Self::Find(FindAction::Close) => "close the search",
+            Self::Diagnostics(DiagnosticsAction::Pick) => "go to the diagnostic picked",
             Self::Servers(ServersAction::Log) => "show the log of the server picked",
             Self::Trust(TrustAction::Pick) => "answer with the line picked",
         }
@@ -131,6 +143,9 @@ impl OverlayAction {
             (OverlayKind::Search, "pick_result") => Some(Self::Search(SearchAction::Pick)),
             (OverlayKind::Find, "confirm_find") => Some(Self::Find(FindAction::Confirm)),
             (OverlayKind::Find, "close_find") => Some(Self::Find(FindAction::Close)),
+            (OverlayKind::Diagnostics, "pick_diagnostic") => {
+                Some(Self::Diagnostics(DiagnosticsAction::Pick))
+            }
             (OverlayKind::Servers, "open_log") => Some(Self::Servers(ServersAction::Log)),
             (OverlayKind::Trust, "pick_trust") => Some(Self::Trust(TrustAction::Pick)),
             (
@@ -138,6 +153,7 @@ impl OverlayAction {
                 | OverlayKind::Command
                 | OverlayKind::Search
                 | OverlayKind::Find
+                | OverlayKind::Diagnostics
                 | OverlayKind::Servers
                 | OverlayKind::Shell
                 | OverlayKind::Trust,

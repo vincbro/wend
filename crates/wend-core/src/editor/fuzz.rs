@@ -156,6 +156,10 @@ fn call() -> impl Strategy<Value = Call> {
         1 => (0..2usize, text_box_fuzz::text())
             .prop_map(|(root, text)| Call::ServerLog { root, text }),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenServers))),
+        1 => Just(Call::Action(Action::Editor(EditorAction::OpenFileDiagnostics))),
+        1 => Just(Call::Action(Action::Editor(EditorAction::OpenLineDiagnostics))),
+        1 => Just(Call::Action(Action::Scratch(ScratchAction::NextDiagnostic))),
+        1 => Just(Call::Action(Action::Scratch(ScratchAction::PreviousDiagnostic))),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
         1 => Just(Call::BadLanguage),
         2 => (0..60u64).prop_map(Call::Tick),

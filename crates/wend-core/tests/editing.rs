@@ -2322,3 +2322,125 @@ mod servers {
         assert!(screen(&frame).contains("and more"), "while it is open");
     }
 }
+
+#[cfg(test)]
+mod problems {
+    use wend_core::{
+        diagnostics::{Diagnostic, Position, Severity, Unit},
+        server::{ServerKey, ServerState},
+    };
+
+    use super::*;
+
+    fn at(line: u32, severity: Severity, message: &str) -> Diagnostic {
+        Diagnostic {
+            start: Position { line, column: 4 },
+            end: Position { line, column: 7 },
+            severity,
+            message: message.into(),
+            source: Some("rustc".into()),
+            code: None,
+        }
+    }
+
+    /// An editor on three lines, with an error on the second and a warning on the third.
+    fn with_problems() -> Editor {
+        let mut editor = editor("one two\nthe bad\nand odd", 80, 12);
+        let items = [
+            at(2, Severity::Warning, "odd thing"),
+            at(1, Severity::Error, "bad thing\nand why"),
+        ];
+        exchange(
+            &mut editor,
+            Input::Diagnostics {
+                path: file_path("a.txt"),
+                server: "ra".into(),
+                version: None,
+                unit: Unit::Utf16,
+                items: items.into(),
+            },
+        );
+        editor
+    }
+
+    fn line(editor: &mut Editor, keys: &str) -> usize {
+        let frame = press(editor, keys);
+        let cursor = frame.cursor().expect("the cursor is on screen");
+        usize::from(cursor.row)
+    }
+
+    #[test]
+    fn the_jumps_go_through_the_diagnostics_in_the_order_of_the_text() {
+        let mut editor = with_problems();
+
+        assert_eq!(line(&mut editor, "gn"), 1);
+        assert_eq!(editor.message(), Some("bad thing\nand why (rustc)"));
+        assert_eq!(line(&mut editor, "gn"), 2);
+        assert_eq!(line(&mut editor, "gn"), 2, "there is none after");
+        assert_eq!(editor.message(), Some("no diagnostic after the cursor"));
+        assert_eq!(line(&mut editor, "gp"), 1);
+        assert_eq!(line(&mut editor, "gN"), 2);
+        assert_eq!(line(&mut editor, "gP"), 1);
+    }
+
+    fn screen(frame: &Frame) -> String {
+        frame
+            .iter()
+            .filter(|(_, cell)| !cell.covered)
+            .map(|(_, cell)| cell.grapheme.as_str_sanitize())
+            .collect()
+    }
+
+    #[test]
+    fn the_window_of_the_file_lists_them_all_and_jumps_to_the_one_picked() {
+        let mut editor = with_problems();
+
+        let frame = press(&mut editor, " D");
+        let shown = screen(&frame);
+        assert!(shown.contains("2:5  error: bad thing"), "{shown}");
+        assert!(shown.contains("  and why (rustc)"), "{shown}");
+        assert!(shown.contains("3:5  warning: odd thing (rustc)"), "{shown}");
+
+        let frame = press(&mut editor, "jj\n");
+        assert!(!screen(&frame).contains("odd thing"), "it closed");
+        assert_eq!(frame.cursor().unwrap().row, 2, "on the warning");
+    }
+
+    #[test]
+    fn the_window_closes_when_another_file_is_shown_and_follows_a_server_that_ends() {
+        let mut editor = with_problems();
+        let shown = screen(&press(&mut editor, " D"));
+        assert!(shown.contains("odd thing"), "{shown}");
+
+        let ended = Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new("/").into(),
+            },
+            state: ServerState::Untrusted,
+        };
+        let shown = screen(&last_frame(exchange(&mut editor, ended)));
+        assert!(!shown.contains("odd thing"), "{shown}");
+
+        let other = Input::File {
+            path: file_path("b.txt"),
+            name: Path::new("/b.txt").into(),
+            bytes: b"other".as_slice().into(),
+            line: None,
+        };
+        let frame = last_frame(exchange(&mut editor, other));
+        assert!(!screen(&frame).contains('╭'), "{}", screen(&frame));
+    }
+
+    #[test]
+    fn the_window_of_a_line_has_only_its_own_and_a_clean_line_says_so() {
+        let mut editor = with_problems();
+
+        press(&mut editor, " d");
+        assert_eq!(editor.message(), Some("no diagnostics on this line"));
+
+        let shown = screen(&press(&mut editor, "j d"));
+        assert!(shown.contains("error: bad thing"), "{shown}");
+        assert!(!shown.contains("odd thing"), "{shown}");
+    }
+}

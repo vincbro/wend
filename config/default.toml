@@ -100,9 +100,21 @@ x = "select_row" # select the screen row the cursor is on
 "<leader>e" = "open_test_overlay" # two windows side by side
 "<leader>f" = "open_search"       # search for a file
 "<leader>/" = "open_search text"  # search for text in the files
+gn = "next_diagnostic"            # the next diagnostic
+gp = "previous_diagnostic"        # the previous diagnostic
+gN = "last_diagnostic"            # the last diagnostic
+gP = "first_diagnostic"           # the first diagnostic
+"<leader>d" = "line_diagnostics"  # the diagnostics of the line
+"<leader>D" = "file_diagnostics"  # the diagnostics of the file
 
 [keys.scratch.select]
-":" = "open_command_line" # type a command
+":" = "open_command_line"        # type a command
+gn = "next_diagnostic"           # the next diagnostic
+gp = "previous_diagnostic"       # the previous diagnostic
+gN = "last_diagnostic"           # the last diagnostic
+gP = "first_diagnostic"          # the first diagnostic
+"<leader>d" = "line_diagnostics" # the diagnostics of the line
+"<leader>D" = "file_diagnostics" # the diagnostics of the file
 
 # What the test overlay binds over the shared keys. It must keep a binding that closes it.
 [keys.test.normal]
@@ -143,6 +155,15 @@ x = "select_row" # select the screen row the cursor is on
 [keys.find.insert]
 "<esc>" = "close_find"     # close the search
 "<enter>" = "confirm_find" # keep the match selected
+
+# What the window of diagnostics binds over the shared keys. It must keep a binding that closes
+# it.
+[keys.diagnostics.normal]
+"<esc>" = "close_overlay"     # close the window
+"<enter>" = "pick_diagnostic" # go to the diagnostic picked
+
+[keys.diagnostics.select]
+"<enter>" = "pick_diagnostic" # go to the diagnostic picked
 
 # What the list of the language servers, opened by `:lsp`, binds over the shared keys. It must
 # keep a binding that closes it.

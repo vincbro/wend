@@ -18,6 +18,7 @@ impl Editor {
             let result = self.overlays.key_press(key, &mut self.requests);
             self.outputs.extend(self.overlays.take_output());
             self.show_picked_log();
+            self.show_picked_diagnostic();
             if let Err(error) = result {
                 self.fail(&Error::Command(error));
             }
@@ -81,13 +82,21 @@ impl Editor {
         }
     }
 
-    /// Does an action of the scratch's group, which asks the frontend to write the text.
+    /// Does an action of the scratch's group: going to a diagnostic, or asking the frontend to
+    /// write the text.
     ///
     /// A save without a path writes the document to its own, one with a path writes there.
     /// What that does to the document is decided when the frontend answers with `Input::Saved`,
     /// so one whose write fails is left as it was.
     fn perform_scratch(&mut self, action: &ScratchAction) -> Result<()> {
         let to = match action {
+            ScratchAction::NextDiagnostic
+            | ScratchAction::PreviousDiagnostic
+            | ScratchAction::FirstDiagnostic
+            | ScratchAction::LastDiagnostic => {
+                self.go_to_diagnostic(action);
+                return Ok(());
+            }
             ScratchAction::Save(None) => {
                 let (Some(path), Some(name)) =
                     (self.workspace.shown_path(), self.workspace.shown_name())
@@ -113,7 +122,7 @@ impl Editor {
     }
 
     /// Closes the open overlay, and stops the command it shows, if it does.
-    fn close_overlay(&mut self) {
+    pub(super) fn close_overlay(&mut self) {
         self.outputs.extend(self.overlays.close());
     }
 
@@ -140,6 +149,14 @@ impl Editor {
                 self.close_overlay();
                 self.overlays.open_search(*kind);
                 self.outputs.extend(self.overlays.take_output());
+            }
+            EditorAction::OpenLineDiagnostics => {
+                self.close_overlay();
+                self.open_diagnostics(true);
+            }
+            EditorAction::OpenFileDiagnostics => {
+                self.close_overlay();
+                self.open_diagnostics(false);
             }
             EditorAction::OpenServers => {
                 self.close_overlay();
