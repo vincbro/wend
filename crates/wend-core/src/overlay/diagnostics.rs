@@ -20,14 +20,6 @@ mod fuzz;
 /// The tallest the window gets.
 const MAX_HEIGHT: u16 = 20;
 
-/// What the window lists the diagnostics of.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Listed {
-    /// The line of this number, counted from 0.
-    Line(usize),
-    File,
-}
-
 /// Where the entry for a diagnostic starts in the text, and the bytes of the document it is of.
 #[derive(Debug, Clone)]
 pub(crate) struct Entry {
@@ -45,7 +37,6 @@ pub(crate) struct Entry {
 #[derive(Debug)]
 pub(crate) struct DiagnosticsOverlay {
     text: TextBox,
-    listed: Listed,
     entries: Vec<Entry>,
     /// What was picked and not yet taken.
     wanted: Option<Range<usize>>,
@@ -63,23 +54,17 @@ impl DiagnosticsOverlay {
         text.set_growable();
         Ok(Self {
             text,
-            listed: Listed::File,
             entries: Vec::new(),
             wanted: None,
         })
     }
 
-    /// Starts listing `listed`, empty until `list`.
-    pub(crate) fn open(&mut self, listed: Listed) {
-        self.listed = listed;
+    /// Starts over, empty until `list`.
+    pub(crate) fn open(&mut self) {
         self.entries.clear();
         self.wanted = None;
         drop(self.text.open_buffer(Buffer::new()));
         self.text.set_mode(Mode::Normal);
-    }
-
-    pub(crate) fn listed(&self) -> Listed {
-        self.listed
     }
 
     /// Makes the window say `text`, whose entries are `entries` in order. The cursor stays

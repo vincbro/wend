@@ -61,7 +61,9 @@ enum ColumnPolicy {
 /// last gave it, whatever keys it was given. While the prompt that searches the text is open it
 /// holds the keys, and the selection it goes back to is kept. A frozen box has no prompt open.
 /// A growable box is scrolled to the top while all of its text fits. What is marked as wrong is
-/// kept in the order it starts, none of it empty. Every change to what is
+/// kept in the order it starts, none of it empty. It shows the annotations it is given, and
+/// the box next to the cursor has the keys only after it is focused, which takes a box that is
+/// there. Every change to what is
 /// drawn marks the box dirty, which only drawing it, or `mark_drawn`, takes back.
 /// `check_invariants` checks them, but for the last, which `Editor` checks on the frames it
 /// skips.
@@ -174,6 +176,10 @@ impl TextBox {
     pub fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
         requests.clear();
         self.is_dirty = true;
+        if self.annotations.is_focused() {
+            self.hover_key_press(key, requests);
+            return;
+        }
         if self.find.is_some() {
             self.find_key_press(key, requests);
             return;
@@ -207,6 +213,8 @@ impl TextBox {
             return;
         }
         self.is_dirty = true;
+        // An action from outside is for the text, so the box gives the keys back
+        self.unfocus_hover();
         match action {
             TextBoxAction::Motion(motion) => {
                 self.move_selection(motion, matches!(self.mode, Mode::Select));
@@ -537,6 +545,7 @@ impl TextBox {
 
     /// Shows `new_buffer` from its start and returns the buffer shown until now.
     pub fn open_buffer(&mut self, mut new_buffer: Buffer) -> Buffer {
+        self.unfocus_hover();
         mem::swap(&mut new_buffer, &mut self.buffer);
         self.tints.clear();
         self.clip_to_line_limit();

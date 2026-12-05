@@ -104,6 +104,11 @@ impl Scratch {
         self.check_invariants();
     }
 
+    /// Gives the keys to the box next to the cursor, see `TextBox::focus_hover`.
+    pub(crate) fn focus_hover(&mut self) -> bool {
+        self.text_box.focus_hover()
+    }
+
     /// Takes the box next to the cursor away, see `TextBox::set_hover_off`.
     pub(crate) fn set_hover_off(&mut self, is_off: bool) {
         self.text_box.set_hover_off(is_off);

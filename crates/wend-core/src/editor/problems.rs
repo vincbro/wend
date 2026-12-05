@@ -6,7 +6,7 @@ use super::{Editor, MessageKind};
 use crate::{
     diagnostics::{Item, Ranges, Severity},
     input::action::ScratchAction,
-    overlay::{Entry, Listed},
+    overlay::Entry,
     text_box::annotations,
 };
 
@@ -96,47 +96,44 @@ impl Editor {
         }
     }
 
-    /// Opens the window for the diagnostics of the cursor's line, or of the whole file when
-    /// `is_line` is false. Says so instead when there are none.
-    pub(super) fn open_diagnostics(&mut self, is_line: bool) {
+    /// Gives the keys to the box of what is wrong at the cursor or on its line, or says there
+    /// is nothing.
+    pub(super) fn focus_diagnostics(&mut self) {
+        // A command typed or bound may come before the marks of the edits made so far
         self.sync_documents();
-        let (cursor_line, _) = self.scratch.cursor_line_column();
-        let listed = if is_line {
-            Listed::Line(cursor_line - 1)
-        } else {
-            Listed::File
-        };
-        let (text, entries) = self.list_of(listed);
+        self.mark_diagnostics();
+        if !self.scratch.focus_hover() {
+            self.notifications
+                .push(MessageKind::Info, "no diagnostics on this line");
+        }
+    }
+
+    /// Opens the window with what is wrong with the whole file, or says there is nothing.
+    pub(super) fn open_diagnostics(&mut self) {
+        self.sync_documents();
+        let (text, entries) = self.list_of_file();
         if entries.is_empty() {
-            let none = if is_line {
-                "no diagnostics on this line"
-            } else {
-                "no diagnostics in this file"
-            };
-            self.notifications.push(MessageKind::Info, none);
+            self.notifications
+                .push(MessageKind::Info, "no diagnostics in this file");
             return;
         }
-        // The list of a file opens on the first at or after the cursor
+        // On the first at or after the cursor
         let at = self.scratch.first_selected().start;
         let next = entries.iter().position(|entry| entry.range.start >= at);
-        self.overlays.open_diagnostics(listed);
+        self.overlays.open_diagnostics();
         if let Some(window) = self.overlays.diagnostics_mut() {
             window.list(&text, entries);
-            window.go_to_entry(next.filter(|_| !is_line).unwrap_or_default());
+            window.go_to_entry(next.unwrap_or_default());
         }
     }
 
     /// Makes the window say what the servers say now, if it is open.
     pub(super) fn refresh_diagnostics(&mut self) {
-        let Some(listed) = self
-            .overlays
-            .diagnostics_mut()
-            .map(|window| window.listed())
-        else {
+        if self.overlays.diagnostics_mut().is_none() {
             return;
-        };
+        }
         self.sync_documents();
-        let (text, entries) = self.list_of(listed);
+        let (text, entries) = self.list_of_file();
         if let Some(window) = self.overlays.diagnostics_mut() {
             window.list(&text, entries);
         }
@@ -149,20 +146,15 @@ impl Editor {
         }
     }
 
-    /// The text of the window for `listed`, and where each diagnostic is in it.
-    fn list_of(&self, listed: Listed) -> (String, Vec<Entry>) {
+    /// The text of the window, and where each diagnostic is in it.
+    fn list_of_file(&self) -> (String, Vec<Entry>) {
         let rope = self.scratch.buffer().rope();
         let mut text = String::new();
         let mut entries = Vec::new();
         let mut lines = 0;
         for problem in self.problems() {
-            let Range { start, end } = problem.range;
+            let start = problem.range.start;
             let first = rope.line_of_byte(start);
-            if let Listed::Line(line) = listed
-                && !(first..=rope.line_of_byte(end)).contains(&line)
-            {
-                continue;
-            }
             if !entries.is_empty() {
                 text.push('\n');
             }
@@ -170,14 +162,11 @@ impl Editor {
                 line: lines,
                 range: problem.range.clone(),
             });
-            if listed == Listed::File {
-                let column = rope
-                    .byte_slice(rope.byte_of_line(first)..start)
-                    .graphemes()
-                    .count();
-                write!(text, "{}:{}  ", first + 1, column + 1)
-                    .expect("writing to a string can't fail");
-            }
+            let column = rope
+                .byte_slice(rope.byte_of_line(first)..start)
+                .graphemes()
+                .count();
+            write!(text, "{}:{}  ", first + 1, column + 1).expect("writing to a string can't fail");
             let message = message(problem.item, self.config.diagnostics.show_source);
             let mut parts = message.lines();
             let word = word(problem.item.severity);

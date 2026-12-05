@@ -152,11 +152,11 @@ impl Editor {
             }
             EditorAction::OpenLineDiagnostics => {
                 self.close_overlay();
-                self.open_diagnostics(true);
+                self.focus_diagnostics();
             }
             EditorAction::OpenFileDiagnostics => {
                 self.close_overlay();
-                self.open_diagnostics(false);
+                self.open_diagnostics();
             }
             EditorAction::OpenServers => {
                 self.close_overlay();

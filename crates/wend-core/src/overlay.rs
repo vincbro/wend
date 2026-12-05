@@ -16,7 +16,7 @@ use crate::{
 mod command_line;
 pub(crate) use command_line::CommandLine;
 mod diagnostics;
-pub(crate) use diagnostics::{DiagnosticsOverlay, Entry, Listed};
+pub(crate) use diagnostics::{DiagnosticsOverlay, Entry};
 mod keymap;
 mod search;
 pub(crate) use search::SearchOverlay;
@@ -186,9 +186,9 @@ impl Overlays {
         self.show(Some(Shown::Search));
     }
 
-    /// Opens the window of diagnostics for `listed`, which is empty until the editor fills it.
-    pub(crate) fn open_diagnostics(&mut self, listed: Listed) {
-        self.diagnostics.open(listed);
+    /// Opens the window of diagnostics, which is empty until the editor fills it.
+    pub(crate) fn open_diagnostics(&mut self) {
+        self.diagnostics.open();
         self.show(Some(Shown::Diagnostics));
     }
 

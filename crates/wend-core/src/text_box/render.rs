@@ -9,7 +9,7 @@ use crate::{
 
 impl Element for TextBox {
     fn is_dirty(&self) -> bool {
-        self.is_dirty
+        self.is_dirty || self.annotations.is_dirty()
     }
 
     /// Takes all the room it is given.

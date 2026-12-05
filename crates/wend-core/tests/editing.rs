@@ -2514,14 +2514,21 @@ mod problems {
     }
 
     #[test]
-    fn the_window_of_a_line_has_only_its_own_and_a_clean_line_says_so() {
+    fn leader_d_gives_the_keys_to_the_box_and_escape_takes_them_back() {
         let mut editor = with_problems();
 
         press(&mut editor, " d");
         assert_eq!(editor.message(), Some("no diagnostics on this line"));
 
+        // On the line, before the flagged text
         let shown = screen(&press(&mut editor, "j d"));
-        assert!(shown.contains("error: bad thing"), "{shown}");
-        assert!(!shown.contains("odd thing"), "{shown}");
+        assert!(shown.contains("│ bad thing"), "{shown}");
+        assert!(!shown.contains("│ odd thing"), "{shown}");
+        let text = editor.scratch().buffer().rope().clone();
+
+        press(&mut editor, "jx");
+        assert_eq!(*editor.scratch().buffer().rope(), text, "read-only");
+        let shown = screen(&press(&mut editor, "\u{1b}"));
+        assert!(!shown.contains("│ bad thing"), "closed: {shown}");
     }
 }

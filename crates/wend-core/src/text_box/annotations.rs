@@ -3,12 +3,18 @@
 
 use std::{fmt::Write, mem, ops::Range};
 
+use crop::Rope;
+
 use super::{TextBox, hover_box::HoverBox};
 use crate::{
-    config::Target,
+    config::{Level, Target},
     diagnostics::Severity,
     frame::{Area, CellPosition, Content, Rect, Style},
-    input::{Mode, action::OverlayKind},
+    input::{
+        Mode,
+        action::{Action, EditorAction, OverlayKind},
+        key::Key,
+    },
     layout::{Canvas, text},
     number,
 };
@@ -92,15 +98,32 @@ pub(super) struct Annotations {
     filled_for: Option<usize>,
     /// Whether the owner has the box left out, since something else is where it would be.
     is_hover_off: bool,
+    /// Whether the box has the keys.
+    is_focused: bool,
     /// The columns past the right of the text box that a note may run into.
     spill: u16,
+    /// What the box is filled from: which annotations, their text and how each stretch of it
+    /// is drawn. Kept so that their memory is reused.
+    found: Vec<usize>,
+    said: String,
+    tints: Vec<(Range<usize>, Content)>,
 }
 
 impl Annotations {
     /// Drops the box, whose keys and settings are of the config it was built with.
     pub(super) fn forget_hover(&mut self) {
         self.hover = None;
+        self.is_focused = false;
         self.filled_for = None;
+    }
+
+    pub(super) fn is_focused(&self) -> bool {
+        self.is_focused
+    }
+
+    /// Whether what the focused box shows changed since it was drawn.
+    pub(super) fn is_dirty(&self) -> bool {
+        self.is_focused && self.hover.as_ref().is_some_and(|hover| hover.is_dirty())
     }
 
     pub(super) fn check_invariants(&self) {
@@ -116,6 +139,10 @@ impl Annotations {
         assert!(
             self.notes[..self.noted].is_sorted_by(|left, right| left.line < right.line),
             "a line has one note, made in the order of the lines"
+        );
+        assert!(
+            !self.is_focused || (self.hover.is_some() && !self.is_hover_off),
+            "only a box that is there and not left out is given the keys"
         );
         if let Some(hover) = &self.hover {
             hover.check_invariants();
@@ -138,8 +165,56 @@ impl TextBox {
 
     /// Takes the box next to the cursor away until it is let back.
     pub(crate) fn set_hover_off(&mut self, is_off: bool) {
+        if is_off {
+            self.unfocus_hover();
+        }
         self.is_dirty |= self.annotations.is_hover_off != is_off;
         self.annotations.is_hover_off = is_off;
+    }
+
+    /// Gives the keys to the box next to the cursor, which shows what is under the cursor, or
+    /// with nothing there what is on its line. Returns whether there was anything to show.
+    pub(crate) fn focus_hover(&mut self) -> bool {
+        self.annotations.is_hover_off = false;
+        self.annotations.is_focused = true;
+        self.annotations.filled_for = None;
+        self.is_dirty = true;
+        let is_shown = self.fill_hover();
+        match &mut self.annotations.hover {
+            Some(hover) if is_shown => hover.set_focused(true),
+            _ => self.annotations.is_focused = false,
+        }
+        self.check_invariants();
+        self.annotations.is_focused
+    }
+
+    /// Takes the keys back from the box, if it has them.
+    pub(super) fn unfocus_hover(&mut self) {
+        if !self.annotations.is_focused {
+            return;
+        }
+        self.annotations.is_focused = false;
+        self.annotations.filled_for = None;
+        self.is_dirty = true;
+        if let Some(hover) = &mut self.annotations.hover {
+            hover.set_focused(false);
+        }
+    }
+
+    /// Feeds `key` to the focused box. Closing it takes the keys back, and what neither does
+    /// is added to `requests`, which this clears first.
+    pub(super) fn hover_key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
+        let Some(hover) = &mut self.annotations.hover else {
+            return;
+        };
+        hover.key_press(key, requests);
+        let close = Action::Editor(EditorAction::CloseOverlay);
+        let is_closed = requests.contains(&close);
+        // The keys are those of the window of diagnostics, whose pick has nothing to pick here
+        requests.retain(|action| *action != close && !matches!(action, Action::Overlay(_)));
+        if is_closed {
+            self.unfocus_hover();
+        }
     }
 
     /// Lets the text written after a line run `cols` past the right of the text box.
@@ -152,7 +227,6 @@ impl TextBox {
     /// a config that did.
     pub(super) fn show_annotations(&mut self) {
         let underline = self.config.diagnostics.underline;
-        let len = self.buffer.rope().byte_len();
         let marks = self.annotations.list.get().iter();
         let marks = marks
             .filter(|item| underline.shows(item.severity))
@@ -170,15 +244,7 @@ impl TextBox {
         let Annotations {
             list, notes, noted, ..
         } = &mut self.annotations;
-        // The owner's ranges may be past the end or inside a character, which a line lookup
-        // can't take
-        let line_of = |item: &Annotation| {
-            let mut at = item.range.start.min(len);
-            while !rope.is_char_boundary(at) {
-                at -= 1;
-            }
-            rope.line_of_byte(at)
-        };
+        let line_of = |item: &Annotation| line_of(rope, item.range.start);
         let shown = list.get();
         *noted = 0;
         let mut from = 0;
@@ -228,16 +294,30 @@ impl TextBox {
     /// Fills the box next to the cursor for where the head is. Returns whether it is shown.
     fn fill_hover(&mut self) -> bool {
         let head = self.selection.head();
-        let level = self.config.diagnostics.hover;
-        if self.annotations.is_hover_off || self.mode == Mode::Insert {
+        let is_focused = self.annotations.is_focused;
+        // Asked for, it is shown even when the config has it never come up on its own
+        let level = match self.config.diagnostics.hover {
+            Level::Off if is_focused => Level::Hint,
+            level => level,
+        };
+        if self.annotations.is_hover_off || (self.mode == Mode::Insert && !is_focused) {
             return false;
         }
         let show_source = self.config.diagnostics.show_source;
+        let rope = self.buffer.rope();
+        let line = line_of(rope, head);
         let under = |item: &&Annotation| {
             level.shows(item.severity)
                 && (item.range.start..item.range.end.max(item.range.start + 1)).contains(&head)
         };
-        if !self.annotations.list.get().iter().any(|item| under(&item)) {
+        let on_line = |item: &&Annotation| {
+            level.shows(item.severity) && line_of(rope, item.range.start) == line
+        };
+        let items = self.annotations.list.get();
+        let is_under = items.iter().any(|item| under(&item));
+        // The line is only looked at for a box that was asked for
+        let is_shown = is_under || (is_focused && items.iter().any(|item| on_line(&item)));
+        if !is_shown {
             return false;
         }
         if self.annotations.filled_for == Some(head) {
@@ -252,30 +332,43 @@ impl TextBox {
             list,
             hover: Some(hover),
             filled_for,
+            found,
+            said,
+            tints,
             ..
         } = &mut self.annotations
         else {
             return false;
         };
-        let mut found: Vec<_> = list.get().iter().filter(under).collect();
-        found.sort_by_key(|item| rank(item.severity));
-        let mut said = String::new();
-        let mut tints = Vec::with_capacity(found.len());
-        for item in &found {
+        let items = list.get();
+        found.clear();
+        found.extend(items.iter().enumerate().filter_map(|(at, item)| {
+            let is_wanted = if is_under {
+                under(&item)
+            } else {
+                on_line(&item)
+            };
+            is_wanted.then_some(at)
+        }));
+        // By place after severity, so those as bad as each other stay in the order they came
+        found.sort_unstable_by_key(|&at| (rank(items[at].severity), at));
+        said.clear();
+        tints.clear();
+        for item in found.iter().map(|&at| &items[at]) {
             if !said.is_empty() {
                 said.push('\n');
             }
             let start = said.len();
             said.push_str(&item.message);
             if show_source {
-                write_source(&mut said, &item.source);
+                write_source(said, &item.source);
             }
             tints.push((start..said.len(), hover_content(item.severity)));
         }
-        let outline = found
+        let outline = tints
             .first()
-            .map_or(Content::Border, |item| hover_content(item.severity));
-        hover.set(&said, &tints, outline);
+            .map_or(Content::Border, |&(_, content)| content);
+        hover.set(said, tints, outline);
         *filled_for = Some(head);
         true
     }
@@ -287,6 +380,10 @@ impl TextBox {
         canvas: &mut Canvas<'_>,
     ) {
         let is_hovering = self.fill_hover();
+        // What it had the keys for is gone
+        if !is_hovering {
+            self.unfocus_hover();
+        }
         let rect = self.rect;
         let head_line = self.buffer.rope().line_of_byte(self.selection.head());
         let room = Rect::new(
@@ -330,6 +427,16 @@ impl TextBox {
     }
 }
 
+/// The line the byte `at` is on. An owner's ranges may be past the end or inside a character,
+/// which a line lookup can't take.
+fn line_of(rope: &Rope, at: usize) -> usize {
+    let mut at = at.min(rope.byte_len());
+    while !rope.is_char_boundary(at) {
+        at -= 1;
+    }
+    rope.line_of_byte(at)
+}
+
 /// Adds `source` to `out` in brackets, nothing when it is empty.
 fn write_source(out: &mut String, source: &str) {
     if !source.is_empty() {
@@ -370,10 +477,35 @@ mod tests {
     use super::*;
     use crate::{
         frame::Frame,
-        input::action::TextBoxAction,
+        input::{action::TextBoxAction, key::KeyCode},
         layout::Element,
         text_box::{Direction, Motion, tests},
     };
+
+    #[test]
+    fn a_focused_box_takes_the_keys_until_it_is_closed() {
+        let mut text_box = tests::text_box("abc def\nx", 30, 8);
+        let mut list = AnnotationList::default();
+        list.add(4..7, Severity::Error).message.push_str("bad");
+        text_box.set_annotations(&mut list);
+        let mut requests = vec![];
+        let head = text_box.selection().head();
+
+        assert!(
+            text_box.focus_hover(),
+            "the line has one, away from the cursor"
+        );
+        text_box.key_press(Key::new(KeyCode::Char('l')), &mut requests);
+        assert_eq!(text_box.selection().head(), head, "the box has the keys");
+
+        text_box.key_press(Key::new(KeyCode::Esc), &mut requests);
+        assert!(requests.is_empty(), "closing is the box's own");
+        text_box.key_press(Key::new(KeyCode::Char('l')), &mut requests);
+        assert_ne!(text_box.selection().head(), head, "the text has them again");
+
+        text_box.perform(TextBoxAction::Motion(Motion::Vertical(Direction::Forward)));
+        assert!(!text_box.focus_hover(), "nothing on this line");
+    }
 
     #[test]
     fn any_text_box_shows_what_it_is_told_and_keeps_the_hover_box_inside_itself() {

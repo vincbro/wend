@@ -104,7 +104,7 @@ gn = "next_diagnostic"            # the next diagnostic
 gp = "previous_diagnostic"        # the previous diagnostic
 gN = "last_diagnostic"            # the last diagnostic
 gP = "first_diagnostic"           # the first diagnostic
-"<leader>d" = "line_diagnostics"  # the diagnostics of the line
+"<leader>d" = "line_diagnostics"  # read the diagnostics at the cursor
 "<leader>D" = "file_diagnostics"  # the diagnostics of the file
 
 [keys.scratch.select]
@@ -113,7 +113,7 @@ gn = "next_diagnostic"           # the next diagnostic
 gp = "previous_diagnostic"       # the previous diagnostic
 gN = "last_diagnostic"           # the last diagnostic
 gP = "first_diagnostic"          # the first diagnostic
-"<leader>d" = "line_diagnostics" # the diagnostics of the line
+"<leader>d" = "line_diagnostics" # read the diagnostics at the cursor
 "<leader>D" = "file_diagnostics" # the diagnostics of the file
 
 # What the test overlay binds over the shared keys. It must keep a binding that closes it.
@@ -156,8 +156,8 @@ gP = "first_diagnostic"          # the first diagnostic
 "<esc>" = "close_find"     # close the search
 "<enter>" = "confirm_find" # keep the match selected
 
-# What the window of diagnostics binds over the shared keys. It must keep a binding that closes
-# it.
+# What the window of diagnostics, and the box under the cursor once it has the keys, bind over
+# the shared keys. It must keep a binding that closes them.
 [keys.diagnostics.normal]
 "<esc>" = "close_overlay"     # close the window
 "<enter>" = "pick_diagnostic" # go to the diagnostic picked

@@ -3,7 +3,7 @@
 
 use proptest::{collection, prelude::*};
 
-use super::{DiagnosticsOverlay, Entry, Listed};
+use super::{DiagnosticsOverlay, Entry};
 use crate::{
     config::Config,
     frame::{Area, Frame, Rect},
@@ -15,7 +15,7 @@ use crate::{
 
 #[derive(Debug, Clone)]
 enum Call {
-    Open(bool),
+    Open,
     List(String, usize),
     GoTo(usize),
     Key(char),
@@ -26,7 +26,7 @@ enum Call {
 fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     prop_oneof![
-        1 => any::<bool>().prop_map(Call::Open),
+        1 => Just(Call::Open),
         2 => (text_box_fuzz::text(), 0..5usize)
             .prop_map(|(text, count)| Call::List(text, count)),
         1 => (0..6usize).prop_map(Call::GoTo),
@@ -43,9 +43,7 @@ proptest! {
         let mut requests = vec![];
         for call in calls {
             match call {
-                Call::Open(is_line) => {
-                    overlay.open(if is_line { Listed::Line(0) } else { Listed::File });
-                }
+                Call::Open => overlay.open(),
                 Call::List(text, count) => {
                     let entries = (0..count).map(|line| Entry { line, range: 0..0 });
                     overlay.list(&text, entries.collect());
