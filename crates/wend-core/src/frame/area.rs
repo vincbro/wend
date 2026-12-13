@@ -1,3 +1,5 @@
+use az::SaturatingAs;
+
 use super::CellPosition;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,7 +60,7 @@ impl Rect {
         );
         // A rect narrower than `cols` has nothing left, and starts where it ends
         let right = Self::new(
-            self.col + cols.min(self.area.cols),
+            self.col.saturating_add(cols.min(self.area.cols)),
             self.row,
             Area::new(self.area.cols.saturating_sub(cols), self.area.rows),
         );
@@ -86,7 +88,7 @@ impl Rect {
         // A rect shorter than `rows` has nothing left, and starts where it ends
         let rest = Self::new(
             self.col,
-            self.row + rows.min(self.area.rows),
+            self.row.saturating_add(rows.min(self.area.rows)),
             Area::new(self.area.cols, self.area.rows.saturating_sub(rows)),
         );
 
@@ -117,8 +119,8 @@ impl Rect {
     pub fn inset(&self, by: u16) -> Self {
         let both_sides = by.saturating_mul(2);
         Self::new(
-            self.col + by.min(self.area.cols),
-            self.row + by.min(self.area.rows),
+            self.col.saturating_add(by.min(self.area.cols)),
+            self.row.saturating_add(by.min(self.area.rows)),
             Area::new(
                 self.area.cols.saturating_sub(both_sides),
                 self.area.rows.saturating_sub(both_sides),
@@ -132,13 +134,19 @@ impl Rect {
     pub fn intersection(&self, other: Self) -> Self {
         let col = self.col.max(other.col);
         let row = self.row.max(other.row);
-        let right = (self.col + self.area.cols).min(other.col + other.area.cols);
-        let bottom = (self.row + self.area.rows).min(other.row + other.area.rows);
+        // Widened, because a rect can end past u16::MAX
+        let right = (u32::from(self.col) + u32::from(self.area.cols))
+            .min(u32::from(other.col) + u32::from(other.area.cols));
+        let bottom = (u32::from(self.row) + u32::from(self.area.rows))
+            .min(u32::from(other.row) + u32::from(other.area.rows));
         // Rects that don't touch end before the other starts
         Self::new(
             col,
             row,
-            Area::new(right.saturating_sub(col), bottom.saturating_sub(row)),
+            Area::new(
+                right.saturating_sub(u32::from(col)).saturating_as(),
+                bottom.saturating_sub(u32::from(row)).saturating_as(),
+            ),
         )
     }
 
@@ -301,5 +309,25 @@ mod tests {
 
         assert!(rect.area.is_empty(), "no column is left");
         assert_eq!(rect.area.rows, 4, "the rows still lose both sides");
+    }
+
+    #[test]
+    fn split_inset_and_intersection_do_not_overflow_at_u16_max() {
+        let edge = Rect::new(u16::MAX - 2, u16::MAX - 2, Area::new(10, 10));
+
+        let (left, right) = edge.split_left(5);
+        assert_eq!(left.area.cols, 5);
+        assert_eq!(right.area.cols, 5);
+
+        let (top, bottom) = edge.split_top(5);
+        assert_eq!(top.area.rows, 5);
+        assert_eq!(bottom.area.rows, 5);
+
+        let inset = edge.inset(4);
+        assert_eq!(inset.area, Area::new(2, 2));
+
+        let both = edge.intersection(Rect::new(u16::MAX - 1, u16::MAX - 1, Area::new(5, 5)));
+        assert_eq!(both.col, u16::MAX - 1);
+        assert_eq!(both.row, u16::MAX - 1);
     }
 }

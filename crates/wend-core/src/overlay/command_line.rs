@@ -1,15 +1,18 @@
-use super::Overlay;
+use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     frame::Rect,
     input::{
-        self, Mode,
+        Mode,
         action::{Action, CommandAction, EditorAction, OverlayAction, OverlayKind, Scope},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Pane, Size},
-    text_box::{Result, input_box::InputBox},
+    text_box::input_box::InputBox,
 };
+
+#[cfg(test)]
+mod fuzz;
 
 /// What stands before the text of the command.
 const PROMPT: &str = ": ";
@@ -39,6 +42,7 @@ impl CommandLine {
     /// the command is run.
     pub(crate) fn open(&mut self) {
         self.input.set_mode(Mode::Insert);
+        self.check_invariants();
     }
 }
 
@@ -48,7 +52,7 @@ impl Overlay for CommandLine {
     /// are added to `requests`, which this clears first.
     ///
     /// Fails when the text names no action, after asking for the command line to close.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         self.input.key_press(key, requests);
         let runs = requests.iter().any(|action| {
             matches!(
@@ -65,15 +69,17 @@ impl Overlay for CommandLine {
         self.input.clear();
         let text = text.trim();
         if text.is_empty() {
+            self.check_invariants();
             return Ok(());
         }
-        requests.push(Action::parse(Scope::Scratch, text)?);
-        Ok(())
+        let result = Action::parse(Scope::Scratch, text).map(|action| requests.push(action));
+        self.check_invariants();
+        Ok(result?)
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.input.set_config(config)
+        Ok(self.input.set_config(config)?)
     }
 
     /// Checks the rules of the text box. Debug builds only.

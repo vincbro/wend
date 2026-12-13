@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::{Error, Result};
+
 /// A value of a server's `options` or `settings`, which the config writes in TOML and the
 /// frontend sends as JSON. The core only carries it.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -36,8 +38,19 @@ pub struct Server {
 
 /// The `[servers]` tables of the config, by the name a language lists them under.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "BTreeMap<Box<str>, Server>")]
 pub struct Servers(BTreeMap<Box<str>, Server>);
+
+impl TryFrom<BTreeMap<Box<str>, Server>> for Servers {
+    type Error = Error;
+
+    fn try_from(servers: BTreeMap<Box<str>, Server>) -> Result<Self> {
+        if servers.contains_key("") {
+            return Err(Error::EmptyServerName);
+        }
+        Ok(Self(servers))
+    }
+}
 
 impl Servers {
     /// The server called `name`, if the config has one.
@@ -58,8 +71,8 @@ mod tests {
 
     use super::*;
 
-    fn parsed(text: &str) -> Result<Servers, de::Error> {
-        de::from_str(text)
+    fn parsed(text: &str) -> Result<Servers> {
+        Ok(de::from_str(text)?)
     }
 
     #[test]
@@ -107,6 +120,14 @@ mod tests {
         assert!(
             parsed("[a]\ncommand = \"a\"\nroot = [\"x\"]").is_err(),
             "a typo is said and not ignored"
+        );
+    }
+
+    #[test]
+    fn an_empty_server_name_is_rejected() {
+        assert!(
+            parsed("[\"\"]\ncommand = \"a\"").is_err(),
+            "a server must have a non-empty name"
         );
     }
 }

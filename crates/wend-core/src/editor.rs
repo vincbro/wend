@@ -211,7 +211,12 @@ impl Editor {
                     let grammars = wanted.into_iter().map(|tag| Output::Grammar { tag });
                     self.outputs.extend(grammars);
                 }
-                Err(error) => self.fail(&Error::TextBox(error)),
+                Err(error) => {
+                    self.fail(&error);
+                    // Reparse failure resets the buffer to plain text, so update the status bar
+                    // before drawing this frame
+                    self.update_status_bar();
+                }
             }
             self.draw(&mut frame);
             #[cfg(debug_assertions)]
@@ -238,8 +243,8 @@ impl Editor {
             self.shown_name.clear();
             self.shown_name.push_str("[scratch]");
         }
-        let buffer = self.scratch.buffer();
         let (line, column) = self.scratch.cursor_line_column();
+        let buffer = self.scratch.buffer();
         let server = buffer
             .language()
             .and_then(|tag| self.config.languages.server_of(tag))
@@ -296,6 +301,7 @@ impl Editor {
                 bytes,
                 line,
             } => self.take_file(path, name, &bytes, line)?,
+            Input::Missing { path, name, line } => self.take_missing(path, name, line),
             Input::Saved {
                 path,
                 name,
@@ -308,14 +314,7 @@ impl Editor {
                 self.workspace
                     .saved(&mut self.scratch, file, from.as_ref(), rope);
             }
-            Input::Renamed { from, to } => {
-                let is_moved = from != to;
-                self.workspace.rename(&from, to, &mut self.outputs)?;
-                // The server is told of the new path, and says anew what is wrong with it
-                if is_moved {
-                    self.diagnostics.forget(&from);
-                }
-            }
+            Input::Renamed { from, to } => self.take_renamed(&from, to)?,
             Input::Drawn(frame) => self.frame_pool.place(frame),
             Input::Language {
                 tag,
@@ -326,12 +325,12 @@ impl Editor {
                     self.workspace
                         .load_language(&mut self.scratch, tag, grammar, settings)
                 {
-                    self.fail(&Error::Syntax(error));
+                    self.fail(&error);
                 }
             }
             Input::Grammar { tag, grammar } => {
                 if let Err(error) = self.workspace.load_grammar(tag, grammar) {
-                    self.fail(&Error::Syntax(error));
+                    self.fail(&error);
                 }
             }
             Input::Start { places, is_trusted } => {
@@ -373,6 +372,25 @@ impl Editor {
         Ok(())
     }
 
+    /// Follows an external rename from `from` to `to`, clearing stale diagnostics for the old path.
+    fn take_renamed(&mut self, from: &FilePath, to: FilePath) -> Result<()> {
+        let is_moved = *from != to;
+        let was_shown = self.workspace.shown_path() == Some(from);
+        self.workspace.rename(from, to, &mut self.outputs)?;
+        if !is_moved {
+            return Ok(());
+        }
+        // The server is told of the new path, and says anew what is wrong with it
+        self.diagnostics.forget(from);
+        if was_shown {
+            if self.overlays.diagnostics_mut().is_some() {
+                self.close_overlay();
+            }
+            self.refresh_diagnostics();
+        }
+        Ok(())
+    }
+
     /// Shows the file at `path`, which holds `bytes`, and asks for its language.
     fn take_file(
         &mut self,
@@ -381,25 +399,42 @@ impl Editor {
         bytes: &[u8],
         line: Option<usize>,
     ) -> Result<()> {
-        let language = self.config.languages.detect(&name).cloned();
         let asked_path = name.clone();
-        // The window is of the file shown, so it closes when another takes its place
-        if self.workspace.shown_path() != Some(&path) && self.overlays.diagnostics_mut().is_some() {
-            self.close_overlay();
-        }
+        self.close_diagnostics_for_switch(&path);
         let file = Named { path, name };
         self.workspace.show_file(&mut self.scratch, file, bytes)?;
+        self.finish_open(&asked_path, line);
+        Ok(())
+    }
+
+    /// Shows `path` when no file exists on disk, preserving any already-open buffer for it.
+    fn take_missing(&mut self, path: FilePath, name: Box<Path>, line: Option<usize>) {
+        let asked_path = name.clone();
+        self.close_diagnostics_for_switch(&path);
+        let file = Named { path, name };
+        self.workspace.show_missing(&mut self.scratch, file);
+        self.finish_open(&asked_path, line);
+    }
+
+    fn close_diagnostics_for_switch(&mut self, next: &FilePath) {
+        // The window is of the file shown, so it closes when another takes its place
+        if self.workspace.shown_path() != Some(next) && self.overlays.diagnostics_mut().is_some() {
+            self.close_overlay();
+        }
+    }
+
+    fn finish_open(&mut self, name: &Path, line: Option<usize>) {
+        let language = self.config.languages.detect(name).cloned();
         if let Some(tag) = self.workspace.set_language(&mut self.scratch, language) {
             self.outputs.push(Output::Language {
                 tag,
-                path: asked_path,
+                path: name.into(),
             });
         }
         if let Some(line) = line {
             self.scratch.go_to_line(line);
         }
         self.refresh_diagnostics();
-        Ok(())
     }
 
     /// Keeps what `server` says of the file at `path`, unless it looked at an older version of
@@ -436,7 +471,10 @@ impl Editor {
                 name: key.name.clone(),
                 reason: reason.clone(),
             }),
-            _ => None,
+            ServerState::Starting
+            | ServerState::Ready
+            | ServerState::Busy { .. }
+            | ServerState::Untrusted => None,
         };
         let is_running = state.is_running();
         self.servers.insert(key.clone(), state);
@@ -506,6 +544,8 @@ impl Editor {
     }
 
     fn try_set_config(&mut self, config: &Config) -> Result<()> {
+        // Validate every key target upfront so a failure leaves the editor completely untouched
+        config.keys.check_all_trees()?;
         self.scratch.set_config(config)?;
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
@@ -557,6 +597,7 @@ impl Editor {
     /// blanked first. The frame is the caller's, so the next `apply` sends one of its own even
     /// when nothing changed.
     pub fn update_frame(&mut self, frame: &mut Frame) {
+        self.update_status_bar();
         self.draw(frame);
         // The frame is the caller's and never sent, so the screen is still owed one
         self.is_stale = true;
@@ -568,7 +609,6 @@ impl Editor {
         let mut canvas = Canvas::root(frame);
         canvas.set_border(self.config.border);
         // The status bar docks first, so the scratch gets the rows that are left
-        self.update_status_bar();
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
         // A float is placed in the whole frame, so it doesn't matter what is free
@@ -1180,9 +1220,12 @@ mod tests {
     fn frames(editor: &mut Editor) -> Vec<Frame> {
         editor
             .drain_outputs()
-            .filter_map(|output| match output {
-                Output::Frame(frame) => Some(frame),
-                _ => None,
+            .filter_map(|output| {
+                if let Output::Frame(frame) = output {
+                    Some(frame)
+                } else {
+                    None
+                }
             })
             .collect()
     }

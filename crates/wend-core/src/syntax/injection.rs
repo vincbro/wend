@@ -1,4 +1,4 @@
-use std::{ops, sync::Arc};
+use std::{cmp, ops, sync::Arc};
 
 use crop::Rope;
 use tree_sitter::{
@@ -8,6 +8,7 @@ use tree_sitter::{
 use super::{
     Grammar, Injections, Result,
     overlay::{self, OverlayParse, Trees},
+    rope,
 };
 
 /// The layers of the text that another language is written in, which the injections query of the
@@ -85,10 +86,12 @@ impl InjectedLayers {
         let Some(layer) = self.layers.iter_mut().find(|layer| &*layer.name == name) else {
             return;
         };
-        layer.status = match grammar {
-            Some(grammar) => Status::Ready(Arc::clone(grammar)),
-            None => Status::Unknown,
-        };
+        if let Some(grammar) = grammar {
+            layer.status = Status::Ready(Arc::clone(grammar));
+        } else {
+            layer.status = Status::Unknown;
+            layer.trees.clear();
+        }
         self.needs_scan = true;
     }
 
@@ -182,7 +185,7 @@ impl InjectedLayers {
         // A highlight may have narrowed it to what is on the screen
         cursor.set_byte_range(0..usize::MAX);
         let text = |node: Node<'_>| {
-            rope.byte_slice(node.byte_range())
+            rope::slice(rope, node.byte_range())
                 .chunks()
                 .map(str::as_bytes)
         };
@@ -216,7 +219,7 @@ impl InjectedLayers {
                 ranges: from..flat.len(),
             });
         }
-        found.sort_unstable_by_key(|node| (node.layer, node.start));
+        found.sort_unstable_by_key(|node| (node.layer, node.start, cmp::Reverse(node.end)));
         // Two nodes of one language that overlap are one text to it, so the second is left out
         found.dedup_by(|current, previous| {
             current.layer == previous.layer && current.start < previous.end
@@ -293,7 +296,7 @@ fn language_name(
         .language
         .and_then(|capture| found.nodes_for_capture_index(capture).next());
     if let Some(node) = named {
-        for chunk in rope.byte_slice(node.byte_range()).chunks() {
+        for chunk in rope::slice(rope, node.byte_range()).chunks() {
             name.push_str(chunk);
         }
     }

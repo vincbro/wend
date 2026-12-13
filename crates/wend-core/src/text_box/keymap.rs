@@ -40,9 +40,16 @@ impl Keymap {
     /// Follows `keys` from now on and drops the combo being typed. Keys that fail leave the
     /// keymap as it was.
     pub(super) fn set_keys(&mut self, keys: &Keys) -> config::Result<()> {
-        self.trees = keys.trees(self.target)?;
-        self.pending.clear();
-        Ok(())
+        let result = match keys.trees(self.target) {
+            Ok(trees) => {
+                self.trees = trees;
+                self.pending.clear();
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        self.check_invariants();
+        result
     }
 
     /// Like `press`, but the actions come out in a vector the keymap lends, so they can be
@@ -78,7 +85,7 @@ impl Keymap {
         self.check_invariants();
         match found {
             Some(KeyTree::Leaf(actions)) => actions,
-            _ => &[],
+            Some(KeyTree::Node { .. }) | None => &[],
         }
     }
 

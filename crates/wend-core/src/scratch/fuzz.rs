@@ -1,5 +1,7 @@
 //! Drives a scratch with random calls and checks its invariants after each one (S-INVARIANTS).
 
+use std::num::NonZeroUsize;
+
 use proptest::{collection, prelude::*};
 
 use super::Scratch;
@@ -21,6 +23,10 @@ enum Call {
     OpenBuffer(String),
     /// Sets a config whose line numbers have at least this many digits.
     SetMinDigits(usize),
+    SetLayout {
+        max_width: Option<u16>,
+        tab_width: Option<usize>,
+    },
 }
 
 impl Call {
@@ -40,18 +46,34 @@ impl Call {
                 config.line_numbers.min_digits = min_digits;
                 scratch.set_config(&config).unwrap();
             }
+            Self::SetLayout {
+                max_width,
+                tab_width,
+            } => {
+                scratch.set_layout(max_width, tab_width.and_then(NonZeroUsize::new));
+            }
         }
     }
 }
 
 fn call() -> impl Strategy<Value = Call> {
+    let min_digits =
+        prop_oneof![3 => 0..=6usize, 1 => prop::sample::select(vec![70_000, usize::MAX])];
+    let max_width = prop::option::of(prop_oneof![1..=120u16, Just(0), Just(u16::MAX)]);
+    let tab_width = prop::option::of(
+        prop_oneof![3 => 1..=8usize, 1 => prop::sample::select(vec![256, 300, usize::MAX])],
+    );
     prop_oneof![
         8 => text_box_action().prop_map(Call::Perform),
         2 => rect().prop_map(Call::Resize),
         1 => Just(Call::CursorPosition),
         1 => text().prop_map(Call::Update),
         1 => text().prop_map(Call::OpenBuffer),
-        1 => (0..=6usize).prop_map(Call::SetMinDigits),
+        1 => min_digits.prop_map(Call::SetMinDigits),
+        1 => (max_width, tab_width).prop_map(|(max_width, tab_width)| Call::SetLayout {
+            max_width,
+            tab_width,
+        }),
     ]
 }
 

@@ -5,7 +5,11 @@ use std::{
     io::{self, Write},
     panic,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
 };
 
@@ -79,7 +83,7 @@ fn subcommand(command: &args::Command) -> Result<()> {
 }
 
 /// Runs the editor on `file`, or on an unnamed buffer, until it quits.
-fn edit(file: Option<String>) -> Result<()> {
+fn edit(file: Option<Box<Path>>) -> Result<()> {
     // Before the terminal is taken over, so a mistake in the file is shown where it can be read
     let config::Loaded {
         config,
@@ -89,16 +93,22 @@ fn edit(file: Option<String>) -> Result<()> {
     let (theme, theme_problem) = config::theme::load_or_default(&config.theme);
     let problems: Vec<_> = config_problem.into_iter().chain(theme_problem).collect();
 
-    // Restore before the default hook prints, or the message is lost on the
-    // alternate screen and the shell is left in raw mode
-    let default_hook = panic::take_hook();
-    panic::set_hook(Box::new(move |panic_info| {
-        screen::restore_terminal();
-        default_hook(panic_info);
-    }));
-
     let (output_tx, output_rx) = mpsc::channel();
     let (input_tx, input_rx) = mpsc::channel();
+    let panicked = Arc::new(AtomicBool::new(false));
+    let hook_panicked = Arc::clone(&panicked);
+    let panic_tx = input_tx.clone();
+    // Restore before the default hook prints, or the message is lost on the alternate screen
+    // and the shell is left in raw mode. Setting `panicked` and sending ForceQuit stops the
+    // draw loop so a background thread panic cannot keep drawing onto the restored terminal.
+    let default_hook = panic::take_hook();
+    panic::set_hook(Box::new(move |panic_info| {
+        if !hook_panicked.swap(true, Ordering::SeqCst) {
+            screen::restore_terminal();
+        }
+        default_hook(panic_info);
+        drop(panic_tx.send(Input::Action(Action::Editor(EditorAction::ForceQuit))));
+    }));
     let root = env::current_dir().context("failed to read the current folder")?;
     let trust = Trust::load(config::trust_file());
     let is_trusted = trust.covers(&root);
@@ -131,9 +141,11 @@ fn edit(file: Option<String>) -> Result<()> {
             };
             // The editor is gone, nobody is left to read input
             if terminal_tx.send(input).is_err() {
-                break;
+                return;
             }
         }
+        // Closed stdin or a detached terminal can never deliver another key, so stop cleanly
+        drop(terminal_tx.send(Input::Action(Action::Editor(EditorAction::ForceQuit))));
     });
 
     // One frame's bytes, kept between frames so it only grows when a frame is bigger than
@@ -142,35 +154,51 @@ fn edit(file: Option<String>) -> Result<()> {
 
     // The frame the terminal shows, so the next one only draws what differs from it
     let mut on_screen: Option<Frame> = None;
+    let mut quit = false;
 
     for output in output_rx {
+        if panicked.load(Ordering::SeqCst) {
+            break;
+        }
         let frame = match router.route(output)? {
             Routed::Frame(frame) => frame,
-            Routed::Quit => break,
+            Routed::Quit => {
+                quit = true;
+                break;
+            }
             Routed::Handed => continue,
         };
         buf.clear();
         draw::render_frame(&frame, on_screen.as_ref(), &theme, &mut buf)
             .context("failed to draw the screen")?;
+        if panicked.load(Ordering::SeqCst) {
+            break;
+        }
         let mut out = io::stdout().lock();
         out.write_all(&buf)
             .and_then(|()| out.flush())
             .context("failed to draw the screen")?;
 
         // The editor gets the frame before this one back, which is no longer on screen
-        if let Some(replaced) = on_screen.replace(frame) {
-            input_tx
-                .send(Input::Drawn(replaced))
-                .context("the editor stopped")?;
+        if let Some(replaced) = on_screen.replace(frame)
+            && input_tx.send(Input::Drawn(replaced)).is_err()
+        {
+            break;
         }
     }
 
-    // The loop above also ends when the editor thread fails and drops its sender, and then
-    // its error is the reason. After a quit the thread is still waiting for input.
-    if editor_thread.is_finished() {
+    // Drop the router before joining/returning so background processes stop cleanly
+    drop(router);
+
+    // If the loop ended without a normal quit, join unconditionally so an editor thread error
+    // or panic is never lost to a race with `is_finished()`
+    if !quit {
         editor_thread
             .join()
             .map_err(|_| anyhow!("the editor thread panicked"))??;
+    }
+    if panicked.load(Ordering::SeqCst) {
+        return Err(anyhow!("a background thread panicked"));
     }
 
     Ok(())
@@ -183,7 +211,7 @@ fn send_start(
     root: &Path,
     is_trusted: bool,
     problems: &[String],
-    file: Option<String>,
+    file: Option<Box<Path>>,
 ) -> Result<()> {
     // Resolved as the files are, or a home behind a link would hold none of them
     let home = env::var_os("HOME")
@@ -213,9 +241,7 @@ fn send_start(
     // message, as any other failure is, and doesn't end the editor.
     if let Some(file) = file {
         input_tx
-            .send(Input::Action(Action::Editor(EditorAction::Open(
-                PathBuf::from(file).into_boxed_path(),
-            ))))
+            .send(Input::Action(Action::Editor(EditorAction::Open(file))))
             .context("the editor stopped before the file was sent")?;
     }
 

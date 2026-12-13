@@ -93,6 +93,21 @@ impl Wrap {
         self.scroll_offset().row
     }
 
+    /// Returns the index of the wrapped row of `line` holding `byte` when laid out `cols` wide.
+    ///
+    /// Replaces the contents of this wrap with a one row grid, so it works as scratch space that
+    /// is reused between calls.
+    #[must_use]
+    pub(super) fn row_of_byte(
+        &mut self,
+        buffer: &Buffer,
+        cols: u16,
+        line: usize,
+        byte: usize,
+    ) -> usize {
+        self.rebuild_to_byte(buffer, cols, line, byte)
+    }
+
     /// Checks the rules every function has to leave the wrap in. Debug builds only.
     pub(super) fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
@@ -533,6 +548,42 @@ abcdefg",
     }
 
     #[test]
+    fn tab_width_above_u8_max_does_not_panic() {
+        let buffer = Buffer::from("\ta");
+        let area = Area::new(320, 2);
+        let mut wrap = Wrap::new(
+            area,
+            ScrollOffset::default(),
+            NonZeroUsize::new(300).unwrap(),
+        );
+        wrap.rebuild(&buffer, area, ScrollOffset::default());
+
+        assert!(
+            wrap.find_byte(0).is_some(),
+            "tab is laid out without panicking"
+        );
+    }
+
+    #[test]
+    fn wide_grapheme_longer_than_inline_capacity_does_not_panic() {
+        let text = "\u{1100}".repeat(130);
+        let buffer = Buffer::from(text.as_str());
+        let area = Area::new(300, 2);
+        let mut wrap = Wrap::new(area, ScrollOffset::default(), tab_width());
+        wrap.rebuild(&buffer, area, ScrollOffset::default());
+
+        let pos = wrap.find_byte(0).unwrap();
+        let Some(Slot::Glyph(glyph)) = wrap.slot(wrap.slot_index(pos)) else {
+            panic!("the cluster is a glyph");
+        };
+        assert_eq!(
+            glyph.tails(),
+            0,
+            "a grapheme too long to store inline prints as U+FFFD with no phantom tails"
+        );
+    }
+
+    #[test]
     fn skip_clamps_to_the_last_row_of_the_line() {
         // Width 4: "abcd" then "↩ e\n", then "xy"
         let wrap = scrolled_wrap("abcde\nxy", 4, 3, ScrollOffset::new(0, usize::MAX));
@@ -564,5 +615,35 @@ abcdefg",
             Some(SlotPosition::new(2, 0)),
             "the end of buffer glyph is on top"
         );
+    }
+
+    #[test]
+    fn row_of_byte_matches_full_wrap_across_lines_wide_chars_and_eof() {
+        let cases = [
+            ("", 4),
+            ("abcdef", 4),
+            ("abcde", 4),
+            ("abcd\nxy", 4),
+            ("abcde\nxy", 4),
+            ("abcd漢e", 5),
+            ("漢漢漢\t漢字", 4),
+        ];
+        let mut probe = Wrap::new(Area::new(0, 0), ScrollOffset::default(), tab_width());
+        for (text, cols) in cases {
+            let buffer = Buffer::from(text);
+            let full = wrap(text, cols, 20);
+            for byte in (0..=text.len()).filter(|&byte| text.is_char_boundary(byte)) {
+                let line = buffer.rope().line_of_byte(byte);
+                let expected = full
+                    .offset_of_row(full.find_byte(byte).unwrap().row)
+                    .unwrap();
+                assert_eq!(expected.line, line);
+                assert_eq!(
+                    probe.row_of_byte(&buffer, cols, line, byte),
+                    expected.row,
+                    "text={text:?} cols={cols} byte={byte}"
+                );
+            }
+        }
     }
 }

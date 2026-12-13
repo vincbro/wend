@@ -118,11 +118,12 @@ impl TextBox {
     /// Where `Motion::Match` goes: the next match after the selection, or the previous one
     /// before it, selected whole. None without a query or a match.
     pub(super) fn match_motion(&mut self, direction: Direction) -> Option<Selection> {
+        let after_selection = self.clamped_grapheme_end(self.selection.end());
         let (query, scratch) = self.searching.query_and_scratch()?;
         let rope = self.buffer.rope();
         let range = match direction {
             // After the last grapheme of the selection, so a match is never found again
-            Direction::Forward => find_forward(rope, scratch, query, self.selection.end() + 1)?,
+            Direction::Forward => find_forward(rope, scratch, query, after_selection)?,
             Direction::Backward => find_backward(rope, scratch, query, self.selection.start())?,
         };
         Some(self.match_selection(&range, direction))
@@ -368,6 +369,19 @@ mod tests {
             text_box.selection(),
             Selection::new(2, 0),
             "back to the first, head first"
+        );
+    }
+
+    #[test]
+    fn match_forward_advances_past_multi_codepoint_grapheme() {
+        let mut text_box = text_box("e\u{301}e\u{301}", 20, 3);
+        text_box.set_query("\u{301}");
+
+        text_box.perform(TextBoxAction::Motion(Motion::Match(Direction::Forward)));
+        assert_eq!(
+            text_box.selection().head(),
+            3,
+            "matching forward must advance past the whole first grapheme"
         );
     }
 }

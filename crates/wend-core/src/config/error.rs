@@ -56,6 +56,10 @@ pub enum Error {
     },
     #[error("the language `{0}` has a name that is empty")]
     EmptyName(Box<str>),
+    #[error("the language `{0}` lists a server name that is empty")]
+    EmptyLanguageServer(Box<str>),
+    #[error("a server name can't be empty")]
+    EmptyServerName,
     #[error("in `[{collection}]`, `{name}` inherits from `{parent}`, which isn't there")]
     InheritsMissing {
         collection: &'static str,

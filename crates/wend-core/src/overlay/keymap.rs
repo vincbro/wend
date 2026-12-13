@@ -33,7 +33,7 @@ impl Keymap {
         self.check_invariants();
         match found {
             Some(KeyTree::Leaf(actions)) => actions,
-            _ => &[],
+            Some(KeyTree::Node { .. }) | None => &[],
         }
     }
 

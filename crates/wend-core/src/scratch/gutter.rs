@@ -1,3 +1,5 @@
+use az::SaturatingAs;
+
 use crate::{
     config::LineNumbers,
     frame::{Cell, CellPosition, Content, Grapheme, Rect, Style},
@@ -31,8 +33,8 @@ impl Gutter {
     #[must_use]
     pub(super) fn new(largest: usize, view_cols: u16, config: LineNumbers) -> Self {
         let digits = Digits::new(largest).len().max(config.min_digits);
-        // A usize has at most 20 digits.
-        let digits: u16 = number::exact(digits);
+        // min_digits comes from config and can exceed u16::MAX
+        let digits: u16 = digits.saturating_as();
         Self {
             width: digits.saturating_add(config.padding).min(view_cols / 2),
             padding: config.padding,
@@ -356,6 +358,21 @@ mod tests {
             Digits::new(907).rev().collect::<String>(),
             "709",
             "back first"
+        );
+    }
+
+    #[test]
+    fn min_digits_above_u16_max_is_clamped_to_half_the_view() {
+        let config = LineNumbers {
+            min_digits: 70_000,
+            padding: 1,
+        };
+        let gutter = Gutter::new(10, 80, config);
+
+        assert_eq!(
+            gutter.width(),
+            40,
+            "huge min_digits clamps without panicking"
         );
     }
 }

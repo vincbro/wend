@@ -1,5 +1,3 @@
-use unicode_width::UnicodeWidthStr;
-
 use super::{Glyph, RowMetadata, ScrollOffset, Slot, SlotPosition, Wrap};
 use crate::{
     buffer::Buffer,
@@ -32,8 +30,29 @@ impl Wrap {
             return;
         }
 
-        Builder::new(self, scroll_offset).lay_out(buffer);
+        Builder::new(self, scroll_offset, None).lay_out(buffer);
         self.check_invariants();
+    }
+
+    /// Lays `line` out `cols` wide on a one-row scratch grid until the row holding `byte`, and
+    /// returns that row's index within `line`.
+    pub(super) fn rebuild_to_byte(
+        &mut self,
+        buffer: &Buffer,
+        cols: u16,
+        line: usize,
+        byte: usize,
+    ) -> usize {
+        let area = Area::new(cols, 1);
+        let scroll_offset = ScrollOffset::new(line, usize::MAX);
+        self.resize(area, scroll_offset);
+        if area.is_empty() {
+            return 0;
+        }
+
+        Builder::new(self, scroll_offset, Some(byte)).lay_out(buffer);
+        self.check_invariants();
+        self.scroll_offset().row
     }
 }
 
@@ -45,6 +64,8 @@ struct Builder<'a> {
     wrap: &'a mut Wrap,
     /// Counts the rows of the first line still to skip.
     skip_rows: usize,
+    /// When set, stops skipping on the row that holds this byte so `scroll_offset().row` names it.
+    stop_at_byte: Option<usize>,
     row_cursor: usize,
     col_cursor: usize,
     line_cursor: usize,
@@ -53,10 +74,11 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    fn new(wrap: &'a mut Wrap, scroll_offset: ScrollOffset) -> Self {
+    fn new(wrap: &'a mut Wrap, scroll_offset: ScrollOffset, stop_at_byte: Option<usize>) -> Self {
         Self {
             wrap,
             skip_rows: scroll_offset.row,
+            stop_at_byte,
             row_cursor: 0,
             col_cursor: 0,
             line_cursor: scroll_offset.line,
@@ -108,6 +130,14 @@ impl<'a> Builder<'a> {
             return;
         }
 
+        // Stop skipping once the current row holds the target byte
+        if self
+            .stop_at_byte
+            .is_some_and(|byte| byte < self.byte_cursor)
+        {
+            self.skip_rows = 0;
+        }
+
         // A skipped row is laid out like any other so it wraps the same, the next row
         // writes over its slots
         if self.skip_rows > 0 {
@@ -147,9 +177,12 @@ impl<'a> Builder<'a> {
     fn write_grapheme(&mut self, grapheme: &str) {
         let width = self.wrap.area.width();
         let is_tab = grapheme == "\t";
+        // Compute what will actually be drawn first: a grapheme too long to store inline
+        // prints as U+FFFD (width 1) and must not claim tails for its original width
+        let shown = Grapheme::from_bytes_iter(grapheme.bytes());
         // A wide glyph that doesn't fit the rest of the row moves to the next one, the
         // terminal can't draw half of it. Unless it wouldn't fit there either.
-        let wide_tails = grapheme.width().saturating_sub(1);
+        let wide_tails = shown.width().saturating_sub(1);
         if !is_tab {
             let cols = wide_tails + 1;
             let fits_row = self.col_cursor + cols <= width;
@@ -167,12 +200,13 @@ impl<'a> Builder<'a> {
             self.col_cursor
         };
         let room = (width - start_col).max(1);
-        let shown = Grapheme::from_bytes_iter(grapheme.bytes());
         let glyph = if is_tab {
-            // Up to the next tab stop, a whole tab width when already on one
+            // Up to the next tab stop, a whole tab width when already on one; capped to what
+            // a glyph's u8 tail count can hold
             let tab_width = self.wrap.tab_width;
             let tails = tab_width - start_col % tab_width - 1;
-            self.glyph_at_cursor(grapheme, tails.min(room - 1), shown)
+            let max_tails = (room - 1).min(usize::from(u8::MAX));
+            self.glyph_at_cursor(grapheme, tails.min(max_tails), shown)
         } else if wide_tails < room {
             self.glyph_at_cursor(grapheme, wide_tails, shown)
         } else {

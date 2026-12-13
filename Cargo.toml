@@ -126,7 +126,7 @@ use_self = "warn" # `Self { .. }`, not the type's name, inside its impl
 # Dependencies optimized in dev builds: an editor is unusable at opt-level 0.
 opt-level = 2
 
-# What we ship: `cargo build --profile dist`. Kept out of `release` so
+# What we ship: `just dist`. Kept out of `release` so
 # contributors' --release builds stay quick.
 [profile.dist]
 inherits = "release"

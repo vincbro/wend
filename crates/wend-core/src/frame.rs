@@ -131,6 +131,11 @@ impl Frame {
     }
 
     fn index(&self, pos: CellPosition) -> usize {
+        assert!(
+            pos.col < self.area.cols && pos.row < self.area.rows,
+            "cell position must lie within the frame area ({pos:?} vs {:?})",
+            self.area
+        );
         usize::from(pos.col) + usize::from(pos.row) * self.area.width()
     }
 
@@ -354,5 +359,19 @@ mod tests {
             frame.iter().all(|(_, cell)| cell.style.selected.is_none()),
             "nothing from the old width shows up at another position"
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "within the frame area")]
+    fn get_panics_when_col_is_past_width() {
+        let frame = Frame::new(Area::new(4, 2), None);
+        let _ = frame.get(CellPosition::new(4, 0));
+    }
+
+    #[test]
+    #[should_panic(expected = "within the frame area")]
+    fn write_panics_when_col_is_past_width() {
+        let mut frame = Frame::new(Area::new(4, 2), None);
+        frame.write(CellPosition::new(4, 0), cell('x', Layer::BOTTOM));
     }
 }

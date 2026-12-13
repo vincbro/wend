@@ -1,5 +1,6 @@
 use std::ops;
 
+use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
@@ -10,6 +11,9 @@ use crate::{
     layout::{self, Canvas, Element},
     text_box::{Result, TextBox},
 };
+
+#[cfg(test)]
+mod fuzz;
 
 /// The columns of the box that aren't text: the border and a blank on each side.
 const PADDING: u16 = 4;
@@ -104,27 +108,32 @@ impl HoverBox {
             .rows(cols - PADDING, most.rows.saturating_sub(2))
             .saturating_add(2);
         // The place can be outside, when the bounds have no room at all
-        let below = (bounds.row + bounds.area.rows).saturating_sub(at.row + 1);
+        let bottom = u32::from(bounds.row.saturating_add(bounds.area.rows));
+        let below: u16 = bottom.saturating_sub(u32::from(at.row) + 1).saturating_as();
         let above = at.row.saturating_sub(bounds.row);
         let (row, rows) = if wanted <= below || below >= above {
-            (at.row + 1, wanted.min(below))
+            let rows = wanted.min(below);
+            if rows < 3 {
+                return;
+            }
+            (at.row + 1, rows)
         } else {
             let rows = wanted.min(above);
+            if rows < 3 {
+                return;
+            }
             (at.row - rows, rows)
         };
-        // Two borders and a line
-        if rows < 3 {
-            return;
-        }
-        let col = at.col.min(bounds.col + bounds.area.cols - cols);
+        let max_col = bounds.col.saturating_add(bounds.area.cols - cols);
+        let col = at.col.clamp(bounds.col, max_col);
         layout::draw_outline(
             Rect::new(col, row, Area::new(cols, rows)),
             self.outline,
             canvas,
         );
         let inside = Rect::new(
-            col + PADDING / 2,
-            row + 1,
+            col.saturating_add(PADDING / 2),
+            row.saturating_add(1),
             Area::new(cols - PADDING, rows - 2),
         );
         canvas.child(&mut self.text_box, inside);
@@ -142,6 +151,74 @@ impl HoverBox {
         assert!(
             self.text_box.mode() != Mode::Insert,
             "key_press and set_focused take the box out of insert mode"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Frame;
+
+    #[test]
+    fn render_at_u16_max_row_does_not_overflow() {
+        let config = Config::default();
+        let mut hover = HoverBox::new(&config, Target::TextBox).unwrap();
+        hover.set("hello", &[], Content::Border);
+        let area = Area::new(20, 10);
+        let mut frame = Frame::new(area, None);
+        let mut canvas = Canvas::root(&mut frame);
+
+        hover.render(
+            CellPosition::new(0, u16::MAX),
+            Rect::new(0, 0, area),
+            Area::new(20, 10),
+            &mut canvas,
+        );
+    }
+
+    #[test]
+    fn render_clamps_left_of_bounds() {
+        let config = Config::default();
+        let mut hover = HoverBox::new(&config, Target::TextBox).unwrap();
+        hover.set("hi", &[], Content::Border);
+        let area = Area::new(20, 10);
+        let mut frame = Frame::new(area, None);
+        let mut canvas = Canvas::root(&mut frame);
+
+        hover.render(
+            CellPosition::new(1, 2),
+            Rect::new(5, 0, Area::new(15, 10)),
+            Area::new(15, 10),
+            &mut canvas,
+        );
+
+        let left_of_bounds = (0..5).any(|col| {
+            frame
+                .get(CellPosition::new(col, 3))
+                .grapheme
+                .as_str_sanitize()
+                != " "
+        });
+        assert!(
+            !left_of_bounds,
+            "the hover box stays inside bounds even when `at.col` is to the left"
+        );
+    }
+
+    #[test]
+    fn render_at_u16_max_col_does_not_overflow() {
+        let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
+        hover.set("hello", &[], Content::Border);
+        let area = Area::new(20, 10);
+        let mut frame = Frame::new(area, None);
+        let mut canvas = Canvas::root(&mut frame);
+
+        hover.render(
+            CellPosition::new(u16::MAX, 2),
+            Rect::new(u16::MAX, 0, area),
+            area,
+            &mut canvas,
         );
     }
 }

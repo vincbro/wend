@@ -77,14 +77,25 @@ impl Editor {
     }
 
     pub(super) fn take_server_log(&mut self, key: &ServerKey, text: &str) {
-        self.server_logs.add(key, text);
+        let is_shown = self
+            .overlays
+            .servers_mut()
+            .is_some_and(|window| window.is_showing(key));
+        if !is_shown {
+            self.server_logs.add(key, text);
+            return;
+        }
+        let mut capped = String::new();
+        let count = self.server_logs.add_and_write(key, text, &mut capped);
+        if count == 0 {
+            return;
+        }
         let Some(window) = self.overlays.servers_mut() else {
             return;
         };
-        if window.append(key, text) {
-            let mut kept = String::new();
-            self.server_logs.write(key, &mut kept);
-            window.show_log(key.clone(), &kept);
+        if window.append(key, &capped, count) {
+            self.server_logs.write(key, &mut capped);
+            window.show_log(key.clone(), &capped);
         }
     }
 }

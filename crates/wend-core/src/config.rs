@@ -308,4 +308,22 @@ mod tests {
             "the editor's group is allowed, in a list too"
         );
     }
+
+    #[test]
+    fn read_only_overlay_cannot_rely_on_insert_mode_to_close() {
+        let config = "[keys.diagnostics.normal]\n\"<esc>\" = []\n[keys.diagnostics.insert]\nq = \"close_overlay\"\n";
+        assert!(
+            Config::parse(config).is_err(),
+            "diagnostics forces normal mode, so an insert-only close traps the user"
+        );
+    }
+
+    #[test]
+    fn find_prompt_requires_close_find_not_close_overlay() {
+        let config = "[keys.find.normal]\n\"<esc>\" = []\n\"<enter>\" = []\nq = \"close_overlay\"\n[keys.find.insert]\n\"<esc>\" = []\n\"<enter>\" = []\n";
+        assert!(
+            Config::parse(config).is_err(),
+            "find_key_press ignores close_overlay, so only close_find closes it"
+        );
+    }
 }

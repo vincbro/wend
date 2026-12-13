@@ -176,6 +176,8 @@ impl StatusBar {
     }
 
     fn update_server(&mut self, server: Option<(&str, &ServerState)>) {
+        // An empty name can't be shown with a mark, since the invariant pairs them
+        let server = server.filter(|(name, _)| !name.is_empty());
         let mark = server.map_or("", |(_, state)| servers::mark(state));
         let name = server.map_or("", |(name, _)| name);
         self.next_task.clear();
@@ -506,5 +508,15 @@ mod tests {
 
         assert!(drawn(&mut status_bar, 5, 0).iter().next().is_none());
         assert!(drawn(&mut status_bar, 0, 3).iter().next().is_none());
+    }
+
+    #[test]
+    fn empty_server_name_does_not_break_invariants() {
+        let mut status_bar = StatusBar::new();
+        let state = ServerState::Ready;
+        status_bar.update(&Facts {
+            server: Some(("", &state)),
+            ..facts("a.rs")
+        });
     }
 }

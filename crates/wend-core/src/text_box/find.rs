@@ -1,6 +1,10 @@
-use super::{ColumnPolicy, Direction, Selection, TextBox, input_box::InputBox, wrap::ScrollOffset};
+use std::mem;
+
+use super::{
+    ColumnPolicy, Direction, Result, Selection, TextBox, input_box::InputBox, wrap::ScrollOffset,
+};
 use crate::{
-    config::Target,
+    config::{Config, Target},
     frame::Rect,
     input::{
         action::{Action, FindAction, OverlayAction, OverlayKind},
@@ -34,6 +38,10 @@ pub(super) struct FindPrompt {
 impl FindPrompt {
     /// The most rows the prompt grows to.
     const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Pane::<InputBox>::BORDER;
+
+    pub(super) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.input.inner_mut().set_config(config)
+    }
 }
 
 impl TextBox {
@@ -77,20 +85,34 @@ impl TextBox {
                 close = true;
                 false
             }
-            _ => true,
+            Action::TextBox(_)
+            | Action::Editor(_)
+            | Action::Scratch(_)
+            | Action::Overlay(
+                OverlayAction::Test(_)
+                | OverlayAction::Command(_)
+                | OverlayAction::Search(_)
+                | OverlayAction::Diagnostics(_)
+                | OverlayAction::Servers(_)
+                | OverlayAction::Trust(_),
+            ) => true,
         });
-        let text = find.input.inner().to_text();
-        let changed = text != find.searched;
-        if changed {
-            find.searched.clone_from(&text);
-        }
+        let changed = find.input.inner().write_text(&mut find.searched);
         let origin = find.origin;
         // Before the search, which keeps its match clear of the prompt
         self.fit_find();
         if close {
             self.close_find();
         } else if changed {
-            self.find_from(&text, origin);
+            let searched = self
+                .find
+                .as_deref_mut()
+                .map(|find| mem::take(&mut find.searched))
+                .unwrap_or_default();
+            self.find_from(&searched, origin);
+            if let Some(find) = self.find.as_deref_mut() {
+                find.searched = searched;
+            }
         }
     }
 

@@ -28,6 +28,9 @@ struct Part {
     /// The text of the node the tree is of, moved along with the edits since.
     start: usize,
     end: usize,
+    /// The stretches the tree was parsed over, counted from `start`, so that edits before the
+    /// node leave them as they are.
+    ranges: Box<[ops::Range<usize>]>,
     /// Set when an edit touched the text of the tree, so it has to be parsed again.
     is_stale: bool,
 }
@@ -240,12 +243,13 @@ pub(super) struct OverlayParse<'a> {
 }
 
 impl OverlayParse<'_> {
-    /// Gives the node that starts at `start` and ends at `end` a part: the old one for it if it is
-    /// up to date, else a new tree. A node with no text of its own gets none.
+    /// Gives the node that starts at `start` and ends at `end` a part: the old one for it if no
+    /// edit touched it and it is over the same stretches, else a new tree. A node with no text of
+    /// its own gets none.
     ///
-    /// `fill_ranges` puts the ranges of the node into the buffer it is given, and only runs for
-    /// a tree that is parsed, as working them out can cost more than keeping a tree, and a
-    /// document has a node for every paragraph.
+    /// `fill_ranges` puts the ranges of the node into the buffer it is given. It runs for every
+    /// node, since an edit outside a node can change which of its bytes are its own: whether the
+    /// `>` that starts a line is a mark of a quote depends on the lines above.
     pub(super) fn add_part(
         &mut self,
         start: usize,
@@ -255,14 +259,22 @@ impl OverlayParse<'_> {
         // Parts that end before the node are of nodes that are gone
         while self.old.next_if(|part| part.end < start).is_some() {}
         let old = self.old.next_if(|part| part.start == start);
-        if let Some(part) = old.filter(|part| !part.is_stale && part.end == end) {
-            self.next.push(part);
-            return Ok(());
-        }
         fill_ranges(self.ranges);
         if self.ranges.is_empty() {
             return Ok(());
         }
+        let relative = self
+            .ranges
+            .iter()
+            .map(|range| range.start_byte - start..range.end_byte - start);
+        let kept = old.filter(|part| {
+            !part.is_stale && part.end == end && relative.clone().eq(part.ranges.iter().cloned())
+        });
+        if let Some(part) = kept {
+            self.next.push(part);
+            return Ok(());
+        }
+        let relative = relative.collect();
         self.parser.set_included_ranges(self.ranges)?;
         let rope = self.rope;
         // From nothing, and not from the tree the node had: a grammar that is parsed from an old
@@ -277,6 +289,7 @@ impl OverlayParse<'_> {
             tree,
             start,
             end,
+            ranges: relative,
             is_stale: false,
         });
         Ok(())

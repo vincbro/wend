@@ -20,7 +20,7 @@ impl Editor {
             self.show_picked_log();
             self.show_picked_diagnostic();
             if let Err(error) = result {
-                self.fail(&Error::Command(error));
+                self.fail(&Error::from(error));
             }
         } else {
             self.scratch.key_press(key, &mut self.requests);
@@ -72,10 +72,7 @@ impl Editor {
     /// target that asked.
     fn perform_owned(&mut self, action: &Action) -> Result<()> {
         match action {
-            Action::Editor(action) => {
-                self.perform_editor(action);
-                Ok(())
-            }
+            Action::Editor(action) => self.perform_editor(action),
             Action::Scratch(action) => self.perform_scratch(action),
             // Nothing asks the editor to run the others
             Action::TextBox(_) | Action::Overlay(_) => Ok(()),
@@ -131,7 +128,7 @@ impl Editor {
         self.overlays.open_trust(self.places.root());
     }
 
-    fn perform_editor(&mut self, action: &EditorAction) {
+    fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
         match action {
             EditorAction::Open(path) => self.outputs.push(Output::Read {
                 path: self.places.expand(path),
@@ -173,14 +170,24 @@ impl Editor {
                 let output = self.overlays.open_shell(command);
                 self.outputs.push(output);
             }
-            EditorAction::Quit => self.outputs.push(Output::Quit),
+            EditorAction::Quit => {
+                let unsaved = self.workspace.unsaved(&self.scratch);
+                if !unsaved.is_empty() {
+                    return Err(Error::Unsaved(unsaved));
+                }
+                self.outputs.push(Output::Quit);
+            }
+            EditorAction::ForceQuit => self.outputs.push(Output::Quit),
         }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
+
+    use toml_edit::de;
 
     use super::*;
     use crate::{
@@ -900,6 +907,216 @@ mod tests {
                 .drain_outputs()
                 .any(|output| matches!(output, Output::Trust { .. })),
             "the list was open and answered"
+        );
+    }
+
+    #[test]
+    fn quit_refuses_and_names_unsaved_shown_hidden_and_unnamed_files() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        // Dirty unnamed buffer
+        press(&mut editor, KeyCode::Char('i'));
+        press(&mut editor, KeyCode::Char('u'));
+        press(&mut editor, KeyCode::Esc);
+
+        // Open hidden file a.rs and dirty it
+        editor.apply(Input::File {
+            path: file_path("a.rs"),
+            name: Path::new("/a.rs").into(),
+            bytes: b"clean".as_slice().into(),
+            line: None,
+        });
+        press(&mut editor, KeyCode::Char('i'));
+        press(&mut editor, KeyCode::Char('x'));
+        press(&mut editor, KeyCode::Esc);
+
+        // Open shown file b.rs and dirty it
+        editor.apply(Input::File {
+            path: file_path("b.rs"),
+            name: Path::new("/b.rs").into(),
+            bytes: b"clean".as_slice().into(),
+            line: None,
+        });
+        press(&mut editor, KeyCode::Char('i'));
+        press(&mut editor, KeyCode::Char('y'));
+        press(&mut editor, KeyCode::Esc);
+        editor.drain_outputs().for_each(drop);
+
+        editor.perform(&Action::Editor(EditorAction::Quit));
+        let outputs: Vec<_> = editor.drain_outputs().collect();
+
+        assert!(
+            !outputs.iter().any(|output| matches!(output, Output::Quit)),
+            ":q must refuse to quit while files have unsaved changes"
+        );
+        let message = editor.message().expect("refusal shows an error message");
+        assert!(
+            message.contains("b.rs") && message.contains("a.rs") && message.contains("[scratch]"),
+            "refusal should name shown, hidden and unnamed unsaved files: {message}"
+        );
+
+        editor.perform(&Action::Editor(EditorAction::ForceQuit));
+        assert!(
+            editor
+                .drain_outputs()
+                .any(|output| matches!(output, Output::Quit)),
+            ":q! discards unsaved changes and quits"
+        );
+    }
+
+    #[test]
+    fn missing_file_keeps_an_already_open_clean_or_dirty_buffer() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        // Open clean file a.txt
+        editor.apply(Input::File {
+            path: file_path("a.txt"),
+            name: Path::new("/a.txt").into(),
+            bytes: b"hello".as_slice().into(),
+            line: None,
+        });
+        // Reopening when missing on disk must NOT empty it
+        editor.apply(Input::Missing {
+            path: file_path("a.txt"),
+            name: Path::new("/a.txt").into(),
+            line: None,
+        });
+        assert_eq!(
+            editor.scratch.buffer().rope().to_string(),
+            "hello",
+            "reopening a deleted clean file keeps its text"
+        );
+
+        // Make it dirty, then reopen when missing: keeps both edits and clean_rope
+        press(&mut editor, KeyCode::Char('i'));
+        press(&mut editor, KeyCode::Char('!'));
+        press(&mut editor, KeyCode::Esc);
+        editor.apply(Input::Missing {
+            path: file_path("a.txt"),
+            name: Path::new("/a.txt").into(),
+            line: None,
+        });
+        assert_eq!(editor.scratch.buffer().rope().to_string(), "!hello");
+        press(&mut editor, KeyCode::Char('u'));
+        assert_eq!(
+            editor.scratch.buffer().rope().to_string(),
+            "hello",
+            "reopening a deleted dirty file preserves clean_rope too"
+        );
+
+        // Opening a brand-new missing file opens an empty buffer
+        editor.apply(Input::Missing {
+            path: file_path("brand_new.txt"),
+            name: Path::new("/brand_new.txt").into(),
+            line: None,
+        });
+        assert_eq!(editor.scratch.buffer().rope().to_string(), "");
+    }
+
+    #[test]
+    fn failed_set_config_leaves_scratch_unchanged() {
+        use std::num::NonZeroUsize;
+
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: file_path("a.txt"),
+            name: Path::new("/a.txt").into(),
+            bytes: b"\ta".as_slice().into(),
+            line: None,
+        });
+        press(&mut editor, KeyCode::Char('l'));
+        let col_before = editor.scratch.cursor_position().unwrap().col;
+
+        let mut bad = Config::default();
+        bad.text.tab_width = NonZeroUsize::new(7).unwrap();
+        // Create a conflict in the command overlay key table so overlays.set_config fails
+        bad.keys.command.normal = de::from_str("g = \"quit\"\n\"g a\" = \"quit\"\n").unwrap();
+
+        assert!(
+            editor.try_set_config(&bad).is_err(),
+            "command conflict fails"
+        );
+        assert_eq!(
+            editor.scratch.cursor_position().unwrap().col,
+            col_before,
+            "failed set_config must not mutate scratch"
+        );
+    }
+
+    #[test]
+    fn find_key_conflict_is_rejected_by_set_config() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let mut bad = Config::default();
+        bad.keys.find.normal = de::from_str("z = \"quit\"\n\"z a\" = \"quit\"\n").unwrap();
+
+        assert!(
+            editor.try_set_config(&bad).is_err(),
+            "set_config must validate [keys.find] so opening `/` cannot fail silently later"
+        );
+    }
+
+    #[test]
+    fn set_config_updates_an_open_find_prompt() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: file_path("a.rs"),
+            name: Path::new("/a.rs").into(),
+            bytes: b"hello world".as_slice().into(),
+            line: None,
+        });
+        press(&mut editor, KeyCode::Char('/'));
+
+        // Rebind 'q' in find insert mode to close_find, then update config while find is open
+        let updated = Config::parse("[keys.find.insert]\nq = \"close_find\"\n").unwrap();
+        editor.try_set_config(&updated).unwrap();
+
+        // Still in find's insert mode: 'q' must close find rather than typing into the query
+        press(&mut editor, KeyCode::Char('q'));
+        press(&mut editor, KeyCode::Char('i'));
+        press(&mut editor, KeyCode::Char('Z'));
+        assert!(
+            editor.scratch.buffer().rope().to_string().starts_with('Z'),
+            "the open find prompt must receive the new config's keybindings and close on `q`"
+        );
+    }
+
+    #[test]
+    fn renaming_shown_file_closes_stale_diagnostics_overlay() {
+        use crate::diagnostics::{Diagnostic, Position, Severity, Unit};
+
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: file_path("a.rs"),
+            name: Path::new("/a.rs").into(),
+            bytes: b"fn main() {}\n".as_slice().into(),
+            line: None,
+        });
+        editor.apply(Input::Diagnostics {
+            path: file_path("a.rs"),
+            server: "ra".into(),
+            version: None,
+            unit: Unit::Utf8,
+            items: Box::from([Diagnostic {
+                start: Position { line: 0, column: 0 },
+                end: Position { line: 0, column: 2 },
+                severity: Severity::Error,
+                message: "boom".into(),
+                source: None,
+                code: None,
+            }]),
+        });
+        editor.perform(&Action::Editor(EditorAction::OpenFileDiagnostics));
+        assert!(
+            editor.overlays.diagnostics_mut().is_some(),
+            "diagnostics overlay is open"
+        );
+
+        editor.apply(Input::Renamed {
+            from: file_path("a.rs"),
+            to: file_path("b.rs"),
+        });
+
+        assert!(
+            editor.overlays.diagnostics_mut().is_none(),
+            "renaming the shown file must close the stale diagnostics overlay"
         );
     }
 }

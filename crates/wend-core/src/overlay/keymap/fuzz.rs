@@ -13,7 +13,16 @@ use crate::{
 proptest! {
     #[test]
     fn no_sequence_of_keys_breaks_the_invariants(
-        kind in prop_oneof![Just(OverlayKind::Test), Just(OverlayKind::Command), Just(OverlayKind::Search), Just(OverlayKind::Find), Just(OverlayKind::Shell), Just(OverlayKind::Trust)],
+        kind in prop_oneof![
+            Just(OverlayKind::Test),
+            Just(OverlayKind::Command),
+            Just(OverlayKind::Search),
+            Just(OverlayKind::Find),
+            Just(OverlayKind::Diagnostics),
+            Just(OverlayKind::Servers),
+            Just(OverlayKind::Shell),
+            Just(OverlayKind::Trust),
+        ],
         keys in collection::vec(key(), 0..60),
     ) {
         let tree = Config::default().keys.overlay_tree(kind).unwrap();

@@ -62,12 +62,12 @@ impl<Inner: Element> Element for Pane<Inner> {
 
 /// The characters a border is drawn with.
 pub(super) struct Lines {
-    top_left: char,
-    top_right: char,
-    bottom_left: char,
-    bottom_right: char,
+    pub(super) top_left: char,
+    pub(super) top_right: char,
+    pub(super) bottom_left: char,
+    pub(super) bottom_right: char,
     pub(super) horizontal: char,
-    vertical: char,
+    pub(super) vertical: char,
 }
 
 impl Lines {
@@ -101,8 +101,14 @@ impl Lines {
 pub(crate) fn draw_outline(rect: Rect, content: Content, canvas: &mut Canvas<'_>) {
     let lines = Lines::of(canvas.border());
     for row in 0..rect.area.rows {
+        let Some(cell_row) = rect.row.checked_add(row) else {
+            break;
+        };
         for col in 0..rect.area.cols {
-            let pos = CellPosition::new(rect.col + col, rect.row + row);
+            let Some(cell_col) = rect.col.checked_add(col) else {
+                break;
+            };
+            let pos = CellPosition::new(cell_col, cell_row);
             canvas.write(
                 pos,
                 cell(border_glyph(&lines, col, row, rect.area), content),

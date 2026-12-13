@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, result, str::FromStr};
+use std::{
+    collections::{BTreeMap, HashSet},
+    result,
+    str::FromStr,
+};
 
 use serde::Deserialize;
 
@@ -46,7 +50,7 @@ pub struct Build {
     /// Runs in the root of the checkout or the folder. None when the wasm is in it already.
     pub command: Option<Box<str>>,
     /// The compiled grammar, relative to the root.
-    pub wasm: Resolvable<String>,
+    pub wasm: Resolvable<Box<str>>,
     /// The parts of the highlights, joined in this order.
     pub highlights: Box<[Part]>,
     /// The query files of the injections, joined in this order, none for a grammar with no
@@ -57,23 +61,23 @@ pub struct Build {
 /// A git repository, which is fetched and built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Git {
-    pub url: Resolvable<String>,
+    pub url: Resolvable<Box<str>>,
     /// The commit, which makes a build the same everywhere.
-    pub revision: Resolvable<String>,
+    pub revision: Resolvable<Box<str>>,
     pub build: Build,
 }
 
 /// A folder on this machine, which is built.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
-    pub directory: Resolvable<String>,
+    pub directory: Resolvable<Box<str>>,
     pub build: Build,
 }
 
 /// Files that are already built, by exact path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Files {
-    pub wasm: Resolvable<String>,
+    pub wasm: Resolvable<Box<str>>,
     /// The parts of the highlights, joined in this order.
     pub highlights: Box<[Part]>,
     /// The query files of the injections, joined in this order.
@@ -103,11 +107,11 @@ enum Highlights {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawGit {
-    url: Resolvable<String>,
+    url: Resolvable<Box<str>>,
     #[serde(rename = "rev")]
-    revision: Resolvable<String>,
+    revision: Resolvable<Box<str>>,
     build: Box<str>,
-    wasm: Resolvable<String>,
+    wasm: Resolvable<Box<str>>,
     highlights: Highlights,
     #[serde(default)]
     injections: Option<Highlights>,
@@ -116,9 +120,9 @@ struct RawGit {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawSource {
-    directory: Resolvable<String>,
+    directory: Resolvable<Box<str>>,
     build: Box<str>,
-    wasm: Resolvable<String>,
+    wasm: Resolvable<Box<str>>,
     highlights: Highlights,
     #[serde(default)]
     injections: Option<Highlights>,
@@ -127,7 +131,7 @@ struct RawSource {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFiles {
-    wasm: Option<Resolvable<String>>,
+    wasm: Option<Resolvable<Box<str>>>,
     highlights: Option<Highlights>,
     #[serde(default)]
     injections: Option<Highlights>,
@@ -187,6 +191,7 @@ impl Grammars {
     /// Checks that each grammar a highlights entry names is there, and that no grammar is built
     /// from itself through the ones it names.
     fn check_references(&self) -> Result<()> {
+        let mut done = HashSet::new();
         for (name, grammar) in self.iter() {
             let missing = grammar
                 .references()
@@ -197,17 +202,25 @@ impl Grammars {
                     refers: refers.into(),
                 });
             }
-            self.check_no_loop(&mut vec![name])?;
+            self.check_no_loop(&mut vec![name], &mut done)?;
         }
         Ok(())
     }
 
     /// Follows the references of the last grammar of `path`, which is the way to it from where
-    /// the walk began, and fails when one leads back to a grammar on the way.
-    fn check_no_loop<'a>(&'a self, path: &mut Vec<&'a str>) -> Result<()> {
+    /// the walk began, and fails when one leads back to a grammar on the way. Grammars already
+    /// in `done` were proved acyclic on an earlier branch and are skipped.
+    fn check_no_loop<'a>(
+        &'a self,
+        path: &mut Vec<&'a str>,
+        done: &mut HashSet<&'a str>,
+    ) -> Result<()> {
         let Some(&last) = path.last() else {
             return Ok(());
         };
+        if done.contains(last) {
+            return Ok(());
+        }
         let Some(grammar) = self.get(last) else {
             return Ok(());
         };
@@ -215,11 +228,15 @@ impl Grammars {
             if path.contains(&refers) {
                 return Err(Error::GrammarRefLoop(refers.into()));
             }
+            if done.contains(refers) {
+                continue;
+            }
             path.push(refers);
-            let checked = self.check_no_loop(path);
+            let checked = self.check_no_loop(path, done);
             path.pop();
             checked?;
         }
+        done.insert(last);
         Ok(())
     }
 }
@@ -349,7 +366,7 @@ fn mode_name(mode: Mode) -> &'static str {
 fn build(
     name: &str,
     command: Box<str>,
-    wasm: Resolvable<String>,
+    wasm: Resolvable<Box<str>>,
     highlights: Highlights,
     injections: Option<Highlights>,
 ) -> Result<Build> {
@@ -408,6 +425,8 @@ fn part(name: &str, entry: Box<str>) -> Result<Part> {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
     use crate::config::Config;
 
@@ -444,7 +463,7 @@ mod tests {
             Some("tree-sitter build --wasm --output grammar.wasm"),
             "the build is written in the default config, not in the code"
         );
-        assert_eq!(git.build.wasm, Resolvable::Fixed("grammar.wasm".to_owned()));
+        assert_eq!(git.build.wasm, Resolvable::Fixed("grammar.wasm".into()));
         assert_eq!(&*git.build.highlights, [file("queries/highlights.scm")]);
     }
 
@@ -516,7 +535,7 @@ mod tests {
 
         let build = grammar.git.unwrap().build;
         assert_eq!(build.command.as_deref(), Some("make"));
-        assert_eq!(build.wasm, Resolvable::Fixed("x.wasm".to_owned()));
+        assert_eq!(build.wasm, Resolvable::Fixed("x.wasm".into()));
         assert_eq!(&*build.highlights, [file("h.scm")]);
     }
 
@@ -554,7 +573,7 @@ mod tests {
         ));
 
         let source = grammar.source.unwrap();
-        assert_eq!(source.directory, Resolvable::Fixed("~/x".to_owned()));
+        assert_eq!(source.directory, Resolvable::Fixed("~/x".into()));
         assert_eq!(source.build.command.as_deref(), Some("make"));
     }
 
@@ -685,7 +704,7 @@ mod tests {
         let config = parsed("[grammars.rust.git]\nrev = \"abc\"\nbuild = \"\"\n").unwrap();
 
         let git = config.grammars.get("rust").unwrap().git.as_ref().unwrap();
-        assert_eq!(git.revision, Resolvable::Fixed("abc".to_owned()));
+        assert_eq!(git.revision, Resolvable::Fixed("abc".into()));
         assert_eq!(
             git.build.command, None,
             "turned off, for a wasm in the repository"
@@ -745,6 +764,44 @@ mod tests {
         assert!(
             of("markdown_inline").is_empty(),
             "the inline grammar is no host"
+        );
+    }
+
+    #[test]
+    fn diamond_reference_graph_validates_in_linear_time() {
+        let mut toml = String::new();
+        for layer in 0..30 {
+            let next = layer + 1;
+            writeln!(
+                toml,
+                "[grammars.g{layer}.path]\nwasm = \"x.wasm\"\nhighlights = \
+                 [\"g{next}a:highlights\", \"g{next}b:highlights\"]"
+            )
+            .unwrap();
+            writeln!(
+                toml,
+                "[grammars.g{next}a.path]\nwasm = \"x.wasm\"\nhighlights = \"g{next}:highlights\""
+            )
+            .unwrap();
+            writeln!(
+                toml,
+                "[grammars.g{next}b.path]\nwasm = \"x.wasm\"\nhighlights = \"g{next}:highlights\""
+            )
+            .unwrap();
+        }
+        toml.push_str("[grammars.g30.path]\nwasm = \"x.wasm\"\nhighlights = \"h.scm\"\n");
+
+        assert!(parsed(&toml).is_ok(), "acyclic diamond DAG validates fast");
+
+        // Adding a back-edge still detects a cycle
+        let cyclic = toml.replace(
+            "[grammars.g30.path]\nwasm = \"x.wasm\"\nhighlights = \"h.scm\"\n",
+            "[grammars.g30.path]\nwasm = \"x.wasm\"\nhighlights = \"g0:highlights\"\n",
+        );
+        let error = parsed(&cyclic).unwrap_err();
+        assert!(
+            format!("{error:?}").contains("g0"),
+            "a cycle through a diamond DAG is still rejected: {error:?}"
         );
     }
 }

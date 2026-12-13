@@ -1,15 +1,14 @@
-use super::{Overlay, keymap::Keymap};
+use super::{Overlay, Result, keymap::Keymap};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        self,
         action::{Action, OverlayAction, OverlayKind},
         key::Key,
     },
     layout::{Canvas, Edge, Element, Fit, Layout, Pane, Size},
-    text_box::{Result, TextBox},
+    text_box::TextBox,
 };
 
 /// What the view in the left window shows.
@@ -50,7 +49,7 @@ impl TestOverlay {
 impl Overlay for TestOverlay {
     /// Runs what `key` is bound to: the actions of the overlay's own group, and the editor's
     /// added to `requests`, which this clears first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         requests.clear();
         for action in self.keymap.press(key) {
             match action {
@@ -76,7 +75,7 @@ impl Overlay for TestOverlay {
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.keymap = Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?);
         self.left.inner_mut().set_config(config)?;
-        self.right.inner_mut().set_config(config)
+        Ok(self.right.inner_mut().set_config(config)?)
     }
 
     /// Checks the rules of both windows. Debug builds only.

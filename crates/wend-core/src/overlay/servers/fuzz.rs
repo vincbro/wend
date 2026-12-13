@@ -61,7 +61,10 @@ proptest! {
                         overlay.show_log(key, &text);
                     }
                 }
-                Call::Append(text) => drop(overlay.append(&server(), &text)),
+                Call::Append(text) => {
+                    let lines = text.lines().count();
+                    let _ = overlay.append(&server(), &text, lines);
+                }
                 Call::Key(c) => {
                     let code = match c {
                         '\n' => KeyCode::Enter,

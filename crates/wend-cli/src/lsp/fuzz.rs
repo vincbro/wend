@@ -124,7 +124,7 @@ proptest! {
             for (path, document) in &manager.documents {
                 let allowed = manager.is_allowed(path, document);
                 let has_one = manager.servers.iter().any(|slot| {
-                    !slot.revoked && path.as_path().starts_with(&slot.root)
+                    !slot.is_revoked() && path.as_path().starts_with(&slot.root)
                 });
                 prop_assert!(!allowed || has_one, "{path:?} has no server");
             }
@@ -133,7 +133,7 @@ proptest! {
         let failed = manager
             .servers
             .iter()
-            .filter(|slot| slot.running.is_none() && !slot.revoked)
+            .filter(|slot| matches!(slot.state, SlotState::Failed))
             .count();
         let said = answers
             .try_iter()

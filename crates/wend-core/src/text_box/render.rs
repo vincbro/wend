@@ -39,6 +39,7 @@ impl Element for TextBox {
         let mut marks = Spans::new(self.marks.iter().cloned(), &mut self.open_marks);
         // The tails of a glyph are marked as it is
         let mut mark = None;
+        let mut tint = 0;
         for (pos, slot) in self.viewport.wrap().slots() {
             if row_on_line.0 != pos.row {
                 let on_line = self
@@ -60,7 +61,7 @@ impl Element for TextBox {
             match slot {
                 Slot::Glyph(glyph) => mark = marks.first_in_order_at(glyph.start()),
                 Slot::Tail(_) => {}
-                _ => mark = None,
+                Slot::Marker(_) | Slot::Blank => mark = None,
             }
             cell.style.diagnostic = mark;
             if self.limits.is_frozen() {
@@ -76,10 +77,7 @@ impl Element for TextBox {
                 cell.style.content = Content::Text(highlight);
             }
             if let Slot::Glyph(glyph) = slot
-                && let Some(&(_, content)) = self
-                    .tints
-                    .iter()
-                    .find(|(bytes, _)| bytes.contains(&glyph.start()))
+                && let Some(content) = tint_at(&self.tints, &mut tint, glyph.start())
             {
                 cell.style.content = content;
             }
@@ -135,7 +133,7 @@ impl TextBox {
                     },
                     ..blank
                 },
-                _ => blank,
+                Slot::Blank | Slot::Glyph(_) | Slot::Tail(_) => blank,
             };
         };
 
@@ -146,7 +144,7 @@ impl TextBox {
                 let offset = wrap.slot_index(pos) - head_index;
                 (Grapheme::blank(), offset < glyph.grapheme().width())
             }
-            _ => (glyph.grapheme(), false),
+            Slot::Glyph(_) | Slot::Marker(_) | Slot::Blank => (glyph.grapheme(), false),
         };
 
         Cell {
@@ -162,5 +160,55 @@ impl TextBox {
             covered,
             ..Cell::default()
         }
+    }
+}
+
+/// Returns the tint covering `byte` in sorted, disjoint `tints`, advancing `cursor` in place.
+fn tint_at(
+    tints: &[(ops::Range<usize>, Content)],
+    cursor: &mut usize,
+    byte: usize,
+) -> Option<Content> {
+    while tints
+        .get(*cursor)
+        .is_some_and(|(bytes, _)| bytes.end <= byte)
+    {
+        *cursor += 1;
+    }
+    let (bytes, content) = tints.get(*cursor)?;
+    bytes.contains(&byte).then_some(*content)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tint_at_sweeps_sorted_disjoint_ranges_including_gaps_and_empty_ranges() {
+        let tints = [
+            (0..2, Content::Border),
+            (4..4, Content::Marker),
+            (4..6, Content::Plain),
+            (6..8, Content::Border),
+        ];
+        let mut cursor = 0;
+        let got: Vec<_> = (0..10)
+            .map(|byte| tint_at(&tints, &mut cursor, byte))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                Some(Content::Border),
+                Some(Content::Border),
+                None,
+                None,
+                Some(Content::Plain),
+                Some(Content::Plain),
+                Some(Content::Border),
+                Some(Content::Border),
+                None,
+                None,
+            ]
+        );
     }
 }

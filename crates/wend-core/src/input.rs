@@ -73,6 +73,13 @@ pub enum Input {
         bytes: Box<[u8]>,
         line: Option<usize>,
     },
+    /// The file at `path` does not exist on disk. Opening a new path starts an empty buffer;
+    /// reopening a path that is already open keeps its existing text.
+    Missing {
+        path: FilePath,
+        name: Box<Path>,
+        line: Option<usize>,
+    },
     /// The text of `Output::Save` is written. `path` is where it went, and the rest is what
     /// its `SaveTarget` says to carry back.
     Saved {

@@ -4,7 +4,7 @@ use crop::Rope;
 
 use crate::{
     FilePath,
-    buffer::{self, Buffer, Changes},
+    buffer::{self, Buffer, Change},
     syntax::Grammar,
 };
 
@@ -33,6 +33,10 @@ impl Document {
         self.file.as_ref().map(|file| &file.path)
     }
 
+    pub(super) fn name(&self) -> Option<&Path> {
+        self.file.as_ref().map(|file| &*file.name)
+    }
+
     /// Gives the document another file, or its first.
     pub(super) fn set_file(&mut self, file: Named) {
         self.file = Some(file);
@@ -52,9 +56,10 @@ impl Document {
         self.buffer.update(bytes)
     }
 
-    /// What happened to the text since this was last called, see `Buffer::take_changes`.
-    pub(super) fn take_changes(&mut self) -> Changes {
-        self.buffer.take_changes()
+    /// Replaces the contents of `out` with pending changes, reusing allocations, see
+    /// `Buffer::drain_changes`.
+    pub(super) fn drain_changes<'a>(&mut self, out: &'a mut Vec<Change>) -> Option<&'a [Change]> {
+        self.buffer.drain_changes(out)
     }
 
     /// Gives the buffer `grammar`, see `Buffer::attach`.

@@ -1,17 +1,20 @@
-use super::Overlay;
+use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        self, Mode,
+        Mode,
         action::{Action, OverlayKind},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size},
     output::{Output, SHELL_OUTPUT_LIMIT},
-    text_box::{Result, TextBox},
+    text_box::TextBox,
 };
+
+#[cfg(test)]
+mod fuzz;
 
 /// A read-only box of what a command prints, over the middle of the editor, filled as the
 /// frontend sends it.
@@ -58,6 +61,7 @@ impl ShellOverlay {
         self.clear();
         self.id += 1;
         self.running = true;
+        self.check_invariants();
         Output::Shell {
             id: self.id,
             command: command.into(),
@@ -74,12 +78,15 @@ impl ShellOverlay {
         let kept = floor_boundary(text, room);
         self.output.append(&text[..kept]);
         self.printed += kept;
-        if kept < text.len() || self.printed >= SHELL_OUTPUT_LIMIT {
+        let stop = if kept < text.len() || self.printed >= SHELL_OUTPUT_LIMIT {
             self.end_line("[output cut]");
             self.running = false;
-            return Some(Output::ShellStop { id });
-        }
-        None
+            Some(Output::ShellStop { id })
+        } else {
+            None
+        };
+        self.check_invariants();
+        stop
     }
 
     /// Says command `id` ended, with a last line when it didn't end well.
@@ -93,6 +100,7 @@ impl ShellOverlay {
             Some(code) => self.end_line(&format!("[exited with status {code}]")),
             None => self.end_line("[stopped by a signal]"),
         }
+        self.check_invariants();
     }
 
     /// The command `id` could not be started, so there is nothing to show.
@@ -102,6 +110,7 @@ impl ShellOverlay {
             self.running = false;
             self.clear();
         }
+        self.check_invariants();
         waiting
     }
 
@@ -111,6 +120,7 @@ impl ShellOverlay {
         let output = self.running.then_some(Output::ShellStop { id: self.id });
         self.running = false;
         self.clear();
+        self.check_invariants();
         output
     }
 
@@ -146,18 +156,19 @@ fn floor_boundary(text: &str, limit: usize) -> usize {
 impl Overlay for ShellOverlay {
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         self.output.key_press(key, requests);
         // The text is the command's, so there is nothing to type
         if self.output.mode() == Mode::Insert {
             self.output.set_mode(Mode::Normal);
         }
+        self.check_invariants();
         Ok(())
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.output.set_config(config)
+        Ok(self.output.set_config(config)?)
     }
 
     /// The command of a closed window is stopped, since nobody reads what it prints.
@@ -167,6 +178,9 @@ impl Overlay for ShellOverlay {
 
     /// Checks the rules of the box. Debug builds only.
     fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
         let output = &self.output;
         output.check_invariants();
         assert!(

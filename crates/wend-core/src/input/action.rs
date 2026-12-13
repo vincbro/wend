@@ -184,6 +184,7 @@ mod tests {
             Action::TextBox(TextBoxAction::Find),
             Action::Editor(EditorAction::CloseOverlay),
             Action::Editor(EditorAction::Quit),
+            Action::Editor(EditorAction::ForceQuit),
         ];
         for mode in [Mode::Normal, Mode::Select, Mode::Insert] {
             actions.push(Action::TextBox(TextBoxAction::Mode(mode)));
@@ -381,5 +382,13 @@ mod tests {
     #[test]
     fn a_typed_character_has_no_name() {
         assert_eq!(Action::TextBox(TextBoxAction::Insert('x')).name(), None);
+    }
+
+    #[test]
+    fn open_at_rejects_empty_path() {
+        assert!(
+            Action::parse(Scope::Editor, "open_at :12").is_err(),
+            "open_at must require a non-empty path before the colon"
+        );
     }
 }

@@ -128,7 +128,7 @@ impl Layout {
                 let size = Size::Fixed(element.rows(placed.area.cols, placed.area.rows));
                 Self::Dock { edge, size }.place(free, bounds)
             }
-            _ => (placed, left_over),
+            Self::Fit(_) | Self::Float(_) | Self::Dock { .. } => (placed, left_over),
         }
     }
 

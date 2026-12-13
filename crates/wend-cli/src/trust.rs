@@ -3,10 +3,15 @@
 
 use std::{
     ffi::OsStr,
-    fs, io,
+    fs::{self, File},
+    io::{self, Write},
     os::unix::ffi::OsStrExt,
     path::{Component, Path},
+    process,
+    sync::atomic::{AtomicU64, Ordering},
 };
+
+static STAGED_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
 mod fuzz;
@@ -88,9 +93,14 @@ impl Trust {
         if let Some(directory) = file.parent() {
             fs::create_dir_all(directory)?;
         }
-        // Written whole beside it and moved over, so a save that stops partway leaves the old list
-        let new = file.with_extension("new");
-        fs::write(&new, bytes)?;
+        // Written whole to a PID-scoped temp file beside it, synced, and renamed over so
+        // concurrent saves don't race and a mid-write crash leaves the old list intact
+        let n = STAGED_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let new = file.with_extension(format!("new.{}.{n}", process::id()));
+        let mut staged = File::create(&new)?;
+        staged.write_all(&bytes)?;
+        staged.sync_all()?;
+        drop(staged);
         fs::rename(new, file)
     }
 }

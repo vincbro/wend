@@ -116,15 +116,38 @@ impl Drop for Lsp {
     }
 }
 
+/// What a server slot is doing.
+enum SlotState {
+    /// Started and running in a trusted root.
+    Running(Box<(Process, Session)>),
+    /// Failed to start or exited; not started again for this root.
+    Failed,
+    /// Killed because its root stopped being trusted; a fresh slot is made if trusted again.
+    Revoked,
+}
+
 /// A server that was started for a root.
 struct Slot {
     name: Box<str>,
     root: Box<Path>,
-    /// None once it failed or ended. It isn't started again.
-    running: Option<(Process, Session)>,
-    /// Whether it was killed because its root stopped being trusted. Another is started for
-    /// the root when it is trusted again.
-    revoked: bool,
+    state: SlotState,
+}
+
+impl Slot {
+    fn running_mut(&mut self) -> Option<(&mut Process, &mut Session)> {
+        match &mut self.state {
+            SlotState::Running(running) => Some((&mut running.0, &mut running.1)),
+            SlotState::Failed | SlotState::Revoked => None,
+        }
+    }
+
+    fn is_running(&self) -> bool {
+        matches!(self.state, SlotState::Running(..))
+    }
+
+    fn is_revoked(&self) -> bool {
+        matches!(self.state, SlotState::Revoked)
+    }
 }
 
 /// Owns the servers, on its thread.
@@ -168,6 +191,7 @@ impl Manager {
         // A copy shares the tables, and leaves `self` free to start the server
         let languages = self.languages.clone();
         let Some((name, server)) = languages.server_of(&document.language) else {
+            self.unsaid.remove(path);
             return;
         };
         let root = location::root(path.as_path(), &server.roots);
@@ -183,26 +207,25 @@ impl Manager {
         }
         let known = self.slot_of(name, root);
         let index = known.unwrap_or_else(|| {
-            let running = match self.start(self.servers.len(), name, server, root) {
-                Ok(running) => {
-                    self.tell(name, root, running.1.state());
-                    Some(running)
+            let state = match self.start(self.servers.len(), name, server, root) {
+                Ok((process, session)) => {
+                    self.tell(name, root, session.state());
+                    SlotState::Running(Box::new((process, session)))
                 }
                 Err(reason) => {
                     let reason = reason.into();
                     self.tell(name, root, ServerState::Failed { reason });
-                    None
+                    SlotState::Failed
                 }
             };
             self.servers.push(Slot {
                 name: name.into(),
                 root: root.into(),
-                running,
-                revoked: false,
+                state,
             });
             self.servers.len() - 1
         });
-        if let Some((process, session)) = &mut self.servers[index].running {
+        if let Some((process, session)) = self.servers[index].running_mut() {
             let mut out = Vec::new();
             let uri = location::uri(path.as_path());
             session.sync(uri.clone(), document, &mut out);
@@ -218,16 +241,15 @@ impl Manager {
     fn saved(&mut self, path: FilePath) {
         let uri = location::uri(path.as_path());
         let mut is_said = false;
-        for (process, session) in self
-            .servers
-            .iter_mut()
-            .filter_map(|slot| slot.running.as_mut())
-        {
+        for (process, session) in self.servers.iter_mut().filter_map(Slot::running_mut) {
             let mut out = Vec::new();
             is_said |= session.saved(&uri, &mut out);
             send(process, out);
         }
-        if !is_said && !self.documents.contains_key(&path) {
+        if !is_said
+            && (self.documents.contains_key(&path)
+                || self.languages.path_may_have_server(path.as_path()))
+        {
             self.unsaid.insert(path);
         }
         self.check_invariants();
@@ -237,16 +259,13 @@ impl Manager {
     fn slot_of(&self, name: &str, root: &Path) -> Option<usize> {
         self.servers
             .iter()
-            .position(|slot| !slot.revoked && &*slot.name == name && *slot.root == *root)
+            .position(|slot| !slot.is_revoked() && &*slot.name == name && *slot.root == *root)
     }
 
     fn close(&mut self, path: &FilePath) {
         self.documents.remove(path);
-        for (process, session) in self
-            .servers
-            .iter_mut()
-            .filter_map(|slot| slot.running.as_mut())
-        {
+        self.unsaid.remove(path);
+        for (process, session) in self.servers.iter_mut().filter_map(Slot::running_mut) {
             let mut out = Vec::new();
             session.close(&location::uri(path.as_path()), &mut out);
             send(process, out);
@@ -269,8 +288,8 @@ impl Manager {
         }
         let mut revoked = Vec::new();
         for slot in &mut self.servers {
-            if !self.trust.covers(&slot.root) && slot.running.take().is_some() {
-                slot.revoked = true;
+            if !self.trust.covers(&slot.root) && slot.is_running() {
+                slot.state = SlotState::Revoked;
                 revoked.push((slot.name.clone(), slot.root.clone()));
             }
         }
@@ -334,9 +353,10 @@ impl Manager {
             return self.send_log(server, text);
         }
         let slot = &mut self.servers[server];
-        let Some((process, session)) = &mut slot.running else {
+        let SlotState::Running(running) = &mut slot.state else {
             return;
         };
+        let (process, session) = &mut **running;
         let mut out = Vec::new();
         let said = match heard {
             Heard::Message(message) => session
@@ -358,7 +378,7 @@ impl Manager {
                 state
             }
             Err(reason) => {
-                slot.running = None;
+                slot.state = SlotState::Failed;
                 ServerState::Failed {
                     reason: reason.into(),
                 }
@@ -380,11 +400,7 @@ impl Manager {
 
     /// Asks every server to end, and kills the ones that haven't after a short wait.
     fn stop(mut self, waiting: &mpsc::Receiver<Message>) {
-        for (process, session) in self
-            .servers
-            .iter_mut()
-            .filter_map(|slot| slot.running.as_mut())
-        {
+        for (process, session) in self.servers.iter_mut().filter_map(Slot::running_mut) {
             let mut out = Vec::new();
             session.shutdown(&mut out);
             send(process, out);
@@ -404,7 +420,7 @@ impl Manager {
     fn is_any_running(&mut self) -> bool {
         self.servers
             .iter_mut()
-            .filter_map(|slot| slot.running.as_mut())
+            .filter_map(Slot::running_mut)
             .any(|(process, _)| !process.has_exited())
     }
 
@@ -414,12 +430,12 @@ impl Manager {
         }
         for (index, slot) in self.servers.iter().enumerate() {
             assert!(
-                slot.running.is_none() || self.trust.covers(&slot.root),
+                !slot.is_running() || self.trust.covers(&slot.root),
                 "a server only runs in a trusted root"
             );
             assert!(
-                slot.revoked
-                    || !self.servers[..index].iter().any(|other| !other.revoked
+                slot.is_revoked()
+                    || !self.servers[..index].iter().any(|other| !other.is_revoked()
                         && other.name == slot.name
                         && other.root == slot.root),
                 "one server is started for a name and a root"
@@ -429,9 +445,8 @@ impl Manager {
                 root: slot.root.clone(),
             };
             assert!(
-                slot.revoked
-                    || self.told.get(&key).map(ServerState::is_running)
-                        == Some(slot.running.is_some()),
+                slot.is_revoked()
+                    || self.told.get(&key).map(ServerState::is_running) == Some(slot.is_running()),
                 "the editor was last told whether the server runs"
             );
         }
@@ -508,7 +523,7 @@ mod tests {
     fn start(script: &str) -> (Lsp, mpsc::Receiver<Input>) {
         let config = format!(
             "[servers.fake]\ncommand = \"sh\"\nargs = [\"-c\", '''{script}''']\n\
-             [languages.x]\nservers = [\"fake\"]\n"
+             [languages.x]\nendings = [\".x\"]\nservers = [\"fake\"]\n"
         );
         let grammars = Config::parse(&config).unwrap().grammars;
         let languages = Languages::new(&config, grammars, None).unwrap();

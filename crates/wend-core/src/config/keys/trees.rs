@@ -50,6 +50,25 @@ impl Keys {
         })
     }
 
+    /// Validates that key trees can be built for every target without conflicts.
+    pub fn check_all_trees(&self) -> Result<()> {
+        for target in [
+            Target::TextBox,
+            Target::Scratch,
+            Target::Overlay(OverlayKind::Test),
+            Target::Overlay(OverlayKind::Command),
+            Target::Overlay(OverlayKind::Search),
+            Target::Overlay(OverlayKind::Find),
+            Target::Overlay(OverlayKind::Diagnostics),
+            Target::Overlay(OverlayKind::Servers),
+            Target::Overlay(OverlayKind::Shell),
+            Target::Overlay(OverlayKind::Trust),
+        ] {
+            self.trees(target)?;
+        }
+        Ok(())
+    }
+
     /// Builds the key tree of the normal mode of `overlay`, which is all of the keys of an
     /// overlay that has no modes of its own.
     pub fn overlay_tree(&self, overlay: OverlayKind) -> Result<KeyTree> {
@@ -110,26 +129,47 @@ fn build_tree(mode: &'static str, bindings: &Bindings, leader: Key) -> Result<Ke
     Ok(tree)
 }
 
-/// Whether `action` closes the overlay that has the keys, or the prompt of a text box.
-fn closes_overlay(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::Editor(EditorAction::CloseOverlay)
-            | Action::Overlay(OverlayAction::Find(FindAction::Close))
-    )
+/// Whether `action` closes the overlay `kind`.
+fn closes_overlay(kind: OverlayKind, action: &Action) -> bool {
+    match kind {
+        OverlayKind::Find => matches!(
+            action,
+            Action::Overlay(OverlayAction::Find(FindAction::Close))
+        ),
+        OverlayKind::Test
+        | OverlayKind::Command
+        | OverlayKind::Search
+        | OverlayKind::Diagnostics
+        | OverlayKind::Servers
+        | OverlayKind::Shell
+        | OverlayKind::Trust => matches!(action, Action::Editor(EditorAction::CloseOverlay)),
+    }
 }
 
 impl Keys {
-    /// Fails when nothing in the merged keys of `kind` closes it, since they would then trap the
-    /// user.
+    /// Fails when nothing in the reachable modes of `kind` closes it, since they would then trap
+    /// the user.
     pub(super) fn check_way_out(&self, name: &'static str, kind: OverlayKind) -> Result<()> {
         // Also finds a collision in the merged keys
         self.trees(Target::Overlay(kind))?;
-        let closes = self.merged(Target::Overlay(kind)).iter().any(|bindings| {
+        let [normal, select, insert] = self.merged(Target::Overlay(kind));
+        // Read-only overlays force normal mode and TestOverlay only uses normal mode, so a
+        // binding only in an unreachable mode would still trap the user
+        let reachable: &[&Bindings] = match kind {
+            OverlayKind::Test => &[&normal],
+            OverlayKind::Diagnostics
+            | OverlayKind::Servers
+            | OverlayKind::Shell
+            | OverlayKind::Trust => &[&normal, &select],
+            OverlayKind::Command | OverlayKind::Search | OverlayKind::Find => {
+                &[&normal, &select, &insert]
+            }
+        };
+        let closes = reachable.iter().any(|bindings| {
             bindings
                 .values()
                 .flat_map(|actions| &actions.0)
-                .any(closes_overlay)
+                .any(|action| closes_overlay(kind, action))
         });
         if closes {
             Ok(())

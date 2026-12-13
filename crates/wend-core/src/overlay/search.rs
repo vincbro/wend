@@ -2,23 +2,37 @@ use std::path::Path;
 
 use crop::Rope;
 
-use super::Overlay;
+use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        self, Mode,
+        Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Pane, Size, divider},
     output::Output,
-    text_box::{Result, TextBox, input_box::InputBox},
+    text_box::{TextBox, input_box::InputBox},
 };
+
+#[cfg(test)]
+mod fuzz;
 
 /// What stands before the query.
 const PROMPT: &str = "> ";
+
+/// Where the latest search stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    /// Waiting for the frontend's results for `latest`.
+    Waiting,
+    /// The user picked before the results arrived; pick as soon as they do.
+    Picking,
+    /// `results` holds the answer to `latest`.
+    Ready,
+}
 
 /// An input box to type a query in, with a read-only box of what the frontend found for it under
 /// it, over the middle of the editor.
@@ -33,8 +47,7 @@ const PROMPT: &str = "> ";
 /// Both boxes answer to `[keys.search.<mode>]`.
 ///
 /// After every public call the results are read-only and not in insert mode, since the focus goes
-/// to the query when they are, and a pick waits only while the answer to the newest search is
-/// missing. `check_invariants` checks them.
+/// to the query when they are. `check_invariants` checks them.
 #[derive(Debug)]
 pub(crate) struct SearchOverlay {
     /// What the search looks for.
@@ -45,11 +58,8 @@ pub(crate) struct SearchOverlay {
     asked: Rope,
     /// The number of the newest search, which the answer to it carries.
     latest: u64,
-    /// Whether `results` holds the answer to the newest search.
-    answered: bool,
-    /// Whether the user picked before the answer to the newest search came, which is then picked
-    /// from as soon as it does.
-    picking: bool,
+    /// Whether `results` holds the answer to `latest` or a pick is waiting on it.
+    answer: Answer,
     /// The search to ask the frontend for, until the editor takes it.
     ask: Option<Output>,
 }
@@ -69,8 +79,7 @@ impl SearchOverlay {
             results,
             asked: Rope::new(),
             latest: 0,
-            answered: false,
-            picking: false,
+            answer: Answer::Waiting,
             ask: None,
         })
     }
@@ -88,6 +97,7 @@ impl SearchOverlay {
         self.results.set_mode(Mode::Normal);
         self.query.set_mode(Mode::Insert);
         self.ask();
+        self.check_invariants();
     }
 
     /// Forgets the query and the results, once a search has been picked from or is of another
@@ -97,15 +107,13 @@ impl SearchOverlay {
         drop(self.results.open_buffer(Buffer::new()));
         self.latest += 1;
         self.asked = Rope::new();
-        self.answered = false;
-        self.picking = false;
+        self.answer = Answer::Waiting;
     }
 
     /// Asks the frontend to search for what the query says now.
     fn ask(&mut self) {
         self.latest += 1;
-        self.answered = false;
-        self.picking = false;
+        self.answer = Answer::Waiting;
         self.asked = self.query.text_box().buffer().rope().clone();
         self.ask = Some(Output::Search {
             id: self.latest,
@@ -127,25 +135,27 @@ impl SearchOverlay {
             self.results
                 .open_buffer(Buffer::from(text.trim_end_matches('\n'))),
         );
-        self.answered = true;
-        if self.picking {
-            self.picking = false;
+        let was_picking = self.answer == Answer::Picking;
+        self.answer = Answer::Ready;
+        if was_picking {
             self.pick(requests);
         }
+        self.check_invariants();
     }
 
     /// The search `id` failed, so nothing it was asked for is waited for.
     pub(crate) fn failed(&mut self, id: u64) {
-        if id == self.latest {
-            self.picking = false;
+        if id == self.latest && self.answer == Answer::Picking {
+            self.answer = Answer::Waiting;
         }
+        self.check_invariants();
     }
 
     /// Opens the file on the line the results' cursor is on and closes the search, or waits for
     /// the results when they are not the answer to the newest query.
     fn pick(&mut self, requests: &mut Vec<Action>) {
-        if !self.answered {
-            self.picking = true;
+        if self.answer != Answer::Ready {
+            self.answer = Answer::Picking;
             return;
         }
         let line = self.results.head_line_text();
@@ -181,7 +191,7 @@ fn text_result(line: &str) -> EditorAction {
 impl Overlay for SearchOverlay {
     /// Feeds `key` to the box that has the focus and runs what it asked for: picking is dealt
     /// with here, and the editor's requests are left in `requests`, which this clears first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         if self.query.has_focus() {
             self.query.key_press(key, requests);
         } else {
@@ -200,13 +210,14 @@ impl Overlay for SearchOverlay {
         if self.query.text_box().buffer().rope() != &self.asked {
             self.ask();
         }
+        self.check_invariants();
         Ok(())
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.query.set_config(config)?;
-        self.results.set_config(config)
+        Ok(self.results.set_config(config)?)
     }
 
     /// The search to ask the frontend for, if there is one.
@@ -216,6 +227,9 @@ impl Overlay for SearchOverlay {
 
     /// Checks the rules of both boxes. Debug builds only.
     fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
         self.query.check_invariants();
         let results = &self.results;
         results.check_invariants();
@@ -226,10 +240,6 @@ impl Overlay for SearchOverlay {
         assert!(
             results.mode() != Mode::Insert,
             "key_press hands the focus to the query when the results go to insert mode"
-        );
-        assert!(
-            !self.picking || !self.answered,
-            "a pick waits for the answer, and is made as soon as it is there"
         );
     }
 }

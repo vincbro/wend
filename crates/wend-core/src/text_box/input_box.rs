@@ -10,6 +10,9 @@ use crate::{
     text_box::{Result, TextBox},
 };
 
+#[cfg(test)]
+mod fuzz;
+
 /// A one-line text box after a prompt, which is what the command line and the search type in. It
 /// starts in insert mode and answers to the keys of `target`.
 ///
@@ -51,6 +54,7 @@ impl InputBox {
 
     pub(crate) fn set_mode(&mut self, mode: Mode) {
         self.text_box.set_mode(mode);
+        self.check_invariants();
     }
 
     pub(crate) fn has_focus(&self) -> bool {
@@ -59,13 +63,16 @@ impl InputBox {
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.text_box.set_config(config)
+        let result = self.text_box.set_config(config);
+        self.check_invariants();
+        result
     }
 
     /// Throws away what is typed, and gives the box the keys again as it has when it is new.
     pub(crate) fn clear(&mut self) {
         drop(self.text_box.open_buffer(Buffer::new()));
         self.text_box.set_mode(Mode::Insert);
+        self.check_invariants();
     }
 
     /// A copy of what is typed.
@@ -73,9 +80,24 @@ impl InputBox {
         self.text_box().buffer().rope().to_string()
     }
 
+    /// Replaces the contents of `out` with what is typed when it differs, reusing its memory, and
+    /// returns whether it changed.
+    pub(crate) fn write_text(&self, out: &mut String) -> bool {
+        let rope = self.text_box().buffer().rope();
+        if *rope == out.as_str() {
+            return false;
+        }
+        out.clear();
+        for chunk in rope.chunks() {
+            out.push_str(chunk);
+        }
+        true
+    }
+
     /// Feeds `key` to the text box, see `TextBox::key_press`.
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
         self.text_box.key_press(key, requests);
+        self.check_invariants();
     }
 
     /// Checks the rules of the text box. Debug builds only.

@@ -5,7 +5,9 @@ use std::{collections::BTreeMap, ops::Range};
 
 use crop::Rope;
 
-use crate::{FilePath, buffer::Changes};
+#[cfg(test)]
+use crate::buffer::Changes;
+use crate::{FilePath, buffer::Change};
 
 #[cfg(test)]
 mod fuzz;
@@ -154,12 +156,12 @@ impl Ranges {
         *self = Self::Placed(placed);
     }
 
-    /// Moves what is placed along with `changes`.
-    fn follow(&mut self, changes: &Changes) {
+    /// Moves what is placed along with `edits`, or marks it lost when `edits` is `None`.
+    fn follow_edits(&mut self, edits: Option<&[Change]>) {
         let Self::Placed(ranges) = self else {
             return;
         };
-        let Changes::Edits(edits) = changes else {
+        let Some(edits) = edits else {
             *self = Self::Lost;
             return;
         };
@@ -309,9 +311,21 @@ impl Store {
 
     /// Takes in that the open document of `path` now holds `rope`, which `changes` led to. What
     /// was placed moves with them, and what was only sent is placed.
+    #[cfg(test)]
     pub(crate) fn follow(&mut self, path: &FilePath, rope: &Rope, changes: &Changes) {
+        let edits = match changes {
+            Changes::Edits(edits) => Some(&**edits),
+            Changes::Replaced => None,
+        };
+        self.follow_edits(path, rope, edits);
+    }
+
+    /// Takes in that the open document of `path` now holds `rope`, which `edits` led to (`None`
+    /// when the text was replaced). What was placed moves with them, and what was only sent is
+    /// placed.
+    pub(crate) fn follow_edits(&mut self, path: &FilePath, rope: &Rope, edits: Option<&[Change]>) {
         for report in self.files.get_mut(path).into_iter().flatten() {
-            report.ranges.follow(changes);
+            report.ranges.follow_edits(edits);
             report.ranges.place(rope);
             self.revision += 1;
         }

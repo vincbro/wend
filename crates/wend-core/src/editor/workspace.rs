@@ -10,14 +10,13 @@ use crop::Rope;
 use super::{Error, Result};
 use crate::{
     FilePath,
-    buffer::Buffer,
+    buffer::{Buffer, Change},
     config::{LanguageSettings, Languages},
     diagnostics::Store,
     input::GrammarFiles,
     output::Output,
     scratch::Scratch,
-    syntax::{self, Grammar, LanguageTag, Loader, OverlaySource},
-    text_box,
+    syntax::{Grammar, LanguageTag, Loader, OverlaySource},
 };
 
 mod document;
@@ -55,6 +54,11 @@ pub(super) struct Workspace {
     unavailable_grammars: HashSet<LanguageTag>,
     /// What each file was last sent as, with `Output::Document`.
     sent: HashMap<FilePath, Sent>,
+    /// Reusable buffer for draining edits during `sync` without per-keystroke allocations.
+    edits: Vec<Change>,
+    /// Reusable buffers for `settle_injections` so frames without injections allocate nothing.
+    waiting_names: String,
+    waiting_ends: Vec<usize>,
 }
 
 /// What a document was when `Output::Document` last told the frontend of it.
@@ -84,6 +88,9 @@ impl Workspace {
             requested_grammars: HashSet::new(),
             unavailable_grammars: HashSet::new(),
             sent: HashMap::new(),
+            edits: Vec::new(),
+            waiting_names: String::new(),
+            waiting_ends: Vec::new(),
         }
     }
 
@@ -112,6 +119,37 @@ impl Workspace {
         let hidden_file = self.shown.replace(file);
         self.documents.push(Document::new(hidden_file, hidden));
         Ok(())
+    }
+
+    /// Shows `file` when nothing exists at its path on disk. An already-open document at that
+    /// path keeps its text (both clean and dirty); a brand-new path opens an empty buffer.
+    pub(super) fn show_missing(&mut self, scratch: &mut Scratch, file: Named) {
+        if self.shown_path() == Some(&file.path) {
+            self.shown = Some(file);
+            return;
+        }
+        let buffer = match self.hidden_index(&file.path) {
+            Some(index) => self.documents.swap_remove(index).into_parts().1,
+            None => Buffer::new(),
+        };
+        let hidden = scratch.open_buffer(buffer);
+        let hidden_file = self.shown.replace(file);
+        self.documents.push(Document::new(hidden_file, hidden));
+    }
+
+    /// The names of every document with unsaved edits, shown first, then hidden. None stands for
+    /// an unnamed buffer.
+    pub(super) fn unsaved(&self, scratch: &Scratch) -> Box<[Option<Box<Path>>]> {
+        let mut unsaved = Vec::new();
+        if scratch.buffer().is_dirty() {
+            unsaved.push(self.shown_name().map(Box::from));
+        }
+        for document in &self.documents {
+            if document.buffer().is_dirty() {
+                unsaved.push(document.name().map(Box::from));
+            }
+        }
+        unsaved.into()
     }
 
     /// Where the document of `path` is among the ones that aren't shown.
@@ -226,8 +264,8 @@ impl Workspace {
             };
             if note_sent(&mut self.sent, &file.path, &now) {
                 let rope = buffer.rope().clone();
-                let changes = scratch.take_changes();
-                diagnostics.follow(&file.path, &rope, &changes);
+                let edits = scratch.drain_changes(&mut self.edits);
+                diagnostics.follow_edits(&file.path, &rope, edits);
                 outputs.push(Output::Document {
                     path: file.path.clone(),
                     language: now.language,
@@ -248,8 +286,8 @@ impl Workspace {
                 continue;
             }
             let rope = document.buffer().rope().clone();
-            let changes = document.take_changes();
-            diagnostics.follow(&path, &rope, &changes);
+            let edits = document.drain_changes(&mut self.edits);
+            diagnostics.follow_edits(&path, &rope, edits);
             outputs.push(Output::Document {
                 path,
                 language: now.language,
@@ -274,7 +312,7 @@ impl Workspace {
         &mut self,
         scratch: &mut Scratch,
         languages: &Languages,
-    ) -> text_box::Result<Vec<LanguageTag>> {
+    ) -> Result<Vec<LanguageTag>> {
         let mut wanted = vec![];
         // The text of a language can name another, so what is settled is parsed and looked at
         // again, but not forever
@@ -291,10 +329,13 @@ impl Workspace {
 
     /// Brings the syntax of the shown buffer up to date with its text, and puts the buffer back
     /// to plain text if that fails.
-    fn parse_shown(&mut self, scratch: &mut Scratch) -> text_box::Result<()> {
-        scratch.reparse(&mut self.loader).inspect_err(|_| {
-            scratch.set_language(None);
-        })
+    fn parse_shown(&mut self, scratch: &mut Scratch) -> Result<()> {
+        scratch
+            .reparse(&mut self.loader)
+            .inspect_err(|_| {
+                scratch.set_language(None);
+            })
+            .map_err(Into::into)
     }
 
     /// Says what each language that the shown text names and nothing has told about means, and
@@ -306,19 +347,30 @@ impl Workspace {
         languages: &Languages,
         wanted: &mut Vec<LanguageTag>,
     ) -> bool {
-        let names: Vec<Box<str>> = scratch.waiting_injections().map(Box::from).collect();
+        self.waiting_names.clear();
+        self.waiting_ends.clear();
+        for name in scratch.waiting_injections() {
+            self.waiting_names.push_str(name);
+            self.waiting_ends.push(self.waiting_names.len());
+        }
+        if self.waiting_ends.is_empty() {
+            return false;
+        }
         let mut settled = false;
-        for name in names {
+        let mut start = 0;
+        for &end in &self.waiting_ends {
+            let name = &self.waiting_names[start..end];
+            start = end;
             let tag = languages
-                .by_name(&name)
+                .by_name(name)
                 .filter(|tag| !self.unavailable_grammars.contains(tag));
             let Some(tag) = tag else {
-                scratch.resolve_injection(&name, None);
+                scratch.resolve_injection(name, None);
                 settled = true;
                 continue;
             };
             if let Some(grammar) = self.loader.grammar(tag) {
-                scratch.resolve_injection(&name, Some(grammar));
+                scratch.resolve_injection(name, Some(grammar));
                 settled = true;
             } else if self.requested_grammars.insert(tag.clone()) {
                 wanted.push(tag.clone());
@@ -328,18 +380,23 @@ impl Workspace {
     }
 
     /// Takes in the grammar of `tag` that the frontend answered for, which text in another file
-    /// is written in. None means there is none, and the names of the language stay plain text.
+    /// is written in. None or a grammar that fails to load leaves the names of the language as
+    /// plain text.
     pub(super) fn load_grammar(
         &mut self,
         tag: LanguageTag,
         grammar: Option<GrammarFiles>,
-    ) -> syntax::Result<()> {
+    ) -> Result<()> {
         self.requested_grammars.remove(&tag);
         let Some(files) = grammar else {
             self.unavailable_grammars.insert(tag);
             return Ok(());
         };
-        self.load(tag, &files).map(drop)
+        let result = self.load(tag.clone(), &files).map(drop);
+        if result.is_err() {
+            self.unavailable_grammars.insert(tag);
+        }
+        result
     }
 
     /// Sets the language of the shown buffer, and gives it the grammar and the widths of the
@@ -375,14 +432,22 @@ impl Workspace {
         tag: LanguageTag,
         grammar: Option<GrammarFiles>,
         settings: LanguageSettings,
-    ) -> syntax::Result<()> {
+    ) -> Result<()> {
         self.requested_languages.remove(&tag);
+        self.requested_grammars.remove(&tag);
         self.settings.insert(tag.clone(), settings);
         self.apply_settings(scratch);
         let Some(files) = grammar else {
+            self.unavailable_grammars.insert(tag);
             return Ok(());
         };
-        let grammar = self.load(tag, &files)?;
+        let grammar = match self.load(tag.clone(), &files) {
+            Ok(grammar) => grammar,
+            Err(error) => {
+                self.unavailable_grammars.insert(tag);
+                return Err(error);
+            }
+        };
         scratch.attach(&grammar);
         for document in &mut self.documents {
             document.attach(&grammar);
@@ -391,7 +456,7 @@ impl Workspace {
     }
 
     /// Loads the grammar of `tag` with its overlays from `files`.
-    fn load(&mut self, tag: LanguageTag, files: &GrammarFiles) -> syntax::Result<Arc<Grammar>> {
+    fn load(&mut self, tag: LanguageTag, files: &GrammarFiles) -> Result<Arc<Grammar>> {
         let overlays: Vec<_> = files
             .overlays
             .iter()
@@ -402,13 +467,13 @@ impl Workspace {
                 on: &overlay.on,
             })
             .collect();
-        self.loader.load(
+        Ok(self.loader.load(
             tag,
             &files.wasm,
             &files.highlights,
             &files.injections,
             &overlays,
-        )
+        )?)
     }
 
     /// The file the scratch shows, none for a buffer that never had one.
@@ -479,8 +544,8 @@ impl Workspace {
         assert!(
             self.requested_grammars
                 .is_disjoint(&self.unavailable_grammars),
-            "a grammar is asked for only until the frontend answers, and load_grammar moves it from \
-             the asked-for to the unavailable when the answer is none"
+            "a grammar is asked for only until the frontend answers, and loading moves it from \
+             the asked-for to the unavailable when the answer is none or fails to load"
         );
     }
 }

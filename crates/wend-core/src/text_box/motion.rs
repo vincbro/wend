@@ -35,7 +35,12 @@ impl TextBox {
         self.ensure_cursor_visible();
         let moved = match motion {
             Motion::Page(direction) => self.page(direction).map(Selection::point),
-            _ => self.motion(motion),
+            Motion::Horizontal(_)
+            | Motion::Vertical(_)
+            | Motion::Word(_)
+            | Motion::Line(_)
+            | Motion::File(_)
+            | Motion::Match(_) => self.motion(motion),
         };
         let Some(moved) = moved else {
             return;
@@ -48,7 +53,11 @@ impl TextBox {
         };
         let policy = match motion {
             Motion::Vertical(_) | Motion::Page(_) => ColumnPolicy::Keep,
-            _ => ColumnPolicy::Sync,
+            Motion::Horizontal(_)
+            | Motion::Word(_)
+            | Motion::Line(_)
+            | Motion::File(_)
+            | Motion::Match(_) => ColumnPolicy::Sync,
         };
         if matches!(motion, Motion::Match(_)) {
             self.show_match(selection);

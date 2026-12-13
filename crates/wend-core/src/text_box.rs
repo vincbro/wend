@@ -1,13 +1,13 @@
 use std::{mem, num::NonZeroUsize, ops, sync::Arc};
 
 use crate::{
-    buffer::{Buffer, Changes},
+    buffer::{Buffer, Change, Changes},
     config::{Config, Target},
     diagnostics::Severity,
     frame::{CellPosition, Content, Rect},
     input::{
         Mode,
-        action::{Action, TextBoxAction},
+        action::{Action, OverlayKind, TextBoxAction},
         key::Key,
     },
     number,
@@ -178,10 +178,12 @@ impl TextBox {
         self.is_dirty = true;
         if self.annotations.is_focused() {
             self.hover_key_press(key, requests);
+            self.check_invariants();
             return;
         }
         if self.find.is_some() {
             self.find_key_press(key, requests);
+            self.check_invariants();
             return;
         }
         // The keymap stays borrowed while it is read, so the actions are copied out first, so
@@ -198,6 +200,7 @@ impl TextBox {
             }
         }
         self.keymap.give_back(pressed);
+        self.check_invariants();
     }
 
     /// Inserts the character `key` types, nothing for a key that types none.
@@ -234,6 +237,7 @@ impl TextBox {
             TextBoxAction::OpenLineAbove => self.new_line_above(),
             TextBoxAction::Revert => self.revert(),
         }
+        self.check_invariants();
     }
 
     #[must_use]
@@ -257,6 +261,12 @@ impl TextBox {
     /// What happened to the text since this was last called, see `Buffer::take_changes`.
     pub fn take_changes(&mut self) -> Changes {
         self.buffer.take_changes()
+    }
+
+    /// Replaces the contents of `out` with pending changes, reusing allocations, see
+    /// `Buffer::drain_changes`.
+    pub(crate) fn drain_changes<'a>(&mut self, out: &'a mut Vec<Change>) -> Option<&'a [Change]> {
+        self.buffer.drain_changes(out)
     }
 
     /// Sets the language of the shown buffer, see `Buffer::set_language`. It leaves the text
@@ -299,6 +309,7 @@ impl TextBox {
     /// the owner puts in with `open_buffer` and `update` is not refused either.
     pub fn set_read_only(&mut self, read_only: bool) {
         self.limits.set_read_only(read_only, self.buffer.rope());
+        self.check_invariants();
     }
 
     #[must_use]
@@ -336,13 +347,15 @@ impl TextBox {
     /// Takes in the file's new contents. The selection keeps its bytes as far as the new
     /// text reaches, the same way a revert does.
     pub fn update(&mut self, bytes: &[u8]) -> Result<()> {
-        self.buffer.update(bytes)?;
-        self.clip_to_line_limit();
-        self.owner_changed_text();
-        self.viewport.mark_dirty();
-        self.set_selection(self.selection, ColumnPolicy::Sync);
+        let result = self.buffer.update(bytes);
+        if result.is_ok() {
+            self.clip_to_line_limit();
+            self.owner_changed_text();
+            self.viewport.mark_dirty();
+            self.set_selection(self.selection, ColumnPolicy::Sync);
+        }
         self.check_invariants();
-        Ok(())
+        Ok(result?)
     }
 
     /// Collapses the selection onto its head, so only the cursor is left.
@@ -446,8 +459,10 @@ impl TextBox {
     /// Returns where a slot of the wrap ends up in the frame.
     fn cell_position(rect: Rect, pos: SlotPosition) -> CellPosition {
         CellPosition::new(
-            rect.col + number::exact::<usize, u16>(pos.col),
-            rect.row + number::exact::<usize, u16>(pos.row),
+            rect.col
+                .saturating_add(number::exact::<usize, u16>(pos.col)),
+            rect.row
+                .saturating_add(number::exact::<usize, u16>(pos.row)),
         )
     }
 
@@ -475,7 +490,19 @@ impl TextBox {
     /// Follows the scroll, text and line number settings and the keys of `config` from the
     /// next frame on. A config that fails leaves the text box as it was.
     pub fn set_config(&mut self, config: &Config) -> Result<()> {
+        let result = self.try_set_config(config);
+        self.check_invariants();
+        result
+    }
+
+    fn try_set_config(&mut self, config: &Config) -> Result<()> {
+        if self.find.is_some() {
+            config.keys.trees(Target::Overlay(OverlayKind::Find))?;
+        }
         self.keymap.set_keys(&config.keys)?;
+        if let Some(find) = self.find.as_deref_mut() {
+            find.set_config(config)?;
+        }
         self.config.clone_from(config);
         self.viewport
             .set_config(config.scroll.margin, config.text.tab_width);
@@ -483,7 +510,6 @@ impl TextBox {
         // What of the annotations is shown is the config's to say
         self.annotations.forget_hover();
         self.show_annotations();
-        self.check_invariants();
         Ok(())
     }
 
@@ -554,6 +580,7 @@ impl TextBox {
         self.desired_col = 0;
         self.rebuild_at(ScrollOffset::default());
         self.set_selection(Selection::point(0), ColumnPolicy::Sync);
+        self.check_invariants();
         new_buffer
     }
 
@@ -570,6 +597,14 @@ impl TextBox {
             self.marks.is_sorted_by_key(|(range, _)| range.start)
                 && self.marks.iter().all(|(range, _)| !range.is_empty()),
             "set_annotations sorts them and widens the empty ones"
+        );
+        assert!(
+            self.tints.iter().all(|(range, _)| range.start <= range.end)
+                && self
+                    .tints
+                    .windows(2)
+                    .all(|pair| pair[0].0.end <= pair[1].0.start),
+            "tints are in order and disjoint"
         );
         assert!(
             !self.limits.is_frozen() || self.find.is_none(),

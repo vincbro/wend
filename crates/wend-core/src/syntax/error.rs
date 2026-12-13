@@ -33,7 +33,7 @@ pub enum Error {
     /// happens if one of them is wrong.
     #[error("the parser has no wasm store")]
     MissingWasmStore,
-    #[error("the highlights query is not valid utf-8")]
+    #[error("the query is not valid utf-8")]
     InvalidUtf8(#[from] str::Utf8Error),
     /// `Parser::parse_with_options` gave no tree. With a language set and no progress
     /// callback that shouldn't happen, but a grammar trapping inside wasm could cause it.

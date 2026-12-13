@@ -3,6 +3,7 @@
 use std::num::NonZeroUsize;
 
 use proptest::{collection, prelude::*};
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Direction, Motion, Selection, TextBox, annotations::AnnotationList};
 use crate::{
@@ -37,19 +38,6 @@ enum Call {
 }
 
 impl Call {
-    /// Whether the call is the owner's, which a read-only box doesn't refuse.
-    fn is_owners(&self) -> bool {
-        matches!(
-            self,
-            Self::Update(_)
-                | Self::OpenBuffer(_)
-                | Self::Mark(_)
-                | Self::Query(..)
-                | Self::Freeze(_)
-                | Self::Grow(_)
-        )
-    }
-
     fn run(self, view: &mut TextBox) {
         match self {
             Self::Perform(action) => view.perform(action),
@@ -201,6 +189,191 @@ fn call() -> impl Strategy<Value = Call> {
     ]
 }
 
+/// Naive plain-`String` model of a `TextBox`'s text (TODO 19.3). Independently predicts the
+/// exact resulting text after every edit, revert, update, open, line-limit, read-only, and
+/// frozen transition, without sharing any rope or wrap logic with `TextBox`.
+struct Model {
+    text: String,
+    clean: String,
+    dirty: bool,
+    line_limit: Option<usize>,
+    read_only: bool,
+    frozen: bool,
+}
+
+impl Model {
+    fn new(initial: &str, line_limit: Option<usize>, read_only: bool) -> Self {
+        let mut model = Self {
+            text: String::new(),
+            clean: String::new(),
+            dirty: false,
+            line_limit,
+            read_only,
+            frozen: false,
+        };
+        model.open_buffer(initial);
+        model
+    }
+
+    fn open_buffer(&mut self, text: &str) {
+        self.clean = text.to_owned();
+        self.text = clip_lines(text, self.line_limit);
+        self.dirty = self.text != self.clean;
+    }
+
+    fn update(&mut self, text: &str) {
+        self.clean = text.to_owned();
+        if !self.dirty {
+            self.text = clip_lines(text, self.line_limit);
+            self.dirty = self.text != self.clean;
+        }
+    }
+
+    fn apply(&mut self, call: &Call, before_selection: Selection) {
+        match call {
+            Call::OpenBuffer(text) => self.open_buffer(text),
+            Call::Update(text) => self.update(text),
+            Call::Freeze(frozen) => self.frozen = *frozen,
+            Call::Perform(action) if !self.frozen && !self.read_only => {
+                self.perform(*action, before_selection);
+            }
+            Call::Perform(_)
+            | Call::Resize(_)
+            | Call::CursorPosition
+            | Call::Mark(_)
+            | Call::FocusHover
+            | Call::Query(..)
+            | Call::Grow(_) => {}
+        }
+    }
+
+    fn perform(&mut self, action: TextBoxAction, selection: Selection) {
+        match action {
+            TextBoxAction::Insert(c) => {
+                let mut buf = [0; 4];
+                let inserted = c.encode_utf8(&mut buf);
+                let at = selection.start();
+                self.replace_within_limit(at, at, inserted);
+            }
+            TextBoxAction::Delete => {
+                let to = selection.start();
+                if to > 0 {
+                    let from = prev_grapheme_start(&self.text, to);
+                    self.replace_within_limit(from, to, "");
+                }
+            }
+            TextBoxAction::DeleteSelection => {
+                let from = selection.start();
+                let to = next_grapheme_end(&self.text, selection.end());
+                if from < to {
+                    self.replace_within_limit(from, to, "");
+                }
+            }
+            TextBoxAction::OpenLine => {
+                let end = line_end(&self.text, selection.head());
+                self.replace_within_limit(end, end, "\n");
+            }
+            TextBoxAction::OpenLineAbove => {
+                let start = line_start(&self.text, selection.head());
+                self.replace_within_limit(start, start, "\n");
+            }
+            TextBoxAction::Revert => {
+                let clean = self.clean.clone();
+                self.text = clip_lines(&clean, self.line_limit);
+                self.dirty = self.text != self.clean;
+            }
+            TextBoxAction::Motion(_)
+            | TextBoxAction::Mode(_)
+            | TextBoxAction::CollapseSelection
+            | TextBoxAction::CollapseStart
+            | TextBoxAction::CollapseEnd
+            | TextBoxAction::InsertTyped
+            | TextBoxAction::Find
+            | TextBoxAction::SelectRow => {}
+        }
+    }
+
+    fn replace_within_limit(&mut self, start: usize, end: usize, text: &str) {
+        let kept = fit_to_limit(&self.text, start, end, text, self.line_limit);
+        if start == end && kept.is_empty() {
+            return;
+        }
+        self.text.replace_range(start..end, kept);
+        // Buffer::edit marks dirty without O(N) comparison against clean_rope
+        self.dirty = true;
+    }
+}
+
+fn line_count(text: &str) -> usize {
+    text.bytes().filter(|&byte| byte == b'\n').count() + 1
+}
+
+fn clip_lines(text: &str, limit: Option<usize>) -> String {
+    let Some(limit) = limit else {
+        return text.to_owned();
+    };
+    let Some((at, _)) = text.match_indices('\n').nth(limit - 1) else {
+        return text.to_owned();
+    };
+    let cut = &text[..at];
+    cut.strip_suffix('\r').unwrap_or(cut).to_owned()
+}
+
+fn fit_to_limit<'a>(
+    current: &str,
+    start: usize,
+    end: usize,
+    inserted: &'a str,
+    limit: Option<usize>,
+) -> &'a str {
+    let Some(limit) = limit else {
+        return inserted;
+    };
+    let removed = current[start..end]
+        .bytes()
+        .filter(|&byte| byte == b'\n')
+        .count();
+    let kept = line_count(current).saturating_sub(removed).max(1);
+    let room = limit.saturating_sub(kept);
+    let Some((at, _)) = inserted.match_indices('\n').nth(room) else {
+        return inserted;
+    };
+    let cut = &inserted[..at];
+    cut.strip_suffix('\r').unwrap_or(cut)
+}
+
+fn prev_grapheme_start(text: &str, byte: usize) -> usize {
+    text[..byte]
+        .grapheme_indices(true)
+        .next_back()
+        .map_or(0, |(at, _)| at)
+}
+
+fn next_grapheme_end(text: &str, byte: usize) -> usize {
+    if byte >= text.len() {
+        return text.len();
+    }
+    text[byte..]
+        .grapheme_indices(true)
+        .next()
+        .map_or(text.len(), |(_, grapheme)| byte + grapheme.len())
+}
+
+fn line_start(text: &str, byte: usize) -> usize {
+    text[..byte].rfind('\n').map_or(0, |at| at + 1)
+}
+
+fn line_end(text: &str, byte: usize) -> usize {
+    let after = text[byte..]
+        .find('\n')
+        .map_or(text.len(), |offset| byte + offset);
+    if after > 0 && text.as_bytes()[after - 1] == b'\r' {
+        after - 1
+    } else {
+        after
+    }
+}
+
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
@@ -218,17 +391,60 @@ proptest! {
         view.set_read_only(read_only);
         view.check_invariants();
 
-        // What only the owner changes, when the box is read-only
-        let mut owned = view.buffer().rope().to_string();
+        let mut model = Model::new(&initial, line_limit, read_only);
+        prop_assert_eq!(&view.buffer().rope().to_string(), &model.text);
         for call in calls {
-            let by_owner = call.is_owners();
+            let before = view.selection();
+            model.apply(&call, before);
             call.run(&mut view);
             view.check_invariants();
-            if read_only && !by_owner {
-                prop_assert_eq!(&view.buffer().rope().to_string(), &owned);
-            } else {
-                owned = view.buffer().rope().to_string();
-            }
+            prop_assert_eq!(
+                &view.buffer().rope().to_string(),
+                &model.text,
+                "text box diverged from naive String model"
+            );
         }
     }
+}
+
+#[test]
+fn migrated_view_fuzz_regressions_hold() {
+    // Saved shrink 1 from proptest-regressions/view/fuzz.txt
+    let mut view = TextBox::new(
+        Rect::new(0, 0, Area::new(0, 0)),
+        &Config::default(),
+        Target::TextBox,
+    )
+    .unwrap();
+    view.resize(Rect::new(0, 0, Area::new(1, 1)));
+    view.check_invariants();
+
+    // Saved shrink 2 from proptest-regressions/view/fuzz.txt
+    let mut view = TextBox::new(
+        Rect::new(0, 0, Area::new(0, 0)),
+        &Config::default(),
+        Target::TextBox,
+    )
+    .unwrap();
+    view.open_buffer(Buffer::from(
+        "éa line long enough to wrap around a narrow view, more than oncee\u{301}👨\u{200d}👩\u{200d}👧\na line long enough to wrap around a narrow view, more than once\r\n",
+    ));
+    view.resize(Rect::new(0, 0, Area::new(71, 1)));
+    view.perform(TextBoxAction::SelectRow);
+    view.perform(TextBoxAction::Motion(Motion::Word(Direction::Backward)));
+    view.check_invariants();
+
+    // Saved shrink 3 from proptest-regressions/view/fuzz.txt
+    let mut view = TextBox::new(
+        Rect::new(0, 0, Area::new(0, 0)),
+        &Config::default(),
+        Target::TextBox,
+    )
+    .unwrap();
+    view.open_buffer(Buffer::from("a\n\n\na\na漢"));
+    view.perform(TextBoxAction::Insert('¡'));
+    view.perform(TextBoxAction::Insert('\u{3fffe}'));
+    view.resize(Rect::new(0, 0, Area::new(1, 11)));
+    view.perform(TextBoxAction::Motion(Motion::Page(Direction::Forward)));
+    view.check_invariants();
 }

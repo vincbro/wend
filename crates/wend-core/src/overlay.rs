@@ -1,22 +1,22 @@
 use std::{ops::Range, path::Path};
 
 use crate::{
-    config::{Config, Target},
+    config::Config,
     frame::Rect,
     input::{
-        self,
-        action::{Action, OverlayAction, OverlayKind, SearchKind},
+        action::{Action, OverlayAction, SearchKind},
         key::Key,
     },
     layout::{Canvas, Element, Layout, Pane},
     output::Output,
-    text_box::Result,
 };
 
 mod command_line;
 pub(crate) use command_line::CommandLine;
 mod diagnostics;
 pub(crate) use diagnostics::{DiagnosticsOverlay, Entry};
+mod error;
+pub(crate) use error::{Error, Result};
 mod keymap;
 mod search;
 pub(crate) use search::SearchOverlay;
@@ -34,7 +34,7 @@ pub(crate) use trust::TrustOverlay;
 pub(crate) trait Overlay: Element {
     /// Feeds `key` to the overlay and leaves what it asks of the editor in `requests`, which
     /// this clears first. Fails when it ran something that doesn't exist.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()>;
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()>;
 
     /// Follows `config` from now on.
     fn set_config(&mut self, config: &Config) -> Result<()>;
@@ -242,7 +242,7 @@ impl Overlays {
     /// overlay doesn't bind is dropped, so it never reaches the editor under it.
     ///
     /// Fails when the overlay ran something that doesn't exist, for the editor to say so.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         match self.active_mut() {
             Some(overlay) => overlay.key_press(key, requests),
             None => Ok(()),
@@ -285,17 +285,7 @@ impl Overlays {
     /// Follows `config` from now on. A config that fails leaves the overlays as they were.
     pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
         // Every key tree is made before any overlay changes, so one that fails changes none
-        for kind in [
-            OverlayKind::Test,
-            OverlayKind::Command,
-            OverlayKind::Search,
-            OverlayKind::Diagnostics,
-            OverlayKind::Servers,
-            OverlayKind::Shell,
-            OverlayKind::Trust,
-        ] {
-            config.keys.trees(Target::Overlay(kind))?;
-        }
+        config.keys.check_all_trees()?;
         for overlay in self.all_mut() {
             overlay.set_config(config)?;
         }

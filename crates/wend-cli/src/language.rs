@@ -11,7 +11,6 @@ use std::{
     fs, io, iter,
     num::NonZeroUsize,
     path::{Path, PathBuf},
-    str::FromStr,
     sync::{Arc, mpsc},
     thread,
 };
@@ -19,12 +18,15 @@ use std::{
 use anyhow::Context;
 use serde::{Deserialize, de::IntoDeserializer};
 use wend_core::{
-    config::{self, Grammar, Grammars, LanguageSettings, Mode, Resolvable, Server, Servers},
+    config::{self, Grammar, Grammars, LanguageSettings, Resolvable, Server, Servers},
     input::{Failure, GrammarFiles, Input, Message, OverlayFiles},
     syntax::LanguageTag,
 };
 
-use crate::resolve::resolve;
+use crate::{
+    config as cli_config, grammar,
+    resolve::{self, Parse},
+};
 
 /// A grammar that parses parts of the text of a language, such as the inline parts of Markdown.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -48,7 +50,7 @@ struct Entry {
     #[serde(default)]
     names: Box<[Box<str>]>,
     /// The grammar it is highlighted with, the language's own name when there is none.
-    grammar: Option<Resolvable<String>>,
+    grammar: Option<Resolvable<Box<str>>>,
     /// The grammars that parse parts of its text, which go over the colors of its own.
     #[serde(default)]
     overlays: Box<[Overlay]>,
@@ -65,6 +67,7 @@ struct Entry {
 #[derive(Debug, Clone)]
 pub(crate) struct Languages {
     entries: Arc<BTreeMap<String, Entry>>,
+    core: Arc<config::Languages>,
     grammars: Arc<Grammars>,
     servers: Arc<Servers>,
     /// Where `wend grammar build` puts the grammars it builds, none without a home folder.
@@ -81,15 +84,18 @@ impl Languages {
         cache: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         let document = config::merged(text)?;
-        let entries = match document.get("languages") {
-            None => BTreeMap::new(),
+        let (entries, core) = match document.get("languages") {
+            None => (BTreeMap::new(), config::Languages::default()),
             Some(table) => {
                 let value = table
                     .clone()
                     .into_value()
                     .map_err(|_| anyhow::anyhow!("`languages` is not a table"))?;
-                BTreeMap::deserialize(value.into_deserializer())
-                    .context("a `[languages.<name>]` table is wrong")?
+                let entries = BTreeMap::deserialize(value.clone().into_deserializer())
+                    .context("a `[languages.<name>]` table is wrong")?;
+                let core = config::Languages::deserialize(value.into_deserializer())
+                    .context("a `[languages.<name>]` table is wrong")?;
+                (entries, core)
             }
         };
         check_overlays(&entries, &grammars)?;
@@ -107,6 +113,7 @@ impl Languages {
         check_servers(&entries, &servers)?;
         Ok(Self {
             entries: Arc::new(entries),
+            core: Arc::new(core),
             grammars: Arc::new(grammars),
             servers: Arc::new(servers),
             cache,
@@ -119,6 +126,14 @@ impl Languages {
         Some((name, self.servers.get(name)?))
     }
 
+    /// Whether `path` matches any configured language that lists a server.
+    pub(crate) fn path_may_have_server(&self, path: &Path) -> bool {
+        self.core
+            .detect(path)
+            .and_then(|tag| self.core.server_of(tag))
+            .is_some()
+    }
+
     /// The grammars each language uses, as the tool that builds them needs to know it: the name
     /// it resolves to, or why that can't be worked out, and then the grammars that overlay it. A
     /// command runs with no file.
@@ -127,7 +142,7 @@ impl Languages {
             .iter()
             .flat_map(|(tag, entry)| {
                 let name = match &entry.grammar {
-                    Some(setting) => resolve(setting, None),
+                    Some(setting) => resolve::resolve(setting, None).map(String::from),
                     None => Ok(tag.clone()),
                 };
                 let overlays = entry
@@ -206,22 +221,39 @@ impl Languages {
                 files.overlays = self.overlays_of(entry, path, &mut warnings);
                 files
             });
+        let max_width = setting(
+            entry.and_then(|entry| entry.max_width.as_ref()),
+            path,
+            "max_width",
+            &mut warnings,
+        )
+        .and_then(|number| match u16::try_from(number) {
+            Ok(width) if width > 0 => Some(width),
+            _ => {
+                warnings.push(format!(
+                    "max_width: `{number}` must be between 1 and {}",
+                    u16::MAX
+                ));
+                None
+            }
+        });
+        let tab_width = setting(
+            entry.and_then(|entry| entry.tab_width.as_ref()),
+            path,
+            "tab_width",
+            &mut warnings,
+        )
+        .and_then(|number| {
+            if let Some(width) = usize::try_from(number).ok().and_then(NonZeroUsize::new) {
+                Some(width)
+            } else {
+                warnings.push(format!("tab_width: `{number}` must be at least 1"));
+                None
+            }
+        });
         let settings = LanguageSettings {
-            max_width: setting(
-                entry.and_then(|entry| entry.max_width.as_ref()),
-                path,
-                "max_width",
-                &mut warnings,
-            )
-            .and_then(|number| u16::try_from(number).ok().filter(|width| *width > 0)),
-            tab_width: setting(
-                entry.and_then(|entry| entry.tab_width.as_ref()),
-                path,
-                "tab_width",
-                &mut warnings,
-            )
-            .and_then(|number| usize::try_from(number).ok())
-            .and_then(NonZeroUsize::new),
+            max_width,
+            tab_width,
         };
         drop(input.send(Input::Language {
             tag: tag.clone(),
@@ -317,55 +349,27 @@ impl Languages {
         grammar: &Grammar,
         file: Option<&Path>,
     ) -> Result<GrammarFiles, Unavailable> {
-        let broken = |field: &str, reason: String| {
-            Unavailable::Broken(format!("the `{name}` grammar: {field}: {reason}"))
-        };
-        let table = |present: bool, mode: &str| {
-            if present {
-                Ok(())
-            } else {
-                Err(broken("use", format!("it has no `{mode}` table")))
-            }
-        };
-        match resolve(&grammar.mode, file).map_err(|reason| broken("use", reason))? {
-            Mode::Git => {
-                table(grammar.git.is_some(), "git")?;
-                let revision = grammar
-                    .git
-                    .as_ref()
-                    .map(|git| resolve(&git.revision, file))
-                    .transpose()
-                    .map_err(|reason| broken("rev", reason))?
-                    .unwrap_or_default();
-                self.cached(name, &revision)
-            }
-            Mode::Source => {
-                table(grammar.source.is_some(), "source")?;
-                self.cached(name, "local")
-            }
-            Mode::Path => {
-                table(grammar.path.is_some(), "path")?;
-                self.cached(name, "local")
-            }
-        }
+        let place = grammar::place(name, grammar, file).map_err(|error| {
+            Unavailable::Broken(format!(
+                "the `{name}` grammar: {}",
+                cli_config::one_line(&error)
+            ))
+        })?;
+        self.cached(name, &place.folder)
     }
 
     /// The files `wend grammar build` put in the cache for the grammar `name` at `revision`.
     fn cached(&self, name: &str, revision: &str) -> Result<GrammarFiles, Unavailable> {
-        let directory = self
-            .cache
-            .as_ref()
-            .ok_or(Unavailable::NotBuilt)?
-            .join(name)
-            .join(revision);
-        let wasm_path = directory.join("grammar.wasm");
+        let cache = self.cache.as_deref().ok_or(Unavailable::NotBuilt)?;
+        let directory = grammar::cache_directory(cache, name, revision);
+        let wasm_path = directory.join(grammar::WASM_FILE);
         if !wasm_path.exists() {
             return Err(Unavailable::NotBuilt);
         }
         Ok(GrammarFiles {
             wasm: read(&wasm_path)?,
-            highlights: read(&directory.join("highlights.scm"))?,
-            injections: read_if_there(&directory.join("injections.scm"))?,
+            highlights: read(&directory.join(grammar::HIGHLIGHTS_FILE))?,
+            injections: read_if_there(&directory.join(grammar::INJECTIONS_FILE))?,
             overlays: Box::default(),
         })
     }
@@ -434,13 +438,13 @@ fn read(path: &Path) -> Result<Box<[u8]>, Unavailable> {
 
 /// Returns the value of the setting `name` for the file `path`. A command that fails, takes too
 /// long or prints what isn't a value is a warning, and the setting is left out.
-fn setting<T: FromStr + Clone>(
+fn setting<T: Parse>(
     setting: Option<&Resolvable<T>>,
     path: Option<&Path>,
     name: &str,
     warnings: &mut Vec<String>,
 ) -> Option<T> {
-    match resolve(setting?, path) {
+    match resolve::resolve(setting?, path) {
         Ok(value) => Some(value),
         Err(reason) => {
             warnings.push(format!("{name}: {reason}, so the default is used"));
@@ -1033,7 +1037,7 @@ mod tests {
         for (tag, entry) in languages.entries.iter() {
             assert_eq!(
                 entry.grammar,
-                Some(Resolvable::Fixed(tag.clone())),
+                Some(Resolvable::Fixed(tag.as_str().into())),
                 "{tag} names its grammar"
             );
             assert!(entry.max_width.is_some(), "{tag} says its width");
@@ -1082,6 +1086,27 @@ mod tests {
                 tab_width: NonZeroUsize::new(3),
             },
             "{inputs:?}"
+        );
+    }
+
+    #[test]
+    fn out_of_range_widths_emit_a_warning() {
+        let config = "[languages.rust]\nmax_width = 0\ntab_width = 0\n";
+        let inputs = asked(config, "rust", Path::new("a.rs"));
+        let warnings: Vec<_> = inputs
+            .iter()
+            .filter_map(|input| {
+                if let Input::Message(Message::Failed(Failure::Settings { reason, .. })) = input {
+                    Some(&**reason)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            warnings.iter().any(|warning| warning.contains("max_width"))
+                && warnings.iter().any(|warning| warning.contains("tab_width")),
+            "zero max_width and tab_width must emit warnings: {warnings:?}"
         );
     }
 }

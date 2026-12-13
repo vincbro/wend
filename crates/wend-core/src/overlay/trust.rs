@@ -1,18 +1,18 @@
 use std::path::Path;
 
-use super::Overlay;
+use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        self, Mode,
+        Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, TrustAction},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size, divider},
     output::Output,
-    text_box::{Result, TextBox},
+    text_box::TextBox,
 };
 
 #[cfg(test)]
@@ -84,13 +84,14 @@ impl TrustOverlay {
 
         drop(self.choices.open_buffer(Buffer::from(CHOICES)));
         self.choices.set_mode(Mode::Normal);
+        self.check_invariants();
     }
 }
 
 impl Overlay for TrustOverlay {
     /// Feeds `key` to the list and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_output` and asks for the overlay to be closed.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         self.choices.key_press(key, requests);
         // There is nothing to type
         if self.choices.mode() == Mode::Insert {
@@ -105,13 +106,14 @@ impl Overlay for TrustOverlay {
             });
             requests.push(Action::Editor(EditorAction::CloseOverlay));
         }
+        self.check_invariants();
         Ok(())
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.prompt.set_config(config)?;
-        self.choices.set_config(config)
+        Ok(self.choices.set_config(config)?)
     }
 
     /// The answer to give the frontend, if one was picked.
@@ -121,6 +123,9 @@ impl Overlay for TrustOverlay {
 
     /// Checks the rules of both boxes. Debug builds only.
     fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
         self.prompt.check_invariants();
         assert!(self.prompt.is_read_only(), "the question is never typed in");
         let choices = &self.choices;

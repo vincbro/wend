@@ -2,7 +2,7 @@ use std::ops;
 
 use crop::Rope;
 
-use super::{ColumnPolicy, Selection, TextBox, limits::visible_lines};
+use super::{ColumnPolicy, Selection, TextBox, limits};
 
 impl TextBox {
     /// The only way the user changes the text, which a read-only box refuses. The selection
@@ -89,7 +89,7 @@ impl TextBox {
         };
         let rope = self.buffer.rope();
         let removed = rope.line_of_byte(range.end) - rope.line_of_byte(range.start);
-        let kept = visible_lines(rope).saturating_sub(removed).max(1);
+        let kept = limits::visible_lines(rope).saturating_sub(removed).max(1);
         let room = limit.get().saturating_sub(kept);
         let Some((at, _)) = text.match_indices('\n').nth(room) else {
             return text;
@@ -105,7 +105,7 @@ impl TextBox {
         let Some(limit) = self.limits.line_limit() else {
             return;
         };
-        if visible_lines(self.buffer.rope()) <= limit.get() {
+        if limits::visible_lines(self.buffer.rope()) <= limit.get() {
             return;
         }
         let from = self.line_end(limit.get() - 1);

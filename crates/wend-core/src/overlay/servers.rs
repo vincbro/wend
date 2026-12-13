@@ -1,16 +1,16 @@
-use super::Overlay;
+use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        self, Mode,
+        Mode,
         action::{Action, OverlayAction, OverlayKind, ServersAction},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size},
     server::ServerKey,
-    text_box::{Result, TextBox},
+    text_box::TextBox,
 };
 
 #[cfg(test)]
@@ -72,6 +72,7 @@ impl ServersOverlay {
         self.keys.clear();
         drop(self.list.open_buffer(Buffer::new()));
         self.list.set_mode(Mode::Normal);
+        self.check_invariants();
     }
 
     /// Makes the list say `text`, whose lines are of the servers `keys` in order. The cursor
@@ -83,6 +84,7 @@ impl ServersOverlay {
         self.list
             .update(text.as_bytes())
             .expect("a list of servers is text that fits a buffer");
+        self.check_invariants();
     }
 
     /// The server whose log was picked, once for each pick.
@@ -98,20 +100,24 @@ impl ServersOverlay {
         drop(self.log.open_buffer(Buffer::from(text)));
         self.log.set_mode(Mode::Normal);
         self.log.go_to_line(usize::MAX);
+        self.check_invariants();
     }
 
-    /// Adds `text` to the log shown, if it is the one of `key`. Returns whether it has grown so
-    /// far past what is kept that it should be filled again.
-    pub(crate) fn append(&mut self, key: &ServerKey, text: &str) -> bool {
-        if self.shown.as_ref() != Some(key) {
+    /// Whether the window is currently showing the log of `key`.
+    pub(crate) fn is_showing(&self, key: &ServerKey) -> bool {
+        self.shown.as_ref() == Some(key)
+    }
+
+    /// Adds pre-truncated `text` (`lines` lines) to the log shown, if it is the one of `key`.
+    /// Returns whether it has grown so far past what is kept that it should be filled again.
+    pub(crate) fn append(&mut self, key: &ServerKey, text: &str, lines: usize) -> bool {
+        if self.shown.as_ref() != Some(key) || text.is_empty() || lines == 0 {
             return false;
         }
         // Once for the whole of it, since each append lays the box out again
         self.log.append(text);
-        if !text.ends_with('\n') {
-            self.log.append("\n");
-        }
-        self.appended += text.lines().count();
+        self.appended += lines;
+        self.check_invariants();
         self.appended > SPARE_LINES
     }
 
@@ -142,7 +148,7 @@ impl ServersOverlay {
 impl Overlay for ServersOverlay {
     /// Feeds `key` to the box shown and leaves the editor's requests in `requests`, which this
     /// clears first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         let text_box = self.active_mut();
         text_box.key_press(key, requests);
         // The text is the editor's, so there is nothing to type
@@ -159,15 +165,19 @@ impl Overlay for ServersOverlay {
             }
             !is_pick
         });
+        self.check_invariants();
         Ok(())
     }
 
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.list.set_config(config)?;
-        self.log.set_config(config)
+        Ok(self.log.set_config(config)?)
     }
 
     fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
         for text_box in [&self.list, &self.log] {
             text_box.check_invariants();
             assert!(text_box.is_read_only(), "the text is the editor's");
@@ -191,5 +201,30 @@ impl Element for ServersOverlay {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         self.is_switched = false;
         canvas.child(self.active_mut(), rect);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+
+    #[test]
+    fn append_ignores_empty_chunks() {
+        let mut overlay = ServersOverlay::new(&Config::default()).unwrap();
+        let key = ServerKey {
+            name: "ra".into(),
+            root: Path::new("/p").into(),
+        };
+        overlay.show_log(key.clone(), "start\n");
+        let before = overlay.log.buffer().rope().to_string();
+
+        assert!(!overlay.append(&key, "", 0));
+        assert_eq!(
+            overlay.log.buffer().rope().to_string(),
+            before,
+            "an empty chunk must not append a blank line"
+        );
     }
 }

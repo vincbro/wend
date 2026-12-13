@@ -196,7 +196,7 @@ mod tests {
         // The read is behind the write, so the file is not read yet, though the router is done
         assert!(
             !iter::from_fn(|| answers.recv_timeout(Duration::from_millis(300)).ok())
-                .any(|answer| matches!(answer, Input::File { .. })),
+                .any(|answer| matches!(answer, Input::File { .. } | Input::Missing { .. })),
             "the read waits behind the write on the thread of the files"
         );
 

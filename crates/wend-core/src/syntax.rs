@@ -231,6 +231,12 @@ impl Syntax {
     /// over the nodes of the new tree that it parses, then the layers of the languages the text
     /// names, over the nodes its injections query finds.
     fn parse(&mut self, parser: &mut Parser, rope: &Rope) -> Result<()> {
+        let result = self.try_parse(parser, rope);
+        self.check_invariants();
+        result
+    }
+
+    fn try_parse(&mut self, parser: &mut Parser, rope: &Rope) -> Result<()> {
         let Self {
             root,
             overlays,
@@ -247,7 +253,6 @@ impl Syntax {
         if let Some(injections) = &root.grammar().injections {
             injected.parse(parser, rope, tree, injections, cursor, ranges)?;
         }
-        self.check_invariants();
         Ok(())
     }
 
@@ -261,6 +266,7 @@ impl Syntax {
     /// language has that name. The text of it is parsed from the next parse on.
     pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
         self.injected.resolve(name, grammar);
+        self.check_invariants();
     }
 
     /// The highlighted stretches of `rope` that touch `bytes`, in the order they start. Nothing
@@ -328,7 +334,7 @@ fn extend_highlights(
     out: &mut Vec<Span>,
 ) {
     let text = |node: Node<'_>| {
-        rope.byte_slice(node.byte_range())
+        rope::slice(rope, node.byte_range())
             .chunks()
             .map(str::as_bytes)
     };
@@ -908,5 +914,20 @@ pub(crate) mod tests {
             0,
             "there is no string to name it"
         );
+    }
+
+    #[test]
+    fn resolving_a_ready_injection_to_none_keeps_invariants() {
+        let (mut loader, grammar) = rust_with_injections();
+        let rope = Rope::from("fn a() { let s = \"fn b() {}\"; }");
+        let mut syntax = injected_syntax(&mut loader, &grammar, &rope);
+        assert_eq!(
+            syntax.ranges_of_trees().len(),
+            1,
+            "the inner layer has a tree"
+        );
+
+        syntax.resolve_injection("inner", None);
+        syntax.check_invariants();
     }
 }

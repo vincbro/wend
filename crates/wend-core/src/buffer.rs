@@ -11,6 +11,15 @@ mod fuzz;
 
 use crate::syntax::{Grammar, Highlight, LanguageTag, Loader, Syntax};
 
+/// What happened to a buffer's text since changes were last drained.
+#[derive(Debug, Clone)]
+enum PendingChanges {
+    /// The text changed in a way no edit list says (or was never drained yet).
+    Replaced,
+    /// The edits since the last drain; the vector is drained in place to reuse its capacity.
+    Edits(Vec<Change>),
+}
+
 /// Holds a text, plus its clean state. Where it came from is not its business, a document
 /// pairs it with a path.
 ///
@@ -30,11 +39,8 @@ pub struct Buffer {
     is_dirty: bool,
     /// Goes up with every change of the text, see `version`.
     version: u64,
-    /// The edits since `take_changes`, none when `is_replaced`.
-    changes: Vec<Change>,
-    /// Whether the text changed in a way that `changes` can't say. True until the first
-    /// `take_changes`, since nothing has been told of a text before then.
-    is_replaced: bool,
+    /// The edits since `take_changes` or `drain_changes`, or `Replaced` until the first drain.
+    pending: PendingChanges,
     /// The language the text is written in, whether or not its grammar is loaded yet.
     language: Option<LanguageTag>,
     /// None for plain text, and until the grammar of `language` is attached.
@@ -150,8 +156,7 @@ impl Buffer {
             rope,
             is_dirty: false,
             version: 0,
-            changes: vec![],
-            is_replaced: true,
+            pending: PendingChanges::Replaced,
             language: None,
             syntax: None,
         };
@@ -176,34 +181,55 @@ impl Buffer {
     /// Says what happened to the text since this was last called, or since the buffer was made,
     /// and starts again from here.
     pub fn take_changes(&mut self) -> Changes {
-        let changes = if self.is_replaced {
-            self.is_replaced = false;
-            Changes::Replaced
-        } else {
-            // The caller takes the list, so no memory of it is kept here
-            Changes::Edits(mem::take(&mut self.changes).into_boxed_slice())
+        let changes = match &mut self.pending {
+            PendingChanges::Replaced => {
+                self.pending = PendingChanges::Edits(Vec::new());
+                Changes::Replaced
+            }
+            PendingChanges::Edits(edits) => {
+                // The caller takes the list, so no memory of it is kept here
+                Changes::Edits(mem::take(edits).into_boxed_slice())
+            }
         };
         self.check_invariants();
         changes
     }
 
+    /// Replaces the contents of `out` with what happened to the text since this (or
+    /// `take_changes`) was last called, reusing both `self`'s and `out`'s allocations. Returns
+    /// `Some(&[Change])` for edits, or `None` when the text was replaced.
+    pub(crate) fn drain_changes<'a>(&mut self, out: &'a mut Vec<Change>) -> Option<&'a [Change]> {
+        out.clear();
+        let edits = match &mut self.pending {
+            PendingChanges::Replaced => {
+                self.pending = PendingChanges::Edits(Vec::new());
+                None
+            }
+            PendingChanges::Edits(edits) => {
+                out.append(edits);
+                Some(out.as_slice())
+            }
+        };
+        self.check_invariants();
+        edits
+    }
+
     /// Notes `change` for `take_changes`, or gives up listing them when there are too many to be
     /// worth sending.
     fn record(&mut self, change: Change) {
-        if self.is_replaced {
+        let PendingChanges::Edits(edits) = &mut self.pending else {
             return;
-        }
-        if self.changes.len() >= MAX_CHANGES {
+        };
+        if edits.len() >= MAX_CHANGES {
             self.replaced();
             return;
         }
-        self.changes.push(change);
+        edits.push(change);
     }
 
     /// Notes that the text changed in a way no list of edits says.
     fn replaced(&mut self) {
-        self.is_replaced = true;
-        self.changes.clear();
+        self.pending = PendingChanges::Replaced;
     }
 
     /// Returns whether the text differs from the last load or save.
@@ -280,11 +306,12 @@ impl Buffer {
     /// Brings the tree up to date with the text. Does nothing for plain text, or when the tree
     /// already is.
     pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
-        if let Some(syntax) = &mut self.syntax {
-            loader.parse(&self.rope, syntax)?;
-        }
+        let result = match &mut self.syntax {
+            Some(syntax) => loader.parse(&self.rope, syntax).map_err(Into::into),
+            None => Ok(()),
+        };
         self.check_invariants();
-        Ok(())
+        result
     }
 
     /// Checks the rules every public function has to leave the buffer in. Debug builds only.
@@ -308,14 +335,12 @@ impl Buffer {
                  update bring the two texts together"
             );
         }
-        assert!(
-            self.changes.len() <= MAX_CHANGES,
-            "record gives up listing past the most that are listed"
-        );
-        assert!(
-            !self.is_replaced || self.changes.is_empty(),
-            "a replaced text has no edits to list"
-        );
+        if let PendingChanges::Edits(edits) = &self.pending {
+            assert!(
+                edits.len() <= MAX_CHANGES,
+                "record gives up listing past the most that are listed"
+            );
+        }
         if let Some(syntax) = &self.syntax {
             syntax.check_invariants();
             assert!(
@@ -623,6 +648,29 @@ mod tests {
             buffer.highlights(0..text.len()).count(),
             0,
             "the new text has no edit for the tree to follow either"
+        );
+    }
+
+    #[test]
+    fn drain_changes_reuses_buffers_and_reports_replacements() {
+        let mut buffer = Buffer::from("abc");
+        let mut out = Vec::new();
+        assert_eq!(
+            buffer.drain_changes(&mut out),
+            None,
+            "fresh buffer is replaced"
+        );
+
+        let change = buffer.edit(1..2, "xy");
+        assert_eq!(buffer.drain_changes(&mut out), Some(&[change][..]));
+        assert_eq!(buffer.drain_changes(&mut out), Some(&[][..]));
+
+        let PendingChanges::Edits(edits) = &buffer.pending else {
+            panic!("buffer should stay in Edits state after draining");
+        };
+        assert!(
+            edits.capacity() > 0 && out.capacity() > 0,
+            "both vectors retain their capacity across drains"
         );
     }
 }

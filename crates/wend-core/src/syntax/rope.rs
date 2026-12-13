@@ -1,7 +1,22 @@
 use std::ops::Range;
 
-use crop::Rope;
+use crop::{Rope, RopeSlice};
 use tree_sitter::{InputEdit, Point};
+
+/// Returns the slice of `rope` for `range`, clamped to the rope and aligned down to UTF-8 char
+/// boundaries so a malformed or stale tree-sitter node range can never panic.
+pub(super) fn slice(rope: &Rope, range: Range<usize>) -> RopeSlice<'_> {
+    let end = align_char_boundary(rope, range.end.min(rope.byte_len()));
+    let start = align_char_boundary(rope, range.start.min(end));
+    rope.byte_slice(start..end)
+}
+
+fn align_char_boundary(rope: &Rope, mut byte: usize) -> usize {
+    while !rope.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    byte
+}
 
 /// The text from `byte` to the end of the chunk it's in, which is what tree-sitter asks
 /// for. Empty from the end of the rope on.
@@ -161,5 +176,13 @@ mod tests {
             Point::new(0, 2),
             "tree-sitter columns are bytes, not chars"
         );
+    }
+
+    #[test]
+    fn slice_clamps_out_of_bounds_and_mid_char_ranges() {
+        let rope = Rope::from("éa");
+        assert_eq!(slice(&rope, 1..100).to_string(), "éa");
+        assert_eq!(slice(&rope, 1..2).to_string(), "é");
+        assert_eq!(slice(&rope, Range { start: 5, end: 1 }).to_string(), "");
     }
 }

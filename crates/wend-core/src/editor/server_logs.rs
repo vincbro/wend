@@ -23,17 +23,36 @@ pub(super) struct ServerLogs {
 impl ServerLogs {
     /// Adds the lines of `text` to the log of `key`, dropping the oldest past the most kept.
     pub(super) fn add(&mut self, key: &ServerKey, text: &str) {
+        self.push_lines(key, text, None);
+    }
+
+    /// Adds the lines of `text` to the log of `key` and replaces the contents of `out` with the
+    /// truncated lines that were added (each ending in `\n`). Returns how many lines were added.
+    pub(super) fn add_and_write(&mut self, key: &ServerKey, text: &str, out: &mut String) -> usize {
+        out.clear();
+        self.push_lines(key, text, Some(out))
+    }
+
+    fn push_lines(&mut self, key: &ServerKey, text: &str, mut out: Option<&mut String>) -> usize {
         if !self.lines.contains_key(key) {
             self.lines.insert(key.clone(), VecDeque::new());
         }
         let lines = self.lines.get_mut(key).expect("it was just added");
+        let mut count = 0;
         for line in text.lines() {
             if lines.len() == MAX_LINES {
                 lines.pop_front();
             }
-            lines.push_back(cut(line).into());
+            let capped = cut(line);
+            if let Some(buffer) = out.as_deref_mut() {
+                buffer.push_str(capped);
+                buffer.push('\n');
+            }
+            lines.push_back(capped.into());
+            count += 1;
         }
         self.check_invariants();
+        count
     }
 
     /// Replaces the contents of `out` with the log of `key`, a line break after each line.
@@ -52,6 +71,13 @@ impl ServerLogs {
         assert!(
             self.lines.values().all(|lines| lines.len() <= MAX_LINES),
             "add drops the oldest line before it adds one to a full log"
+        );
+        assert!(
+            self.lines
+                .values()
+                .flatten()
+                .all(|line| line.len() <= MAX_LINE),
+            "add cuts every line to at most MAX_LINE bytes"
         );
     }
 }

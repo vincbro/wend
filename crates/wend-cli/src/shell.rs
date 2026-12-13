@@ -18,7 +18,7 @@ use wend_core::{
     output::SHELL_OUTPUT_LIMIT,
 };
 
-use crate::process::{Job, kill_group};
+use crate::process::{self, Job};
 
 /// How many bytes are read from the command at once, and so the most one `ShellEvent::Output`
 /// carries.
@@ -59,6 +59,14 @@ impl Shell {
     }
 }
 
+impl Drop for Shell {
+    fn drop(&mut self) {
+        if let Some((_, job)) = self.running.take() {
+            job.cancel_sync();
+        }
+    }
+}
+
 /// Runs `command` and sends what it prints, in pieces, then how it ended. A command that was
 /// stopped says nothing more. The editor is gone when a send fails, and nobody is left to hear it.
 fn run(job: &Job, id: u64, command: &str, input: &mpsc::Sender<Input>) {
@@ -81,10 +89,8 @@ fn run(job: &Job, id: u64, command: &str, input: &mpsc::Sender<Input>) {
         Ok(child) => child,
         Err(error) => return failed(input, id, &format!("cannot run sh: {error}")),
     };
-    job.started(child.id());
-    // Stopped while it was starting, which `cancel` couldn't stop yet
-    if job.is_cancelled() {
-        kill_group(child.id());
+    if !job.started(child.id()) {
+        process::kill_group(child.id());
     }
 
     let mut printed = Printed::default();
@@ -106,17 +112,27 @@ fn run(job: &Job, id: u64, command: &str, input: &mpsc::Sender<Input>) {
                 event: ShellEvent::Output(text.as_str().into()),
             });
             if sent.is_err() {
-                kill_group(child.id());
+                process::kill_group(child.id());
                 break;
             }
         }
         if full {
-            kill_group(child.id());
+            process::kill_group(child.id());
             break;
         }
     }
+    text.clear();
+    printed.finish(&mut text);
+    let _ = printed.limit(&mut text);
+    if !text.is_empty() && !job.is_cancelled() {
+        drop(input.send(Input::Shell {
+            id,
+            event: ShellEvent::Output(text.as_str().into()),
+        }));
+    }
 
     let status = child.wait();
+    job.finish();
     if job.is_cancelled() {
         return;
     }
@@ -137,6 +153,9 @@ fn failed(input: &mpsc::Sender<Input>, id: u64, reason: &str) {
 ///
 /// A character, or an escape sequence, can be cut in two by a read, so what is left over is kept
 /// for the next one.
+///
+/// After every call `sent <= SHELL_OUTPUT_LIMIT` and `incomplete.len() < 4`. `check_invariants`
+/// checks both.
 #[derive(Debug, Default)]
 struct Printed {
     /// The first bytes of a character the last read ended in the middle of.
@@ -181,6 +200,7 @@ impl Printed {
         }
         held.drain(..whole);
         self.incomplete = held;
+        self.check_invariants();
     }
 
     fn filter(&mut self, character: char, out: &mut String) {
@@ -211,7 +231,8 @@ impl Printed {
     /// Cuts `text` to what is left of the limit. Says whether the limit is reached.
     fn limit(&mut self, text: &mut String) -> bool {
         let room = SHELL_OUTPUT_LIMIT - self.sent;
-        if text.len() > room {
+        let truncated = text.len() > room;
+        if truncated {
             let mut at = room;
             while !text.is_char_boundary(at) {
                 at -= 1;
@@ -219,18 +240,42 @@ impl Printed {
             text.truncate(at);
         }
         self.sent += text.len();
-        self.sent >= SHELL_OUTPUT_LIMIT
+        self.check_invariants();
+        truncated || self.sent >= SHELL_OUTPUT_LIMIT
+    }
+
+    /// Flushes any trailing incomplete UTF-8 sequence at EOF as U+FFFD.
+    fn finish(&mut self, out: &mut String) {
+        if !self.incomplete.is_empty() {
+            self.incomplete.clear();
+            self.filter('\u{FFFD}', out);
+        }
+        self.check_invariants();
+    }
+
+    fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        assert!(
+            self.sent <= SHELL_OUTPUT_LIMIT,
+            "limit caps sent bytes at SHELL_OUTPUT_LIMIT"
+        );
+        assert!(
+            self.incomplete.len() < 4,
+            "incomplete holds at most 3 bytes of an unfinished UTF-8 sequence"
+        );
     }
 }
 
 /// How many bytes at the end of `bytes` are the start of a character that is not all there yet.
-fn incomplete_tail(bytes: &[u8]) -> usize {
+pub(crate) fn incomplete_tail(bytes: &[u8]) -> usize {
     for back in 1..=bytes.len().min(3) {
         let needed = match bytes[bytes.len() - back] {
             0x80..=0xbf => continue,
-            0xc0..=0xdf => 2,
+            0xc2..=0xdf => 2,
             0xe0..=0xef => 3,
-            0xf0..=0xf7 => 4,
+            0xf0..=0xf4 => 4,
             _ => return 0,
         };
         return if back < needed { back } else { 0 };
@@ -242,12 +287,15 @@ fn incomplete_tail(bytes: &[u8]) -> usize {
 mod tests {
     use std::time::Duration;
 
+    use proptest::{collection, prelude::*, sample};
+
     use super::*;
 
     /// Runs `command` as command 1 and collects what it sends until it ends, and whether it did.
     fn ran(command: &str) -> (String, bool, Option<i32>) {
         let (sender, receiver) = mpsc::channel();
-        Shell::new(sender).start(1, command);
+        let mut shell = Shell::new(sender);
+        shell.start(1, command);
         let mut text = String::new();
         loop {
             match receiver.recv_timeout(Duration::from_secs(20)) {
@@ -322,9 +370,15 @@ mod tests {
         );
 
         shell.stop(1);
+        drop(shell);
 
+        // Once the stopped command's worker exits and drops its sender, the channel closes
+        // without sending any further output or exit event
         assert!(
-            receiver.recv_timeout(Duration::from_millis(500)).is_err(),
+            matches!(
+                receiver.recv_timeout(Duration::from_secs(5)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ),
             "the command says nothing after it was stopped"
         );
     }
@@ -363,5 +417,86 @@ mod tests {
         printed.decode(b"a\xffb", &mut out);
 
         assert_eq!(out, "a\u{FFFD}b");
+    }
+
+    #[test]
+    fn multibyte_char_at_output_limit_reaches_the_limit() {
+        let mut printed = Printed::default();
+        let mut prefix = "a".repeat(SHELL_OUTPUT_LIMIT - 1);
+        assert!(!printed.limit(&mut prefix), "one byte short of the limit");
+
+        let mut multibyte = String::from("🦀");
+        assert!(
+            printed.limit(&mut multibyte),
+            "truncating a multi-byte char that does not fit must report the limit reached"
+        );
+        assert_eq!(multibyte, "");
+    }
+
+    #[test]
+    fn incomplete_tail_rejects_invalid_lead_bytes() {
+        for byte in [0xc0_u8, 0xc1, 0xf5, 0xf6, 0xf7] {
+            assert_eq!(
+                incomplete_tail(&[byte]),
+                0,
+                "invalid UTF-8 lead byte {byte:#x} is not an incomplete character"
+            );
+        }
+    }
+
+    #[test]
+    fn trailing_incomplete_utf8_is_flushed_as_replacement_at_eof() {
+        let mut printed = Printed::default();
+        let mut out = String::new();
+        // Start of a 2-byte sequence with no continuation byte before EOF
+        printed.decode(&[b'a', 0xc3], &mut out);
+        assert_eq!(out, "a");
+        printed.finish(&mut out);
+        assert_eq!(out, "a\u{FFFD}");
+    }
+
+    proptest! {
+        #[test]
+        fn printed_output_is_independent_of_chunk_boundaries(
+            bytes in collection::vec(
+                prop_oneof![
+                    any::<u8>(),
+                    sample::select(vec![
+                        0x1b, b'[', b']', 0x07, b'\\', b'm', b'K', b'\r', b'\n', b'\t',
+                        b'a', 0xc3, 0xa9, 0xf0, 0x9f, 0xa6, 0x80, 0xff,
+                    ]),
+                ],
+                0..256,
+            ),
+            mut cuts in collection::vec(0..=256usize, 0..16),
+        ) {
+            let mut whole_state = Printed::default();
+            let mut whole = String::new();
+            whole_state.decode(&bytes, &mut whole);
+            whole_state.finish(&mut whole);
+            whole_state.check_invariants();
+
+            cuts.sort_unstable();
+            let mut chunked_state = Printed::default();
+            let mut chunked = String::new();
+            let mut start = 0;
+            for cut in cuts {
+                let end = cut.min(bytes.len());
+                if end > start {
+                    chunked_state.decode(&bytes[start..end], &mut chunked);
+                    chunked_state.check_invariants();
+                    start = end;
+                }
+            }
+            chunked_state.decode(&bytes[start..], &mut chunked);
+            chunked_state.finish(&mut chunked);
+            chunked_state.check_invariants();
+
+            prop_assert_eq!(&chunked, &whole);
+            prop_assert!(
+                whole.chars().all(|c| !c.is_control() || c == '\n' || c == '\t'),
+                "no control characters other than newline and tab survive filtering"
+            );
+        }
     }
 }

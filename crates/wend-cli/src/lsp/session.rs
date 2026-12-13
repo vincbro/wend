@@ -55,9 +55,16 @@ pub(crate) struct Document {
 }
 
 #[derive(Debug)]
+struct Held {
+    uri: Uri,
+    document: Document,
+    is_saved: bool,
+}
+
+#[derive(Debug)]
 enum Phase {
     /// `initialize` is sent and not answered. The newest of each document waits.
-    Starting(BTreeMap<Box<str>, (Uri, Document)>),
+    Starting(BTreeMap<Box<str>, Held>),
     Running,
     /// `shutdown` is sent, or the server never started. Nothing more is told to it.
     Closing,
@@ -177,7 +184,15 @@ impl Session {
     pub(super) fn sync(&mut self, uri: Uri, document: Document, out: &mut Vec<Value>) {
         match &mut self.phase {
             Phase::Starting(held) => {
-                held.insert(uri.as_str().into(), (uri, document));
+                let is_saved = held.get(uri.as_str()).is_some_and(|entry| entry.is_saved);
+                held.insert(
+                    uri.as_str().into(),
+                    Held {
+                        uri,
+                        document,
+                        is_saved,
+                    },
+                );
             }
             Phase::Running => self.tell(uri, &document, out),
             Phase::Closing => {}
@@ -185,19 +200,26 @@ impl Session {
         self.check_invariants();
     }
 
-    /// Tells the server the file at `uri` was written, if it has it open. Returns whether it
-    /// does.
+    /// Tells the server the file at `uri` was written, if it has it open or queued while starting.
+    /// Returns whether the save was accepted.
     pub(super) fn saved(&mut self, uri: &Uri, out: &mut Vec<Value>) -> bool {
-        let is_open = matches!(self.phase, Phase::Running) && self.opened.contains(uri.as_str());
-        if is_open {
-            let params = DidSaveTextDocumentParams {
-                text_document: TextDocumentIdentifier { uri: uri.clone() },
-                text: None,
-            };
-            out.push(notification(DidSaveTextDocument::METHOD, &params));
-        }
+        let is_handled = match &mut self.phase {
+            Phase::Starting(held) => {
+                if let Some(entry) = held.get_mut(uri.as_str()) {
+                    entry.is_saved = true;
+                    true
+                } else {
+                    false
+                }
+            }
+            Phase::Running if self.opened.contains(uri.as_str()) => {
+                out.push(did_save(uri));
+                true
+            }
+            Phase::Running | Phase::Closing => false,
+        };
         self.check_invariants();
-        is_open
+        is_handled
     }
 
     /// Forgets the document at `uri`, and tells the server if it was told of it.
@@ -278,9 +300,13 @@ impl Session {
             };
             out.push(notification(DidChangeConfiguration::METHOD, &params));
         }
-        if let Phase::Starting(held) = mem::replace(&mut self.phase, Phase::Running) {
-            for (uri, document) in held.into_values() {
-                self.tell(uri, &document, out);
+        let Phase::Starting(held) = mem::replace(&mut self.phase, Phase::Running) else {
+            return Ok(());
+        };
+        for entry in held.into_values() {
+            self.tell(entry.uri.clone(), &entry.document, out);
+            if entry.is_saved {
+                out.push(did_save(&entry.uri));
             }
         }
         Ok(())
@@ -388,13 +414,12 @@ impl Session {
             "a server that hasn't started was told of no document"
         );
         assert!(
-            held.iter().all(|(key, (uri, _))| &**key == uri.as_str()),
+            held.iter().all(|(key, entry)| &**key == entry.uri.as_str()),
             "a document is held under its own URI"
         );
     }
 }
 
-/// What the server counts columns in, when its answer to `initialize` is one to go on with.
 /// The text of `message` when it is one the server asks to have logged.
 pub(super) fn logged(message: &Value) -> Option<Box<str>> {
     if message.get("method").and_then(Value::as_str) != Some(LogMessage::METHOD)
@@ -405,8 +430,9 @@ pub(super) fn logged(message: &Value) -> Option<Box<str>> {
     message["params"]["message"].as_str().map(Into::into)
 }
 
+/// What the server counts columns in, when its answer to `initialize` is one to go on with.
 fn accepted(message: &Value) -> Result<Unit> {
-    if let Some(error) = message.get("error") {
+    if let Some(error) = message.get("error").filter(|error| !error.is_null()) {
         let said = error["message"].as_str().unwrap_or("no reason given");
         bail!("it refused to start: {said}");
     }
@@ -489,10 +515,20 @@ fn diagnostic(said: lsp_types::Diagnostic) -> Diagnostic {
 
 /// The last part of a URI, which names its folder.
 fn folder_name(uri: &str) -> &str {
-    uri.trim_end_matches('/')
-        .rsplit('/')
-        .next()
-        .unwrap_or_default()
+    let path = uri.strip_prefix("file://").unwrap_or(uri);
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() && path.starts_with('/') {
+        return "/";
+    }
+    trimmed.rsplit('/').next().unwrap_or_default()
+}
+
+fn did_save(uri: &Uri) -> Value {
+    let params = DidSaveTextDocumentParams {
+        text_document: TextDocumentIdentifier { uri: uri.clone() },
+        text: None,
+    };
+    notification(DidSaveTextDocument::METHOD, &params)
 }
 
 fn request(id: u64, method: &str, params: &impl Serialize) -> Value {
@@ -765,5 +801,37 @@ mod tests {
             .unwrap();
 
         assert_eq!(methods(&out), ["shutdown", "(answer)", "exit"]);
+    }
+
+    #[test]
+    fn saved_while_starting_sends_did_save_after_initialize() {
+        let (mut session, mut out) = started(Value::Null);
+        out.clear();
+
+        let file = uri("file:///p/a.rs");
+        session.sync(file.clone(), document(1, "a"), &mut out);
+        assert!(
+            session.saved(&file, &mut out),
+            "saving a held document while starting is recorded"
+        );
+        assert!(out.is_empty(), "nothing is sent before initialize returns");
+
+        ready(&mut session, &mut out);
+        assert!(
+            methods(&out).contains(&DidSaveTextDocument::METHOD),
+            "didSave is sent once initialize completes: {:?}",
+            methods(&out)
+        );
+    }
+
+    #[test]
+    fn initialize_with_null_error_is_accepted() {
+        let answer = json!({"id": INITIALIZE_ID, "result": {}, "error": null});
+        assert_eq!(accepted(&answer).unwrap(), Unit::Utf16);
+    }
+
+    #[test]
+    fn folder_name_of_filesystem_root_is_slash() {
+        assert_eq!(folder_name("file:///"), "/");
     }
 }

@@ -59,11 +59,17 @@ enum Call {
         path: usize,
         bytes: Vec<u8>,
     },
+    Missing {
+        path: usize,
+    },
     /// Hands back the frame the frontend holds at this position, if it holds one.
     Drawn(usize),
     /// Sends bytes that aren't a grammar. Loading the real one takes about 450 ms, so the
     /// tests of the buffer and of `load_language` cover that.
-    BadLanguage,
+    BadLanguage {
+        max_width: Option<u16>,
+        tab_width: Option<usize>,
+    },
     /// Says how long the editor has run, in seconds.
     Tick(u64),
     /// Starts the editor, again or not. In a folder that isn't trusted the keys then go to the
@@ -137,11 +143,21 @@ fn call() -> impl Strategy<Value = Call> {
         4 => text_box_fuzz::text().prop_map(String::into_bytes),
         1 => collection::vec(any::<u8>(), 0..16),
     ];
+    let wide_area = (260..=320u16, 1..=4u16).prop_map(|(cols, rows)| Area::new(cols, rows));
+    let resize_area = prop_oneof![4 => area, 1 => wide_area];
+    let extreme_tab =
+        prop_oneof![3 => 1..=8usize, 1 => prop::sample::select(vec![255, 256, 300, usize::MAX])];
+    let extreme_margin = prop_oneof![3 => 0..=5usize, 1 => Just(usize::MAX)];
+    let extreme_digits =
+        prop_oneof![3 => 0..=6usize, 1 => prop::sample::select(vec![70_000, usize::MAX])];
+    let extreme_padding = prop_oneof![3 => 0..=3u16, 1 => Just(u16::MAX)];
+    let max_width = prop::option::of(prop_oneof![1..=120u16, Just(0), Just(u16::MAX)]);
     prop_oneof![
         12 => key.prop_map(Call::Key),
         4 => action.prop_map(Call::Action),
-        2 => area.prop_map(Call::Resize),
+        2 => resize_area.prop_map(Call::Resize),
         2 => (0..PATHS.len(), bytes).prop_map(|(path, bytes)| Call::File { path, bytes }),
+        1 => (0..PATHS.len()).prop_map(|path| Call::Missing { path }),
         1 => (0..PATHS.len(), prop::option::of(0..PATHS.len()), text_box_fuzz::text())
             .prop_map(|(path, from, text)| Call::Saved { path, from, text }),
         1 => (0..PATHS.len(), 0..PATHS.len())
@@ -161,7 +177,8 @@ fn call() -> impl Strategy<Value = Call> {
         1 => Just(Call::Action(Action::Scratch(ScratchAction::NextDiagnostic))),
         1 => Just(Call::Action(Action::Scratch(ScratchAction::PreviousDiagnostic))),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
-        1 => Just(Call::BadLanguage),
+        1 => (max_width, prop::option::of(extreme_tab.clone()))
+            .prop_map(|(max_width, tab_width)| Call::BadLanguage { max_width, tab_width }),
         2 => (0..60u64).prop_map(Call::Tick),
         1 => (
             0..GRAMMAR_TAGS.len(),
@@ -177,10 +194,26 @@ fn call() -> impl Strategy<Value = Call> {
             .prop_map(|(id, text)| Call::ShellOutput { id, text }),
         1 => (1..=4u64, prop::option::of(0..3i32))
             .prop_map(|(id, status)| Call::ShellExit { id, status }),
-        1 => (1..=8usize, 0..=5usize, 0..=6usize, 0..=3u16).prop_map(
+        1 => (extreme_tab, extreme_margin, extreme_digits, extreme_padding).prop_map(
             |(tab_width, margin, min_digits, padding)| Call::Config { tab_width, margin, min_digits, padding }
         ),
     ]
+}
+
+fn bad_language(max_width: Option<u16>, tab_width: Option<usize>) -> Input {
+    Input::Language {
+        tag: LanguageTag::new("rust"),
+        grammar: Some(GrammarFiles {
+            wasm: Box::from(&b"not a grammar"[..]),
+            highlights: Box::default(),
+            injections: Box::default(),
+            overlays: Box::default(),
+        }),
+        settings: LanguageSettings {
+            max_width,
+            tab_width: tab_width.and_then(NonZeroUsize::new),
+        },
+    }
 }
 
 fn fuzz_path(index: usize) -> FilePath {
@@ -304,6 +337,11 @@ impl Frontend {
                 bytes: bytes.into(),
                 line: None,
             },
+            Call::Missing { path } => Input::Missing {
+                path: fuzz_path(path),
+                name: fuzz_path(path).as_path().into(),
+                line: None,
+            },
             Call::Saved { path, from, text } => Input::Saved {
                 path: fuzz_path(path),
                 name: fuzz_path(path).as_path().into(),
@@ -341,16 +379,10 @@ impl Frontend {
                 is_trusted,
             },
             Call::Tick(seconds) => Input::Tick(Duration::from_secs(seconds)),
-            Call::BadLanguage => Input::Language {
-                tag: LanguageTag::new("rust"),
-                grammar: Some(GrammarFiles {
-                    wasm: Box::from(&b"not a grammar"[..]),
-                    highlights: Box::default(),
-                    injections: Box::default(),
-                    overlays: Box::default(),
-                }),
-                settings: LanguageSettings::default(),
-            },
+            Call::BadLanguage {
+                max_width,
+                tab_width,
+            } => bad_language(max_width, tab_width),
             Call::Failed { kind, path, reason } => {
                 let path: Box<Path> = Path::new(PATHS[path]).into();
                 let reason = reason.into();

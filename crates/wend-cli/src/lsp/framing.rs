@@ -2,6 +2,7 @@
 
 use std::io::{self, BufRead, Read};
 
+use az::SaturatingAs;
 use serde_json::Value;
 
 /// The longest message that is read. A header that says more is junk, and reading it would
@@ -46,23 +47,38 @@ pub(super) fn read(reader: &mut impl BufRead) -> io::Result<Option<Value>> {
         let Some(length) = length.take().filter(|length| *length <= MESSAGE_LIMIT) else {
             continue;
         };
-        let mut body = vec![0; length];
-        reader.read_exact(&mut body)?;
+        // Read incrementally with a bounded initial capacity so a bogus huge header followed by
+        // EOF cannot spike memory by 256 MiB
+        let mut body = Vec::with_capacity(length.min(64 << 10));
+        let read = reader
+            .by_ref()
+            .take(length.saturating_as::<u64>())
+            .read_to_end(&mut body)?;
+        if read < length {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "message ended before Content-Length bytes",
+            ));
+        }
         if let Ok(message) = serde_json::from_slice(&body) {
             return Ok(Some(message));
         }
     }
 }
 
-/// The length that `line` says, if it has a `Content-Length` header in it.
+/// The length that `line` says, if it has a `Content-Length` header in it (ASCII case-insensitive).
 fn content_length(line: &[u8]) -> Option<usize> {
-    let line = String::from_utf8_lossy(line);
-    let (_, said) = line.rsplit_once(LENGTH)?;
+    let needle = LENGTH.as_bytes();
+    let at = line
+        .windows(needle.len())
+        .rposition(|window| window.eq_ignore_ascii_case(needle))?;
+    let said = str::from_utf8(&line[at + needle.len()..]).ok()?;
     said.trim().parse().ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use proptest::{collection, prelude::*, sample};
     use serde_json::json;
 
     use super::*;
@@ -108,5 +124,34 @@ mod tests {
             all(b"Content-Length: 99999999999\r\n\r\n12"),
             Vec::<Value>::new()
         );
+    }
+
+    #[test]
+    fn lowercase_content_length_header_is_accepted() {
+        assert_eq!(all(b"content-length: 1\r\n\r\n2"), [json!(2)]);
+    }
+
+    proptest! {
+        #[test]
+        fn framing_round_trips_and_arbitrary_bytes_never_panic(
+            payloads in collection::vec(".*", 0..6),
+            noise in collection::vec(
+                prop_oneof![
+                    any::<u8>(),
+                    sample::select(b"Content-Length: 0123456789\r\n{}".to_vec()),
+                ],
+                0..256,
+            ),
+        ) {
+            let expected: Vec<Value> = payloads.into_iter().map(Value::String).collect();
+            let mut wire = Vec::new();
+            for value in &expected {
+                wire.extend(frame(value));
+            }
+            prop_assert_eq!(all(&wire), expected);
+
+            // Arbitrary malformed input must terminate without panicking
+            drop(all(&noise));
+        }
     }
 }

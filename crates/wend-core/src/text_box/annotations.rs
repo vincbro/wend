@@ -81,6 +81,18 @@ struct Note {
     text: String,
 }
 
+/// Whether the hover box next to the cursor is passive, suppressed, or focused.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum HoverState {
+    /// Shown passively when diagnostics sit under the cursor.
+    #[default]
+    Passive,
+    /// Suppressed because something else (such as an overlay) is where it would be.
+    Off,
+    /// Shown and receiving key presses.
+    Focused,
+}
+
 /// The annotations of a text box and what is made from them.
 ///
 /// After every public call of the text box the annotations are in the order they start, and the
@@ -96,10 +108,8 @@ pub(super) struct Annotations {
     hover: Option<Box<HoverBox>>,
     /// The head the box was last filled for, none to fill it again.
     filled_for: Option<usize>,
-    /// Whether the owner has the box left out, since something else is where it would be.
-    is_hover_off: bool,
-    /// Whether the box has the keys.
-    is_focused: bool,
+    /// Whether the hover box is passive, suppressed, or focused.
+    hover_state: HoverState,
     /// The columns past the right of the text box that a note may run into.
     spill: u16,
     /// What the box is filled from: which annotations, their text and how each stretch of it
@@ -113,17 +123,19 @@ impl Annotations {
     /// Drops the box, whose keys and settings are of the config it was built with.
     pub(super) fn forget_hover(&mut self) {
         self.hover = None;
-        self.is_focused = false;
+        if self.hover_state == HoverState::Focused {
+            self.hover_state = HoverState::Passive;
+        }
         self.filled_for = None;
     }
 
     pub(super) fn is_focused(&self) -> bool {
-        self.is_focused
+        self.hover_state == HoverState::Focused
     }
 
     /// Whether what the focused box shows changed since it was drawn.
     pub(super) fn is_dirty(&self) -> bool {
-        self.is_focused && self.hover.as_ref().is_some_and(|hover| hover.is_dirty())
+        self.is_focused() && self.hover.as_ref().is_some_and(|hover| hover.is_dirty())
     }
 
     pub(super) fn check_invariants(&self) {
@@ -141,8 +153,8 @@ impl Annotations {
             "a line has one note, made in the order of the lines"
         );
         assert!(
-            !self.is_focused || (self.hover.is_some() && !self.is_hover_off),
-            "only a box that is there and not left out is given the keys"
+            !self.is_focused() || self.hover.is_some(),
+            "only a box that is there is given the keys"
         );
         if let Some(hover) = &self.hover {
             hover.check_invariants();
@@ -167,33 +179,35 @@ impl TextBox {
     pub(crate) fn set_hover_off(&mut self, is_off: bool) {
         if is_off {
             self.unfocus_hover();
+            self.is_dirty |= self.annotations.hover_state != HoverState::Off;
+            self.annotations.hover_state = HoverState::Off;
+        } else if self.annotations.hover_state == HoverState::Off {
+            self.is_dirty = true;
+            self.annotations.hover_state = HoverState::Passive;
         }
-        self.is_dirty |= self.annotations.is_hover_off != is_off;
-        self.annotations.is_hover_off = is_off;
     }
 
     /// Gives the keys to the box next to the cursor, which shows what is under the cursor, or
     /// with nothing there what is on its line. Returns whether there was anything to show.
     pub(crate) fn focus_hover(&mut self) -> bool {
-        self.annotations.is_hover_off = false;
-        self.annotations.is_focused = true;
+        self.annotations.hover_state = HoverState::Focused;
         self.annotations.filled_for = None;
         self.is_dirty = true;
         let is_shown = self.fill_hover();
         match &mut self.annotations.hover {
             Some(hover) if is_shown => hover.set_focused(true),
-            _ => self.annotations.is_focused = false,
+            _ => self.annotations.hover_state = HoverState::Passive,
         }
         self.check_invariants();
-        self.annotations.is_focused
+        self.annotations.is_focused()
     }
 
     /// Takes the keys back from the box, if it has them.
     pub(super) fn unfocus_hover(&mut self) {
-        if !self.annotations.is_focused {
+        if !self.annotations.is_focused() {
             return;
         }
-        self.annotations.is_focused = false;
+        self.annotations.hover_state = HoverState::Passive;
         self.annotations.filled_for = None;
         self.is_dirty = true;
         if let Some(hover) = &mut self.annotations.hover {
@@ -294,13 +308,15 @@ impl TextBox {
     /// Fills the box next to the cursor for where the head is. Returns whether it is shown.
     fn fill_hover(&mut self) -> bool {
         let head = self.selection.head();
-        let is_focused = self.annotations.is_focused;
+        let is_focused = self.annotations.is_focused();
         // Asked for, it is shown even when the config has it never come up on its own
         let level = match self.config.diagnostics.hover {
             Level::Off if is_focused => Level::Hint,
             level => level,
         };
-        if self.annotations.is_hover_off || (self.mode == Mode::Insert && !is_focused) {
+        if self.annotations.hover_state == HoverState::Off
+            || (self.mode == Mode::Insert && !is_focused)
+        {
             return false;
         }
         let show_source = self.config.diagnostics.show_source;

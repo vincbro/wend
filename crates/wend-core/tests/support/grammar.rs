@@ -67,5 +67,5 @@ fn directory(name: &str) -> Result<PathBuf, String> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))
         .ok_or("there is no cache folder")?;
-    Ok(cache.join("wend/grammars").join(name).join(revision))
+    Ok(cache.join("wend/grammars").join(name).join(&*revision))
 }

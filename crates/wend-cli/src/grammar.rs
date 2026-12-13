@@ -13,7 +13,7 @@
 use std::{
     env, fs,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{self, Command, Stdio},
 };
 
@@ -23,7 +23,16 @@ use wend_core::{
     syntax::{LanguageTag, Loader},
 };
 
-use crate::{config, language::Languages, resolve::resolve};
+use crate::{config, language::Languages, resolve};
+
+/// The compiled grammar file name inside a cached grammar folder.
+pub(crate) const WASM_FILE: &str = "grammar.wasm";
+/// The highlights query file name inside a cached grammar folder.
+pub(crate) const HIGHLIGHTS_FILE: &str = "highlights.scm";
+/// The injections query file name inside a cached grammar folder.
+pub(crate) const INJECTIONS_FILE: &str = "injections.scm";
+/// The cache subfolder for `source` and `path` grammars (a `git` grammar uses its commit).
+const LOCAL_FOLDER: &str = "local";
 
 /// Says a line of progress.
 fn say(line: &str) {
@@ -35,16 +44,22 @@ fn complain(line: &str) {
     drop(writeln!(io::stderr(), "{line}"));
 }
 
+/// Which grammars a build is for.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Which {
+    /// The ones named on the command line.
+    Named(Box<[Box<str>]>),
+    /// Every one the config has.
+    All,
+    /// The ones a language uses.
+    InUse,
+}
+
 /// What the command line asks of `wend grammar`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Task {
-    /// Builds the named grammars, or the ones the languages use when none is named, or every
-    /// one with `all`. A git grammar that is built is left alone unless `force` is given.
-    Build {
-        names: Vec<String>,
-        all: bool,
-        force: bool,
-    },
+    /// Builds the chosen grammars. A git grammar that is built is left alone unless `force` is given.
+    Build { which: Which, force: bool },
     /// Says which grammars are built.
     List,
     /// Removes the grammars and the checkouts that the config doesn't name any more.
@@ -62,36 +77,56 @@ pub(crate) fn run(task: &Task) -> Result<String> {
         base: config::config_directory(),
     };
     match task {
-        Task::Build { names, all, force } => {
-            let which = if !names.is_empty() {
-                Which::Named(names)
-            } else if *all {
-                Which::All
-            } else {
-                Which::InUse
-            };
-            tool.build(&which, *force)
-        }
+        Task::Build { which, force } => tool.build(which, *force),
         Task::List => Ok(tool.list()),
         Task::Clean => tool.clean(),
     }
 }
 
-/// Which grammars a build is for.
-enum Which<'a> {
-    /// The ones named.
-    Named(&'a [String]),
-    /// Every one the config has.
-    All,
-    /// The ones a language uses.
-    InUse,
+/// Where a grammar that is built ends up in the cache, which is the mode and the folder.
+pub(crate) struct Place {
+    pub(crate) mode: Mode,
+    /// The commit for a git grammar, and `local` for the others.
+    pub(crate) folder: Box<str>,
 }
 
-/// Where a grammar that is built ends up in the cache, which is the mode and the folder.
-struct Place {
-    mode: Mode,
-    /// The commit for a git grammar, and `local` for the others.
-    folder: String,
+/// Where the grammar `name` is cached, working out `use` and `rev` (passing `file` in `WEND_FILE`
+/// when given).
+pub(crate) fn place(name: &str, grammar: &Grammar, file: Option<&Path>) -> Result<Place> {
+    valid_segment("grammar name", name)?;
+    let mode = resolve::resolve(&grammar.mode, file).map_err(|reason| anyhow!("use: {reason}"))?;
+    let folder = match mode {
+        Mode::Git => {
+            let git = grammar
+                .git
+                .as_ref()
+                .with_context(|| no_table(name, "git"))?;
+            let revision =
+                resolve::resolve(&git.revision, file).map_err(|reason| anyhow!("rev: {reason}"))?;
+            valid_segment("revision", &revision)?;
+            revision
+        }
+        Mode::Source => {
+            grammar
+                .source
+                .as_ref()
+                .with_context(|| no_table(name, "source"))?;
+            LOCAL_FOLDER.into()
+        }
+        Mode::Path => {
+            grammar
+                .path
+                .as_ref()
+                .with_context(|| no_table(name, "path"))?;
+            LOCAL_FOLDER.into()
+        }
+    };
+    Ok(Place { mode, folder })
+}
+
+/// The folder inside `cache` holding the built files of `name` at `folder`.
+pub(crate) fn cache_directory(cache: &Path, name: &str, folder: &str) -> PathBuf {
+    cache.join(name).join(folder)
 }
 
 struct Tool<'a> {
@@ -106,7 +141,7 @@ struct Tool<'a> {
 }
 
 impl Tool<'_> {
-    fn build(&self, which: &Which<'_>, force: bool) -> Result<String> {
+    fn build(&self, which: &Which, force: bool) -> Result<String> {
         let names = self.with_dependencies(&self.chosen(which)?)?;
         if names.is_empty() {
             return Ok(
@@ -171,7 +206,7 @@ impl Tool<'_> {
     }
 
     /// The grammars to build.
-    fn chosen(&self, which: &Which<'_>) -> Result<Vec<String>> {
+    fn chosen(&self, which: &Which) -> Result<Vec<String>> {
         match which {
             Which::Named(names) => {
                 let unknown = names
@@ -180,7 +215,7 @@ impl Tool<'_> {
                 if let Some(name) = unknown {
                     bail!("the config has no grammar called `{name}`");
                 }
-                Ok(names.to_vec())
+                Ok(names.iter().map(ToString::to_string).collect())
             }
             Which::All => Ok(self
                 .config
@@ -213,36 +248,12 @@ impl Tool<'_> {
     /// Where the grammar `name` is built to, working out the `use` and the commit if they are
     /// commands.
     fn place(name: &str, grammar: &Grammar) -> Result<Place> {
-        let mode = resolve(&grammar.mode, None).map_err(|reason| anyhow!("use: {reason}"))?;
-        let folder = match mode {
-            Mode::Git => {
-                let git = grammar
-                    .git
-                    .as_ref()
-                    .with_context(|| no_table(name, "git"))?;
-                resolve(&git.revision, None).map_err(|reason| anyhow!("rev: {reason}"))?
-            }
-            Mode::Source => {
-                grammar
-                    .source
-                    .as_ref()
-                    .with_context(|| no_table(name, "source"))?;
-                "local".to_owned()
-            }
-            Mode::Path => {
-                grammar
-                    .path
-                    .as_ref()
-                    .with_context(|| no_table(name, "path"))?;
-                "local".to_owned()
-            }
-        };
-        Ok(Place { mode, folder })
+        place(name, grammar, None)
     }
 
     fn build_one(&self, name: &str, grammar: &Grammar, force: bool) -> Result<()> {
         let place = Self::place(name, grammar)?;
-        let destination = self.cache.join(name).join(&place.folder);
+        let destination = cache_directory(&self.cache, name, &place.folder);
         let built = is_built(&destination, has_injections(grammar, place.mode));
         if place.mode == Mode::Git && !force && built {
             say(&format!("{name}: already built at {}", place.folder));
@@ -254,7 +265,8 @@ impl Tool<'_> {
                     .git
                     .as_ref()
                     .with_context(|| no_table(name, "git"))?;
-                let url = resolve(&git.url, None).map_err(|reason| anyhow!("url: {reason}"))?;
+                let url =
+                    resolve::resolve(&git.url, None).map_err(|reason| anyhow!("url: {reason}"))?;
                 let root = self.fetch(name, &url, &place.folder)?;
                 self.produce(name, &root, &git.build)?
             }
@@ -263,7 +275,7 @@ impl Tool<'_> {
                     .source
                     .as_ref()
                     .with_context(|| no_table(name, "source"))?;
-                let directory = resolve(&source.directory, None)
+                let directory = resolve::resolve(&source.directory, None)
                     .map_err(|reason| anyhow!("directory: {reason}"))?;
                 let root = locate(None, &directory);
                 self.produce(name, &root, &source.build)?
@@ -298,7 +310,8 @@ impl Tool<'_> {
                 bail!("the build command ended with {status}");
             }
         }
-        let wasm = resolve(&build.wasm, None).map_err(|reason| anyhow!("wasm: {reason}"))?;
+        let wasm =
+            resolve::resolve(&build.wasm, None).map_err(|reason| anyhow!("wasm: {reason}"))?;
         let wasm = read(&locate(Some(root), &wasm))?;
         Ok(Artifacts {
             wasm: wasm.into(),
@@ -310,7 +323,8 @@ impl Tool<'_> {
     /// Reads the wasm and the queries of files that are built, relative to the config folder.
     fn copy_files(&self, files: &Files) -> Result<Artifacts> {
         let base = self.base.as_deref();
-        let wasm = resolve(&files.wasm, None).map_err(|reason| anyhow!("wasm: {reason}"))?;
+        let wasm =
+            resolve::resolve(&files.wasm, None).map_err(|reason| anyhow!("wasm: {reason}"))?;
         let wasm = read(&locate(base, &wasm))?;
         Ok(Artifacts {
             wasm: wasm.into(),
@@ -343,11 +357,7 @@ impl Tool<'_> {
             .get(name)
             .with_context(|| format!("the config has no grammar called `{name}`"))?;
         let place = Self::place(name, grammar)?;
-        let file = self
-            .cache
-            .join(name)
-            .join(&place.folder)
-            .join("highlights.scm");
+        let file = cache_directory(&self.cache, name, &place.folder).join(HIGHLIGHTS_FILE);
         fs::read(&file).with_context(|| {
             format!("the grammar `{name}` is not built, so its highlights can't be used")
         })
@@ -355,8 +365,12 @@ impl Tool<'_> {
 
     /// The checkout of `url` at `revision`, fetched when it isn't there.
     fn fetch(&self, name: &str, url: &str, revision: &str) -> Result<PathBuf> {
+        valid_segment("grammar name", name)?;
+        valid_segment("revision", revision)?;
         let root = self.sources.join(name).join(revision);
-        if root.join(".git").exists() && git_output(&root, &["rev-parse", "HEAD"])? == revision {
+        if root.join(".git").exists()
+            && git_output(&root, &["rev-parse", "HEAD"]).ok().as_deref() == Some(revision)
+        {
             return Ok(root);
         }
         say(&format!("{name}: fetching {url} at {revision}"));
@@ -387,7 +401,7 @@ impl Tool<'_> {
             let line = match Self::place(name, grammar) {
                 Ok(place) => {
                     let built = is_built(
-                        &self.cache.join(name).join(&place.folder),
+                        &cache_directory(&self.cache, name, &place.folder),
                         has_injections(grammar, place.mode),
                     );
                     let mode = match place.mode {
@@ -415,7 +429,7 @@ impl Tool<'_> {
         let mut unsure: Vec<&str> = vec![];
         for (name, grammar) in self.config.grammars.iter() {
             match Self::place(name, grammar) {
-                Ok(place) => kept.push((name.to_owned(), place.folder)),
+                Ok(place) => kept.push((name.to_owned(), place.folder.into())),
                 Err(error) => {
                     complain(&format!(
                         "{name}: {}, so what is built of it is kept",
@@ -458,6 +472,18 @@ fn failed_dependency<'a>(grammar: &Grammar, mode: Mode, failed: &[&'a str]) -> O
         })
 }
 
+fn valid_segment(kind: &str, value: &str) -> Result<()> {
+    let mut parts = Path::new(value).components();
+    let is_single_normal = matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    );
+    if !is_single_normal || value.contains(['/', '\\', '\0']) {
+        bail!("invalid {kind} `{value}`: must be a single folder name");
+    }
+    Ok(())
+}
+
 fn no_table(name: &str, mode: &str) -> String {
     format!("the grammar `{name}` has no `{mode}` table")
 }
@@ -467,8 +493,8 @@ fn no_table(name: &str, mode: &str) -> String {
 /// that names injections in the config has them in it: a build from before the config said so
 /// left the file empty.
 fn is_built(directory: &Path, has_injections: bool) -> bool {
-    let files = ["grammar.wasm", "highlights.scm", "injections.scm"];
-    let injections = directory.join("injections.scm");
+    let files = [WASM_FILE, HIGHLIGHTS_FILE, INJECTIONS_FILE];
+    let injections = directory.join(INJECTIONS_FILE);
     files.iter().all(|file| directory.join(file).is_file())
         && (!has_injections || fs::metadata(injections).is_ok_and(|file| file.len() > 0))
 }
@@ -538,9 +564,9 @@ fn install(destination: &Path, artifacts: &Artifacts) -> Result<()> {
     let temporary = parent.join(format!(".building-{}", process::id()));
     remove(&temporary)?;
     fs::create_dir_all(&temporary)?;
-    fs::write(temporary.join("grammar.wasm"), &artifacts.wasm)?;
-    fs::write(temporary.join("highlights.scm"), &artifacts.highlights)?;
-    fs::write(temporary.join("injections.scm"), &artifacts.injections)?;
+    fs::write(temporary.join(WASM_FILE), &artifacts.wasm)?;
+    fs::write(temporary.join(HIGHLIGHTS_FILE), &artifacts.highlights)?;
+    fs::write(temporary.join(INJECTIONS_FILE), &artifacts.injections)?;
     remove(destination)?;
     fs::rename(&temporary, destination)
         .with_context(|| format!("cannot move the grammar to {}", destination.display()))
@@ -688,7 +714,7 @@ mod tests {
     }
 
     fn build_all(tool: &Tool<'_>) -> Result<String> {
-        tool.build(&Which::Named(&["rust".to_owned()]), false)
+        tool.build(&Which::Named(Box::new(["rust".into()])), false)
     }
 
     #[test]
@@ -868,7 +894,7 @@ mod tests {
         fs::remove_dir_all(&repository).unwrap();
         built(&config, &home, build_all).unwrap();
         let forced = built(&config, &home, |tool| {
-            tool.build(&Which::Named(&["rust".to_owned()]), true)
+            tool.build(&Which::Named(Box::new(["rust".into()])), true)
         });
         assert!(
             forced.is_ok(),
@@ -906,7 +932,7 @@ mod tests {
 
         fixture
             .tool()
-            .build(&Which::Named(&["derived".to_owned()]), false)
+            .build(&Which::Named(Box::new(["derived".into()])), false)
             .unwrap();
 
         let derived = fs::read(home.path("cache/derived/local/highlights.scm")).unwrap();
@@ -947,7 +973,7 @@ mod tests {
 
         let error = fixture
             .tool()
-            .build(&Which::Named(&["derived".to_owned()]), false)
+            .build(&Which::Named(Box::new(["derived".into()])), false)
             .unwrap_err()
             .to_string();
 
@@ -1043,9 +1069,68 @@ mod tests {
             "ecma only carries highlights for others, so no language uses it"
         );
         assert_eq!(
-            tool.chosen(&Which::Named(&["extra".to_owned()])).unwrap(),
+            tool.chosen(&Which::Named(Box::new(["extra".into()])))
+                .unwrap(),
             ["extra"]
         );
-        assert!(tool.chosen(&Which::Named(&["nope".to_owned()])).is_err());
+        assert!(
+            tool.chosen(&Which::Named(Box::new(["nope".into()])))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn path_traversal_in_grammar_name_or_revision_is_rejected() {
+        let home = Folder::new("traversal");
+        let bad_rev = "[grammars.rust.git]\nurl = \"u\"\nrev = \"../escape\"\nbuild = \"make\"\nwasm = \"x.wasm\"\nhighlights = \"h.scm\"\n";
+        let fixture = Fixture::new(bad_rev, &home);
+        let grammar = fixture.config.grammars.get("rust").unwrap();
+        assert!(
+            Tool::place("rust", grammar).is_err(),
+            "a revision with `..` must be rejected"
+        );
+
+        let abs_rev = "[grammars.rust.git]\nurl = \"u\"\nrev = \"/tmp/escape\"\nbuild = \"make\"\nwasm = \"x.wasm\"\nhighlights = \"h.scm\"\n";
+        let fixture = Fixture::new(abs_rev, &home);
+        let grammar = fixture.config.grammars.get("rust").unwrap();
+        assert!(
+            Tool::place("rust", grammar).is_err(),
+            "an absolute revision must be rejected"
+        );
+
+        let ok = "[grammars.extra.path]\nwasm = \"a\"\nhighlights = \"b\"\n";
+        let fixture = Fixture::new(ok, &home);
+        let grammar = fixture.config.grammars.get("extra").unwrap();
+        assert!(
+            Tool::place("../escape", grammar).is_err(),
+            "a grammar name with `..` must be rejected"
+        );
+    }
+
+    #[test]
+    fn fetch_recovers_from_an_empty_git_directory() {
+        let home = Folder::new("partial-git");
+        let upstream = home.path("upstream");
+        fs::create_dir_all(&upstream).unwrap();
+        git(&upstream, &["init", "--quiet"]).unwrap();
+        git(&upstream, &["config", "user.email", "test@example.com"]).unwrap();
+        git(&upstream, &["config", "user.name", "Test"]).unwrap();
+        fs::write(upstream.join("file.txt"), "ok").unwrap();
+        git(&upstream, &["add", "file.txt"]).unwrap();
+        git(&upstream, &["commit", "--quiet", "-m", "init"]).unwrap();
+        let revision = git_output(&upstream, &["rev-parse", "HEAD"]).unwrap();
+
+        // Simulate an interrupted fetch that ran `git init` and died before creating HEAD
+        let broken = home.path(&format!("sources/rust/{revision}"));
+        fs::create_dir_all(&broken).unwrap();
+        git(&broken, &["init", "--quiet"]).unwrap();
+
+        let fixture = Fixture::new("", &home);
+        let root = fixture
+            .tool()
+            .fetch("rust", upstream.to_str().unwrap(), &revision)
+            .unwrap();
+
+        assert_eq!(fs::read_to_string(root.join("file.txt")).unwrap(), "ok");
     }
 }

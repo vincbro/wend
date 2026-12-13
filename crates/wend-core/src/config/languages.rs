@@ -33,7 +33,7 @@ struct Entry {
 /// A language is also what text calls it: its tag, or one of its names. After every public call
 /// no ending and no name belongs to two languages, no name is another language's tag, and no
 /// ending or name is empty, which `try_from` refuses, and `endings` holds the longest first.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "BTreeMap<Box<str>, Entry>")]
 pub struct Languages {
     endings: Box<[(Box<str>, LanguageTag)]>,
@@ -113,12 +113,17 @@ impl TryFrom<BTreeMap<Box<str>, Entry>> for Languages {
                 claim_name(&mut names, &languages, language, name)?;
             }
         }
-        let servers = languages.iter().filter_map(|(language, entry)| {
-            let server = entry.servers.first()?;
-            Some((LanguageTag::new(language), server.clone()))
-        });
+        let mut servers = Vec::new();
+        for (language, entry) in &languages {
+            if entry.servers.iter().any(|server| server.is_empty()) {
+                return Err(Error::EmptyLanguageServer(language.clone()));
+            }
+            if let Some(server) = entry.servers.first() {
+                servers.push((LanguageTag::new(language), server.clone()));
+            }
+        }
         Ok(Self {
-            servers: servers.collect(),
+            servers: servers.into(),
             endings: endings.into(),
             tags: languages.keys().map(|tag| LanguageTag::new(tag)).collect(),
             names: names.into(),
@@ -421,6 +426,14 @@ mod tests {
         assert!(
             error.is_err(),
             "xA is the tag of xa and of XA in another case, whichever is looked at first"
+        );
+    }
+
+    #[test]
+    fn a_language_with_an_empty_server_name_is_rejected() {
+        assert!(
+            Config::parse("[languages.xa]\nservers = [\"\"]\n").is_err(),
+            "a server name cannot be empty"
         );
     }
 }

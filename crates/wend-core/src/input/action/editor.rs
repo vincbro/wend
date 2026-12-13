@@ -34,6 +34,7 @@ pub enum EditorAction {
     /// Runs the text as a command with the shell, and opens a window that shows what it prints.
     Shell(Box<str>),
     Quit,
+    ForceQuit,
 }
 
 impl EditorAction {
@@ -65,6 +66,9 @@ impl EditorAction {
             expected: "a path and a line, as `path:line`",
         };
         let (path, line) = arguments.rsplit_once(':').ok_or_else(invalid)?;
+        if path.is_empty() {
+            return Err(invalid());
+        }
         let line = line.parse().map_err(|_| invalid())?;
         Ok(Self::OpenAt {
             path: Path::new(path).into(),
@@ -87,6 +91,7 @@ impl EditorAction {
             Self::CloseOverlay => "close_overlay",
             Self::Shell(_) => "shell",
             Self::Quit => "quit",
+            Self::ForceQuit => "quit!",
         }
     }
 
@@ -106,6 +111,7 @@ impl EditorAction {
             Self::CloseOverlay => "close the overlay",
             Self::Shell(_) => "run a command and show its output",
             Self::Quit => "quit",
+            Self::ForceQuit => "quit without saving",
         }
     }
 
@@ -122,6 +128,7 @@ impl EditorAction {
             "trust" => Self::OpenTrust,
             "close_overlay" => Self::CloseOverlay,
             "quit" | "q" => Self::Quit,
+            "quit!" | "q!" => Self::ForceQuit,
             _ => return None,
         })
     }

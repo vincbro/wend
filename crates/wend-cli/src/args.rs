@@ -1,8 +1,12 @@
-use std::{env, ffi::OsString};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use anyhow::{Result, bail};
 
-use crate::grammar::Task;
+use crate::grammar::{Task, Which};
 
 const HELP: &str = "usage: wend [file]
        wend config default | check
@@ -18,9 +22,9 @@ or `wend -- theme`.";
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Command {
     /// Edit the file at this path, or an unnamed buffer when there is none.
-    Edit(Option<String>),
+    Edit(Option<Box<Path>>),
     /// Print this text and end, for `--help` and `--version`.
-    Print(String),
+    Print(Box<str>),
     /// Print the default config.
     DefaultConfig,
     /// Read the config and the theme it names, and say what is wrong with them.
@@ -72,26 +76,28 @@ fn grammar(args: &[OsString]) -> Result<Command> {
         ["list"] => Ok(Command::Grammar(Task::List)),
         ["clean"] => Ok(Command::Grammar(Task::Clean)),
         ["build", rest @ ..] => {
-            let mut task = Task::Build {
-                names: vec![],
-                all: false,
-                force: false,
-            };
-            let Task::Build { names, all, force } = &mut task else {
-                bail!("{usage}");
-            };
+            let mut names = vec![];
+            let mut all = false;
+            let mut force = false;
             for word in rest {
                 match *word {
-                    "--all" => *all = true,
-                    "--force" => *force = true,
+                    "--all" => all = true,
+                    "--force" => force = true,
                     flag if flag.starts_with('-') => bail!("{usage}"),
-                    name => names.push(name.to_owned()),
+                    name => names.push(name.into()),
                 }
             }
-            if *all && !names.is_empty() {
+            if all && !names.is_empty() {
                 bail!("{usage}");
             }
-            Ok(Command::Grammar(task))
+            let which = if !names.is_empty() {
+                Which::Named(names.into_boxed_slice())
+            } else if all {
+                Which::All
+            } else {
+                Which::InUse
+            };
+            Ok(Command::Grammar(Task::Build { which, force }))
         }
         _ => bail!("{usage}"),
     }
@@ -114,14 +120,13 @@ fn edit(args: Vec<OsString>) -> Result<Command> {
     let mut parser = lexopt::Parser::from_args(args);
     while let Some(argument) = parser.next()? {
         match argument {
-            Value(value) if file.is_none() => file = Some(value.string()?),
+            Value(value) if file.is_none() => file = Some(PathBuf::from(value).into_boxed_path()),
             Value(_) => bail!("only one file can be opened\n\n{HELP}"),
-            Long("help") | Short('h') => return Ok(Command::Print(HELP.to_owned())),
+            Long("help") | Short('h') => return Ok(Command::Print(HELP.into())),
             Long("version") | Short('V') => {
-                return Ok(Command::Print(format!(
-                    "wend {}",
-                    env!("CARGO_PKG_VERSION")
-                )));
+                return Ok(Command::Print(
+                    format!("wend {}", env!("CARGO_PKG_VERSION")).into(),
+                ));
             }
             _ => return Err(argument.unexpected().into()),
         }
@@ -142,7 +147,7 @@ mod tests {
         assert_eq!(parsed(&[]).unwrap(), Command::Edit(None));
         assert_eq!(
             parsed(&["src/main.rs"]).unwrap(),
-            Command::Edit(Some("src/main.rs".into())),
+            Command::Edit(Some(Path::new("src/main.rs").into())),
             "this is how $EDITOR starts it"
         );
     }
@@ -166,24 +171,21 @@ mod tests {
         assert_eq!(
             parsed(&["grammar", "build"]).unwrap(),
             Command::Grammar(Task::Build {
-                names: vec![],
-                all: false,
+                which: Which::InUse,
                 force: false
             })
         );
         assert_eq!(
             parsed(&["grammar", "build", "--force", "rust", "python"]).unwrap(),
             Command::Grammar(Task::Build {
-                names: vec!["rust".into(), "python".into()],
-                all: false,
+                which: Which::Named(Box::new(["rust".into(), "python".into()])),
                 force: true
             })
         );
         assert_eq!(
             parsed(&["grammar", "build", "--all"]).unwrap(),
             Command::Grammar(Task::Build {
-                names: vec![],
-                all: true,
+                which: Which::All,
                 force: false
             })
         );
@@ -218,11 +220,11 @@ mod tests {
     fn a_file_named_like_a_subcommand_is_opened_after_dashes_or_with_a_path() {
         assert_eq!(
             parsed(&["--", "theme"]).unwrap(),
-            Command::Edit(Some("theme".into()))
+            Command::Edit(Some(Path::new("theme").into()))
         );
         assert_eq!(
             parsed(&["./theme"]).unwrap(),
-            Command::Edit(Some("./theme".into()))
+            Command::Edit(Some(Path::new("./theme").into()))
         );
     }
 
@@ -262,5 +264,16 @@ mod tests {
     #[test]
     fn a_flag_that_does_not_exist_is_an_error() {
         assert!(parsed(&["--no-such-flag"]).is_err());
+    }
+
+    #[test]
+    fn non_utf8_file_path_is_accepted() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let raw = OsString::from_vec(vec![b'f', 0xff]);
+        assert!(
+            matches!(parse(vec![raw]), Ok(Command::Edit(Some(_)))),
+            "Unix paths need not be valid UTF-8"
+        );
     }
 }

@@ -28,7 +28,7 @@ proptest.workspace = true
 [lints]
 workspace = true
 
-# How fast a key reaches the terminal and how often a frame can be drawn: `just bench`.
+# How fast a key reaches the terminal and how often a frame can be drawn: `just bench-latency`.
 [[bench]]
 name = "latency"
 harness = false

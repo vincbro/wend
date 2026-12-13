@@ -835,6 +835,55 @@ mod tests {
     }
 
     #[test]
+    fn a_broken_fenced_grammar_is_not_asked_for_again() {
+        let (mut editor, outputs) = markdown_with("```rust\nfn a() {}\n```\n");
+        assert_eq!(grammars_asked(&outputs), ["rust"]);
+
+        editor.apply(Input::Grammar {
+            tag: LanguageTag::new("rust"),
+            grammar: Some(GrammarFiles {
+                wasm: b"not wasm".as_slice().into(),
+                highlights: Box::default(),
+                injections: Box::default(),
+                overlays: Box::default(),
+            }),
+        });
+        let after: Vec<_> = editor.drain_outputs().collect();
+
+        assert_eq!(
+            grammars_asked(&after),
+            Vec::<String>::new(),
+            "a grammar that failed to load is marked unavailable and not requested again"
+        );
+    }
+
+    #[test]
+    fn a_language_that_failed_to_load_is_not_asked_for_again_in_a_fence() {
+        let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        editor.apply(Input::File {
+            path: file_path("a.md"),
+            name: Path::new("/").join("a.md").into(),
+            bytes: "```rust\nfn a() {}\n```\n".as_bytes().into(),
+            line: None,
+        });
+        editor.apply(Input::Language {
+            tag: LanguageTag::new("rust"),
+            grammar: None,
+            settings: LanguageSettings::default(),
+        });
+        editor.drain_outputs().for_each(drop);
+
+        editor.apply(markdown_language());
+        let after: Vec<_> = editor.drain_outputs().collect();
+
+        assert_eq!(
+            grammars_asked(&after),
+            Vec::<String>::new(),
+            "a language with no grammar is already known unavailable"
+        );
+    }
+
+    #[test]
     fn the_inline_grammar_is_no_language_to_ask_for() {
         let (_, outputs) = markdown_with("some *text* and a [link](x)\n");
 

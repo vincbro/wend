@@ -5,18 +5,17 @@
 //! in the environment variable `WEND_FILE`, and is never part of the command line.
 
 use std::{
-    io::Read,
+    io::{self, Read},
     os::unix::process::CommandExt,
     path::Path,
-    process::{Command, Stdio},
-    str::FromStr,
+    process::{ChildStdout, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use wend_core::config::Resolvable;
+use wend_core::config::{Mode, Resolvable};
 
-use crate::process::kill_group;
+use crate::process;
 
 /// How long a command that works out a value may take, which a command that hangs would
 /// otherwise hold forever.
@@ -25,19 +24,42 @@ const COMMAND_TIME_LIMIT: Duration = Duration::from_secs(5);
 /// How often a running command is looked at.
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
+/// The most bytes kept from a resolver command's stdout, so runaway output can't fill memory.
+const OUTPUT_LIMIT: u64 = 1 << 20;
+
+/// A value a `Resolvable` setting can parse from a command's trimmed stdout.
+pub(crate) trait Parse: Clone + Sized {
+    fn parse_value(text: &str) -> Option<Self>;
+}
+
+impl Parse for Box<str> {
+    fn parse_value(text: &str) -> Option<Self> {
+        Some(text.into())
+    }
+}
+
+impl Parse for u64 {
+    fn parse_value(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+}
+
+impl Parse for Mode {
+    fn parse_value(text: &str) -> Option<Self> {
+        text.parse().ok()
+    }
+}
+
 /// Returns the value of `setting`: the fixed one, or what the command prints, read as a `T`. The
 /// command runs in the folder wend started in, with `file` in `WEND_FILE` when there is one.
-pub(crate) fn resolve<T: FromStr + Clone>(
-    setting: &Resolvable<T>,
-    file: Option<&Path>,
-) -> Result<T, String> {
+pub(crate) fn resolve<T: Parse>(setting: &Resolvable<T>, file: Option<&Path>) -> Result<T, String> {
     match setting {
         Resolvable::Fixed(value) => Ok(value.clone()),
         Resolvable::Command(command) => {
             let printed = run(command, file)?;
-            printed
-                .parse()
-                .map_err(|_| format!("the command printed `{printed}`, which is not a valid value"))
+            T::parse_value(&printed).ok_or_else(|| {
+                format!("the command printed `{printed}`, which is not a valid value")
+            })
         }
     }
 }
@@ -58,31 +80,53 @@ fn run(command: &str, file: Option<&Path>) -> Result<String, String> {
     let mut child = shell
         .spawn()
         .map_err(|error| format!("cannot run sh: {error}"))?;
+    // Drain stdout concurrently so output larger than the OS pipe buffer never deadlocks
+    let reader = child
+        .stdout
+        .take()
+        .map(|stdout| thread::spawn(move || read_capped(stdout)));
     let started = Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() > COMMAND_TIME_LIMIT => {
-                kill_group(child.id());
+                process::kill_group(child.id());
                 drop(child.wait());
+                if let Some(reader) = reader {
+                    drop(reader.join());
+                }
                 return Err("the command took too long".to_owned());
             }
             Ok(None) => thread::sleep(POLL_INTERVAL),
             Err(error) => return Err(error.to_string()),
         }
     };
+    let bytes = match reader {
+        Some(reader) => reader
+            .join()
+            .map_err(|_| "failed to read command output".to_owned())?
+            .map_err(|error| error.to_string())?,
+        None => Vec::new(),
+    };
     if !status.success() {
         return Err(format!("the command ended with {status}"));
     }
-    let mut printed = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        drop(stdout.read_to_string(&mut printed));
-    }
+    let printed =
+        String::from_utf8(bytes).map_err(|_| "the command printed invalid utf-8".to_owned())?;
     let printed = printed.trim();
     if printed.is_empty() {
         return Err("the command printed nothing".to_owned());
     }
     Ok(printed.to_owned())
+}
+
+/// Reads up to `OUTPUT_LIMIT` bytes from `stdout`, discarding any excess so the child never
+/// blocks writing to a full pipe.
+fn read_capped(mut stdout: ChildStdout) -> io::Result<Vec<u8>> {
+    let mut kept = Vec::new();
+    stdout.by_ref().take(OUTPUT_LIMIT).read_to_end(&mut kept)?;
+    io::copy(&mut stdout, &mut io::sink())?;
+    Ok(kept)
 }
 
 #[cfg(test)]
@@ -101,8 +145,8 @@ mod tests {
     #[test]
     fn a_command_prints_the_value_in_any_type() {
         assert_eq!(resolve(&command("echo 2"), None), Ok(2));
-        let name: Resolvable<String> = Resolvable::Command("echo rust-1.99".into());
-        assert_eq!(resolve(&name, None), Ok("rust-1.99".to_owned()));
+        let name: Resolvable<Box<str>> = Resolvable::Command("echo rust-1.99".into());
+        assert_eq!(resolve(&name, None), Ok("rust-1.99".into()));
     }
 
     #[test]
@@ -131,6 +175,22 @@ mod tests {
             resolve(&command("echo wide"), None)
                 .unwrap_err()
                 .contains("not a valid value")
+        );
+    }
+
+    #[test]
+    fn a_command_printing_more_than_pipe_buffer_does_not_time_out() {
+        // 200 KiB of spaces followed by 42 exceeds macOS/Linux pipe buffer sizes
+        let value = resolve(&command("printf '%200000s42\\n' ''"), None);
+        assert_eq!(value, Ok(42));
+    }
+
+    #[test]
+    fn non_utf8_command_output_is_not_misreported_as_empty() {
+        let err = resolve(&command("printf '\\377'"), None).unwrap_err();
+        assert!(
+            !err.contains("printed nothing"),
+            "invalid UTF-8 must report an encoding/read error, got: {err}"
         );
     }
 }

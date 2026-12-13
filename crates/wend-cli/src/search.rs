@@ -17,11 +17,15 @@ use wend_core::{
     input::{Failure, Input, Message, action::SearchKind},
 };
 
-use crate::process::{Job, kill_group};
+use crate::process::{self, Job};
 
 /// The most lines of an answer. The command is stopped after them, as nobody reads further
 /// down than a screen, and a command that lists a whole disk would never end.
 const LINE_LIMIT: usize = 1000;
+
+/// The most bytes kept from a single result line, so a minified or binary line can't blow up
+/// memory or stall wrapping.
+const LINE_BYTES_LIMIT: usize = 4096;
 
 /// The most bytes of what the command said on its error output that is kept to say why it failed.
 const MESSAGE_LIMIT: u64 = 4096;
@@ -72,6 +76,14 @@ impl Search {
     }
 }
 
+impl Drop for Search {
+    fn drop(&mut self) {
+        if let Some(job) = self.running.take() {
+            job.cancel_sync();
+        }
+    }
+}
+
 /// Runs `command` for `query` and returns what to tell the editor, nothing when the search was
 /// stopped, since a newer one has taken its place.
 fn run(job: &Job, id: u64, command: &str, query: &str) -> Option<Input> {
@@ -88,10 +100,8 @@ fn run(job: &Job, id: u64, command: &str, query: &str) -> Option<Input> {
         Ok(child) => child,
         Err(error) => return Some(failed(id, &format!("cannot run sh: {error}"))),
     };
-    job.started(child.id());
-    // Cancelled while it was starting, which `cancel` couldn't stop yet
-    if job.is_cancelled() {
-        kill_group(child.id());
+    if !job.started(child.id()) {
+        process::kill_group(child.id());
     }
 
     // Read while the lines are, since a command that says more than the pipe holds would wait
@@ -102,9 +112,10 @@ fn run(job: &Job, id: u64, command: &str, query: &str) -> Option<Input> {
         .map(|stderr| thread::spawn(move || read_message(stderr)));
     let (text, full) = read_lines(&mut child);
     if full {
-        kill_group(child.id());
+        process::kill_group(child.id());
     }
     let status = child.wait();
+    job.finish();
     let message = message
         .and_then(|reader| reader.join().ok())
         .unwrap_or_default();
@@ -117,24 +128,53 @@ fn run(job: &Job, id: u64, command: &str, query: &str) -> Option<Input> {
     })
 }
 
-/// Reads the output of the command, up to `LINE_LIMIT` lines. Says whether it stopped there
-/// with more to come.
+/// Reads the output of the command, up to `LINE_LIMIT` lines, capping each line at
+/// `LINE_BYTES_LIMIT` bytes. Says whether it stopped at `LINE_LIMIT` with more to come.
 fn read_lines(child: &mut Child) -> (String, bool) {
     let Some(stdout) = child.stdout.take() else {
         return (String::new(), false);
     };
     let mut reader = BufReader::new(stdout);
     let mut text = String::new();
-    let mut line = vec![];
+    let mut line = Vec::new();
     for _ in 0..LINE_LIMIT {
         line.clear();
-        // What isn't text is a line the editor can't open anyway
-        if !matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+        let Some(ended_with_newline) = read_capped_line(&mut reader, &mut line) else {
             return (text, false);
-        }
+        };
         text.push_str(&String::from_utf8_lossy(&line));
+        if !ended_with_newline {
+            text.push('\n');
+        }
     }
     (text, true)
+}
+
+/// Reads one line into `kept` up to `LINE_BYTES_LIMIT` bytes, discarding any remainder up to
+/// the next `\n`. Returns `None` on EOF, or `Some(ended_with_newline)`.
+fn read_capped_line(reader: &mut impl BufRead, kept: &mut Vec<u8>) -> Option<bool> {
+    let mut read_any = false;
+    loop {
+        let available = match reader.fill_buf() {
+            Ok([]) => return read_any.then_some(false),
+            Ok(available) => available,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return read_any.then_some(false),
+        };
+        read_any = true;
+        let newline = available.iter().position(|&byte| byte == b'\n');
+        let take = newline.map_or(available.len(), |at| at + 1);
+        let room = LINE_BYTES_LIMIT.saturating_sub(kept.len());
+        if room > 0 {
+            let copy = take.min(room);
+            kept.extend_from_slice(&available[..copy]);
+        }
+        reader.consume(take);
+        if newline.is_some() {
+            let ended_with_newline = kept.last() == Some(&b'\n');
+            return Some(ended_with_newline);
+        }
+    }
 }
 
 /// What the command said on its error output, the last of the lines that fit in `MESSAGE_LIMIT`.
@@ -180,14 +220,16 @@ fn failed(id: u64, reason: &str) -> Input {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{fs, time::Duration};
 
     use super::*;
+    use crate::files::testing;
 
     /// Runs `command` for `query` and waits for the answer.
     fn searched(command: &str, query: &str) -> Input {
         let (sender, receiver) = mpsc::channel();
-        Search::with_commands(command, command, sender).start(1, SearchKind::Files, query);
+        let mut search = Search::with_commands(command, command, sender);
+        search.start(1, SearchKind::Files, query);
         receiver
             .recv_timeout(Duration::from_secs(10))
             .expect("the search answers")
@@ -249,10 +291,15 @@ mod tests {
 
     #[test]
     fn a_newer_search_stops_the_older_one() {
+        let folder = testing::folder("search-stop");
+        let ready = folder.join("ready");
         let (sender, receiver) = mpsc::channel();
-        let mut search = Search::with_commands("sleep 30; echo late", "", sender);
+        let first = format!("touch {}; exec sleep 30", ready.display());
+        let mut search = Search::with_commands(&first, "", sender);
         search.start(1, SearchKind::Files, "");
-        thread::sleep(Duration::from_millis(100));
+        while !ready.exists() {
+            thread::yield_now();
+        }
 
         search.files = "echo now".into();
         search.start(2, SearchKind::Files, "");
@@ -262,9 +309,34 @@ mod tests {
             matches!(input, Input::SearchResults { id: 2, .. }),
             "{input:?}"
         );
+        drop(search);
+        // After search 2 answered and `search` dropped, no message from search 1 arrives
         assert!(
-            receiver.recv_timeout(Duration::from_millis(300)).is_err(),
+            matches!(
+                receiver.recv_timeout(Duration::from_secs(5)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ),
             "the first search says nothing"
         );
+        drop(fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_very_long_line_is_capped_and_does_not_split_into_extra_lines() {
+        let input = searched("printf '%20000s\\nsecond\\n' '' | tr ' ' a", "");
+        let text = results(&input);
+        let lines: Vec<_> = text.lines().collect();
+
+        assert_eq!(
+            lines.len(),
+            2,
+            "truncating line 1 must not spill into line 2"
+        );
+        assert!(
+            lines[0].len() <= 4096,
+            "line length must be capped, got {}",
+            lines[0].len()
+        );
+        assert_eq!(lines[1], "second");
     }
 }

@@ -13,36 +13,33 @@ use crate::language::Languages;
 
 pub(crate) mod theme;
 
+/// An environment variable that names an absolute folder. A relative path would be resolved
+/// against the current directory, where an untrusted project could place files of its own.
+fn absolute_env(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .map(PathBuf::from)
+        .filter(|directory| directory.is_absolute())
+}
+
 /// Where the config lives: `$XDG_CONFIG_HOME/wend/config.toml`, or under `~/.config`.
 fn config_path() -> Option<PathBuf> {
-    let directory = env::var_os("XDG_CONFIG_HOME")
-        .filter(|directory| !directory.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".config")))?;
+    let directory =
+        absolute_env("XDG_CONFIG_HOME").or_else(|| Some(absolute_env("HOME")?.join(".config")))?;
     Some(directory.join("wend").join("config.toml"))
 }
 
 /// The folder wend keeps what it makes in: `$XDG_CACHE_HOME/wend`, or under `~/.cache`.
 fn cache_root() -> Option<PathBuf> {
-    let directory = env::var_os("XDG_CACHE_HOME")
-        .filter(|directory| !directory.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))?;
+    let directory =
+        absolute_env("XDG_CACHE_HOME").or_else(|| Some(absolute_env("HOME")?.join(".cache")))?;
     Some(directory.join("wend"))
 }
 
 /// The file the trusted folders are saved in: `$XDG_DATA_HOME/wend/trusted`, or under
 /// `~/.local/share`. Not the cache, which is for what can be made again.
 pub(crate) fn trust_file() -> Option<Box<Path>> {
-    // A relative folder would be read from where wend is started, where a project could put a
-    // list of its own
-    let absolute = |name| {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|directory| directory.is_absolute())
-    };
-    let directory =
-        absolute("XDG_DATA_HOME").or_else(|| Some(absolute("HOME")?.join(".local/share")))?;
+    let directory = absolute_env("XDG_DATA_HOME")
+        .or_else(|| Some(absolute_env("HOME")?.join(".local/share")))?;
     Some(directory.join("wend").join("trusted").into())
 }
 
@@ -113,11 +110,22 @@ pub(crate) fn load() -> Loaded {
 /// with them as an error. Returns what was read, for a person to see.
 pub(crate) fn check() -> Result<String> {
     let (config, source) = match config_path() {
-        Some(path) if path.exists() => {
-            let (config, _) = load_from(&path)?;
-            (config, format!("config ok: {}", path.display()))
-        }
-        _ => (
+        Some(path) => match read(&path)? {
+            Some(text) => {
+                let config = Config::parse(&text)
+                    .with_context(|| format!("invalid config in {}", path.display()))?;
+                drop(
+                    Languages::new(&text, config.grammars.clone(), cache_directory())
+                        .with_context(|| format!("invalid config in {}", path.display()))?,
+                );
+                (config, format!("config ok: {}", path.display()))
+            }
+            None => (
+                Config::default(),
+                "no config file, so the defaults are used".to_owned(),
+            ),
+        },
+        None => (
             Config::default(),
             "no config file, so the defaults are used".to_owned(),
         ),

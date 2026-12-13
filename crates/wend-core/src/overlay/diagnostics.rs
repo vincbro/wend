@@ -1,17 +1,17 @@
 use std::ops::Range;
 
-use super::Overlay;
+use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
     input::{
-        self, Mode,
+        Mode,
         action::{Action, DiagnosticsAction, EditorAction, OverlayAction, OverlayKind},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size},
-    text_box::{Result, TextBox},
+    text_box::TextBox,
 };
 
 #[cfg(test)]
@@ -65,6 +65,7 @@ impl DiagnosticsOverlay {
         self.wanted = None;
         drop(self.text.open_buffer(Buffer::new()));
         self.text.set_mode(Mode::Normal);
+        self.check_invariants();
     }
 
     /// Makes the window say `text`, whose entries are `entries` in order. The cursor stays
@@ -100,7 +101,7 @@ impl DiagnosticsOverlay {
 impl Overlay for DiagnosticsOverlay {
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_wanted` and asks for the window to be closed.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> input::Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
         self.text.key_press(key, requests);
         // The text is the servers', so there is nothing to type
         if self.text.mode() == Mode::Insert {
@@ -112,14 +113,18 @@ impl Overlay for DiagnosticsOverlay {
             self.wanted = self.picked().map(|entry| entry.range.clone());
             requests.push(Action::Editor(EditorAction::CloseOverlay));
         }
+        self.check_invariants();
         Ok(())
     }
 
     fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.text.set_config(config)
+        Ok(self.text.set_config(config)?)
     }
 
     fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
         self.text.check_invariants();
         assert!(self.text.is_read_only(), "the text is the servers'");
         assert!(

@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 use toml_edit::{Item, Table};
 
-use super::{Error, Result, merge};
+use super::{Error, Result};
 
 /// What marks an item that is only for inheriting from.
 const TEMPLATE: &str = "_";
@@ -109,7 +109,7 @@ impl Resolver<'_> {
             });
         }
         let mut resolved = self.item(&parent)?;
-        merge(&mut resolved, table);
+        super::merge(&mut resolved, table);
         Ok(resolved)
     }
 }

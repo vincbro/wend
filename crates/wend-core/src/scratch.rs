@@ -3,7 +3,7 @@ use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 use crop::Rope;
 
 use crate::{
-    buffer::{Buffer, Changes},
+    buffer::{Buffer, Change, Changes},
     config::{Config, LineNumbers, Target},
     frame::{CellPosition, Rect},
     input::{
@@ -13,9 +13,11 @@ use crate::{
     },
     layout::{Canvas, Element, Fit, Layout, Size},
     syntax::{Grammar, LanguageTag, Loader},
-    text_box::{self, TextBox, annotations::AnnotationList},
+    text_box::{TextBox, annotations::AnnotationList},
 };
 
+mod error;
+pub use error::{Error, Result};
 mod gutter;
 use gutter::Gutter;
 #[cfg(test)]
@@ -23,6 +25,15 @@ mod fuzz;
 
 /// The columns of text a text box is wide at most, for a language that says nothing else.
 const MAX_TEXT_WIDTH: u16 = 100;
+
+/// Cached 1-based line and grapheme column for a `(buffer_version, head_byte)` pair.
+#[derive(Debug, Clone, Copy)]
+struct CursorCache {
+    version: u64,
+    head: usize,
+    line: usize,
+    column: usize,
+}
 
 /// The surface a document is edited on: a `TextBox` for the text, with the line numbers at its
 /// left, both centered in the rect it fills.
@@ -41,11 +52,13 @@ pub struct Scratch {
     tab_width: Option<NonZeroUsize>,
     /// The columns between tab stops the config says.
     config_tab_width: NonZeroUsize,
+    /// Cached `cursor_line_column` so non-cursor events do not re-walk graphemes.
+    cursor_cache: Option<CursorCache>,
 }
 
 impl Scratch {
     /// Fails when the keys of `config` can't make key trees.
-    pub fn new(rect: Rect, config: &Config) -> text_box::Result<Self> {
+    pub fn new(rect: Rect, config: &Config) -> Result<Self> {
         let mut text_box = TextBox::new(rect, config, Target::Scratch)?;
         text_box.set_searchable(true);
         let mut scratch = Self {
@@ -56,6 +69,7 @@ impl Scratch {
             max_width: MAX_TEXT_WIDTH,
             tab_width: None,
             config_tab_width: config.text.tab_width,
+            cursor_cache: None,
         };
         scratch.fit();
         scratch.check_invariants();
@@ -79,6 +93,12 @@ impl Scratch {
     /// What happened to the shown text since this was last called, see `Buffer::take_changes`.
     pub fn take_changes(&mut self) -> Changes {
         self.text_box.take_changes()
+    }
+
+    /// Replaces the contents of `out` with pending changes, reusing allocations, see
+    /// `Buffer::drain_changes`.
+    pub(crate) fn drain_changes<'a>(&mut self, out: &'a mut Vec<Change>) -> Option<&'a [Change]> {
+        self.text_box.drain_changes(out)
     }
 
     /// Feeds `key` to the text box's keys, see `TextBox::key_press`.
@@ -122,11 +142,24 @@ impl Scratch {
 
     /// The line the head is on and the grapheme of it, both counted from 1.
     #[must_use]
-    pub(crate) fn cursor_line_column(&self) -> (usize, usize) {
-        (
-            self.text_box.head_line() + 1,
-            self.text_box.head_column() + 1,
-        )
+    pub(crate) fn cursor_line_column(&mut self) -> (usize, usize) {
+        let version = self.text_box.buffer().version();
+        let head = self.text_box.selection().head();
+        if let Some(cached) = self.cursor_cache
+            && cached.version == version
+            && cached.head == head
+        {
+            return (cached.line, cached.column);
+        }
+        let line = self.text_box.head_line() + 1;
+        let column = self.text_box.head_column() + 1;
+        self.cursor_cache = Some(CursorCache {
+            version,
+            head,
+            line,
+            column,
+        });
+        (line, column)
     }
 
     /// Selects `range` of the text, see `TextBox::select_range`.
@@ -169,21 +202,22 @@ impl Scratch {
     }
 
     /// Brings the shown buffer's syntax up to date with its text, see `Buffer::reparse`.
-    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> text_box::Result<()> {
-        self.text_box.reparse(loader)
+    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
+        Ok(self.text_box.reparse(loader)?)
     }
 
     /// Takes in the file's new contents, see `TextBox::update`.
-    pub fn update(&mut self, bytes: &[u8]) -> text_box::Result<()> {
+    pub fn update(&mut self, bytes: &[u8]) -> Result<()> {
         let result = self.text_box.update(bytes);
         self.fit();
         self.check_invariants();
-        result
+        Ok(result?)
     }
 
     /// Shows `new_buffer` from its start and returns the buffer shown until now.
     pub fn open_buffer(&mut self, new_buffer: Buffer) -> Buffer {
         let old_buffer = self.text_box.open_buffer(new_buffer);
+        self.cursor_cache = None;
         self.fit();
         self.check_invariants();
         old_buffer
@@ -191,14 +225,16 @@ impl Scratch {
 
     /// Follows the scroll, text and line number settings and the keys of `config` from the
     /// next frame on. A config that fails leaves the scratch as it was.
-    pub fn set_config(&mut self, config: &Config) -> text_box::Result<()> {
-        self.text_box.set_config(config)?;
-        self.line_numbers = config.line_numbers;
-        self.config_tab_width = config.text.tab_width;
-        self.apply_tab_width();
-        self.fit();
+    pub fn set_config(&mut self, config: &Config) -> Result<()> {
+        let result = self.text_box.set_config(config);
+        if result.is_ok() {
+            self.line_numbers = config.line_numbers;
+            self.config_tab_width = config.text.tab_width;
+            self.apply_tab_width();
+            self.fit();
+        }
         self.check_invariants();
-        Ok(())
+        Ok(result?)
     }
 
     /// Fits the text to the widths of the shown language: the columns it is at most wide and the
@@ -252,7 +288,8 @@ impl Scratch {
     /// Returns the part of the scratch the gutter and the text take: the gutter and a full
     /// width of text, centered in the scratch, or all of it when that is narrower.
     fn block(&self) -> Rect {
-        let width = self.gutter.width() + self.max_width;
+        // max_width comes from config and can be u16::MAX
+        let width = self.gutter.width().saturating_add(self.max_width);
         Layout::Fit(Fit::centered(Size::Fixed(width), Size::Fill))
             .place(self.rect, self.rect)
             .0
@@ -512,5 +549,33 @@ mod tests {
             (scratch.rect.area.cols - scratch.gutter.width() - MAX_TEXT_WIDTH) / 2,
             "the gutter and the text share the space around them evenly"
         );
+    }
+
+    #[test]
+    fn max_width_at_u16_max_does_not_overflow() {
+        let mut scratch = scratch("abc", 80, 5);
+        scratch.set_layout(Some(u16::MAX), None);
+
+        assert_eq!(
+            scratch.block(),
+            scratch.rect,
+            "a max width wider than the screen fills the scratch without overflowing"
+        );
+    }
+
+    #[test]
+    fn cursor_line_column_cache_stays_accurate_across_moves_edits_and_buffer_swaps() {
+        let mut scratch = scratch("abc\ndef", 80, 5);
+        assert_eq!(scratch.cursor_line_column(), (1, 1));
+        scratch.select_range(&(5..6));
+        assert_eq!(scratch.cursor_line_column(), (2, 2));
+        // Repeated read hits cache
+        assert_eq!(scratch.cursor_line_column(), (2, 2));
+        // Edit at same head byte bumps version and invalidates cache
+        scratch.perform(TextBoxAction::Insert('x'));
+        assert_eq!(scratch.cursor_line_column(), (2, 3));
+        // Swapping to another buffer resets cache even when version/head collide
+        scratch.open_buffer(Buffer::from("one\ntwo"));
+        assert_eq!(scratch.cursor_line_column(), (1, 1));
     }
 }

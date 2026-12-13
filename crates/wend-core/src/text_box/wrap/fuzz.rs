@@ -30,16 +30,20 @@ enum Call {
 }
 
 fn call() -> impl Strategy<Value = Call> {
-    // From no columns at all to wider than most lines, rows from none to a screenful
-    let cols = prop_oneof![Just(0), 1..=12u16, 13..=60u16];
-    let rows = 0..=8u16;
+    // From no columns at all to wider than u8::MAX (to exercise large tab widths), rows short
+    let cols = prop_oneof![Just(0), 1..=12u16, 13..=60u16, 260..=320u16];
+    let rows = 0..=4u16;
     // A row past the end of the line is clamped, so does a huge one
     let row = prop_oneof![3 => 0..4usize, 1 => Just(usize::MAX)];
+    let tab = prop_oneof![
+        3 => 1..=8usize,
+        1 => prop::sample::select(vec![255, 256, 300, usize::MAX]),
+    ];
     prop_oneof![
         2 => fuzz::text().prop_map(Call::Text),
         6 => (cols.clone(), rows, any::<usize>(), row)
             .prop_map(|(cols, rows, line, row)| Call::Rebuild { cols, rows, line, row }),
-        1 => (1..=8usize).prop_map(|width| Call::SetTabWidth(NonZeroUsize::new(width).unwrap())),
+        1 => tab.prop_map(|width| Call::SetTabWidth(NonZeroUsize::new(width).unwrap())),
         1 => (cols, any::<usize>()).prop_map(|(cols, line)| Call::LastRowOfLine { cols, line }),
     ]
 }

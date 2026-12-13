@@ -15,7 +15,8 @@ use crate::{buffer::Buffer, frame::Area, number};
 pub(super) struct Viewport {
     wrap: Wrap,
     dirty: bool,
-    /// Scratch space for `Wrap::last_row_of_line`, kept so that its memory is reused.
+    /// Scratch space for `Wrap::last_row_of_line` and `Wrap::row_of_byte`, kept so that its
+    /// memory is reused.
     line_probe: Wrap,
     /// How many rows to keep between the head and the top or bottom of the area.
     margin: usize,
@@ -134,26 +135,14 @@ impl Viewport {
         }
     }
 
-    /// Puts the line holding `byte` on top, then scrolls a screen at a time through it until
-    /// `byte` shows up. A jump never passes it, the margin pulls it into place below.
+    /// Puts the line holding `byte` on top, scrolled to the screen-sized page of wrapped rows
+    /// holding `byte`. A jump never passes it, the margin pulls it into place below.
     fn jump_to(&mut self, buffer: &Buffer, area: Area, byte: usize) {
-        let height = area.height();
-        self.rebuild_at(
-            buffer,
-            area,
-            ScrollOffset::new(buffer.rope().line_of_byte(byte), 0),
-        );
-        while self.wrap.find_byte(byte).is_none() {
-            let prev_offset = self.wrap.scroll_offset();
-            self.rebuild_at(
-                buffer,
-                area,
-                ScrollOffset::new(prev_offset.line, prev_offset.row + height.max(1)),
-            );
-            if self.wrap.scroll_offset() == prev_offset {
-                break;
-            }
-        }
+        let line = buffer.rope().line_of_byte(byte);
+        let step = area.height().max(1);
+        let row = self.line_probe.row_of_byte(buffer, area.cols, line, byte);
+        let start = (row / step) * step;
+        self.rebuild_at(buffer, area, ScrollOffset::new(line, start));
     }
 
     /// Scrolls up to `rows` rows with a single rebuild and returns how many it scrolled.
@@ -362,5 +351,20 @@ mod tests {
             .find_byte(view.selection.head())
             .unwrap();
         assert_eq!(pos.row, 2, "on the bottom margin");
+    }
+
+    #[test]
+    fn jumps_to_the_end_of_a_huge_single_line() {
+        let text = "a".repeat(20_000);
+        let mut view = tests::text_box(&text, 80, 24);
+        view.move_selection(Motion::File(Direction::Forward), false);
+        assert_eq!(view.selection.head(), text.len() - 1);
+        assert!(
+            view.viewport
+                .wrap()
+                .find_byte(view.selection.head())
+                .is_some(),
+            "the end of a huge single line is brought into view"
+        );
     }
 }

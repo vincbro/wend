@@ -4,14 +4,17 @@ use super::MessageKind;
 use crate::{
     buffer, config,
     input::{self, Failure},
+    overlay,
     places::Places,
-    syntax, text_box,
+    scratch, syntax, text_box,
 };
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("buffer operation failed")]
     Buffer(#[from] buffer::Error),
+    #[error(transparent)]
+    Scratch(#[from] scratch::Error),
     #[error("text box operation failed")]
     TextBox(#[from] text_box::Error),
     #[error("config is invalid")]
@@ -21,6 +24,8 @@ pub enum Error {
     Command(input::Error),
     #[error("the file shown has no path to save to")]
     NoPath,
+    #[error("unsaved changes")]
+    Unsaved(Box<[Option<Box<Path>>]>),
     #[error("{} is already open as another document", .0.display())]
     PathOpen(Box<Path>),
     #[error(transparent)]
@@ -40,7 +45,24 @@ impl Error {
             Self::Frontend(Failure::Language { .. } | Failure::Settings { .. }) => {
                 MessageKind::Warning
             }
-            _ => MessageKind::Error,
+            Self::Buffer(_)
+            | Self::Scratch(_)
+            | Self::TextBox(_)
+            | Self::Config(_)
+            | Self::Command(_)
+            | Self::NoPath
+            | Self::Unsaved(_)
+            | Self::PathOpen(_)
+            | Self::Frontend(
+                Failure::Read { .. }
+                | Failure::Write { .. }
+                | Failure::Config { .. }
+                | Failure::Search { .. }
+                | Failure::Shell { .. }
+                | Failure::Trust { .. },
+            )
+            | Self::Server { .. }
+            | Self::Syntax(_) => MessageKind::Error,
         }
     }
 
@@ -52,6 +74,16 @@ impl Error {
         let mut text = match self {
             Self::PathOpen(path) => {
                 format!("{} is already open as another document", places.shown(path))
+            }
+            Self::Unsaved(files) => {
+                let names: Vec<_> = files
+                    .iter()
+                    .map(|path| {
+                        path.as_deref()
+                            .map_or_else(|| "[scratch]".to_owned(), |path| places.shown(path))
+                    })
+                    .collect();
+                format!("unsaved changes in {} (use :q! to quit)", names.join(", "))
             }
             Self::Frontend(Failure::Read { path, reason }) => {
                 format!("failed to read {}: {reason}", places.shown(path))
@@ -72,3 +104,13 @@ impl Error {
 }
 
 pub type Result<T> = result::Result<T, Error>;
+
+impl From<overlay::Error> for Error {
+    fn from(error: overlay::Error) -> Self {
+        match error {
+            overlay::Error::TextBox(error) => Self::TextBox(error),
+            overlay::Error::Config(error) => Self::Config(error),
+            overlay::Error::Input(error) => Self::Command(error),
+        }
+    }
+}
