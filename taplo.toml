@@ -1,7 +1,10 @@
+# MANAGED by code-standards: copied from code-standards/templates/rust/, never edited
+# in a project (`just standards` fails on drift). To change it, change it upstream.
+
 # taplo formats every TOML file: `just fmt`. Keys keep their written order:
 # lint tables are grouped by reason, and cargo-sort sorts dependency tables.
 include = ["**/*.toml"]
-# code-standards/ is the submodule, formatted upstream
+# code-standards/ is the submodule: its own TOML files are formatted upstream, never by a project.
 exclude = ["target/**", "code-standards/**"]
 
 [formatting]

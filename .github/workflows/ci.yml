@@ -1,8 +1,9 @@
 name: CI
 
-# `just check`, one step per check so a failure names what failed, plus a build
-# on rust-version so the minimum we claim stays true. Pushes to main run it too,
-# which keeps main's caches warm for the PRs that branch off it.
+# `just check-full`, one step per check so a failure names what failed, the commit
+# messages and a build on rust-version. The pre-push hook runs the same checks with fewer
+# property test cases (`just pre-push`), so a check added here goes in that recipe too.
+# Pushes to main run it, which keeps main's caches warm for the PRs that branch off it.
 on:
   pull_request:
   push:
@@ -23,16 +24,23 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 90
 
     steps:
       - name: Check out repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          submodules: true
 
       - name: Set up tools
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just,cargo-sort,taplo,tree-sitter
+          # The CLI's crate, not `tree-sitter`, which is the library and has no binary.
+          # Pinned to the minor wend links (0.27), since the grammars it builds must load.
+          tool: just@1.59.0,cargo-sort@2.1.4,taplo@0.10.0,tree-sitter-cli@0.27.2
+
+      - name: Standards
+        run: just standards
 
       # The toolchain pinned in rust-toolchain.toml, plus the nightly rustfmt
       # pinned in the justfile, as on a laptop.
@@ -55,7 +63,7 @@ jobs:
         run: just doc
 
       - name: Test
-        run: just test
+        run: just test-full
 
   # Separate from check: a new advisory can fail this without the PR touching
   # dependencies, and that shouldn't hide whether the code itself passes.
@@ -71,7 +79,7 @@ jobs:
       - name: Set up tools
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just,cargo-machete,cargo-deny
+          tool: just@1.59.0,cargo-machete@0.9.2,cargo-deny@0.20.2
 
       - name: Set up Rust
         run: just toolchain
@@ -97,7 +105,7 @@ jobs:
       - name: Set up tools
         uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
         with:
-          tool: just
+          tool: just@1.59.0
 
       - name: Commit messages
         run: just commits ${{ github.event.pull_request.base.sha }}

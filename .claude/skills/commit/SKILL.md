@@ -21,7 +21,7 @@ If the current branch is `main` (or the project's default branch), mention it in
 
 ## 2. Review (skipped in direct mode)
 
-Invoke the `review` skill on the uncommitted diff. It runs the project's gate, reviews each language touched, merges the findings into one numbered list and asks what to implement: all, some by number, or none. Let it ask; don't ask again.
+Invoke the `review` skill on the uncommitted diff. It checks the design and the standards (with the project's gate), merges the findings into one numbered list and asks what to implement: all, some by number, or none. Let it ask; don't ask again.
 
 If it finds nothing, say so and go on to step 4.
 

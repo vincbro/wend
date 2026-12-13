@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Installed by `just hooks`. Runs `just pre-push` before a push. It differs from
+# the code-standards template on purpose: see STANDARDS.local.md.
+set -euo pipefail
+
+refuse() {
+    echo "pre-push: $1" >&2
+    exit 1
+}
+
+head=$(git rev-parse HEAD)
+pushes=
+while read -r _ sha _ _; do
+    # All zeros deletes a remote ref, which has nothing to check
+    [[ "$sha" =~ ^0+$ ]] && continue
+    commit=$(git rev-parse "$sha^{commit}")
+    [[ "$commit" == "$head" ]] || refuse "only the checked-out commit can be checked, so check out $commit to push it"
+    pushes=yes
+done
+[[ -n "$pushes" ]] || exit 0
+
+cd "$(git rev-parse --show-toplevel)"
+# The checks read the working tree, so it has to be what is pushed
+[[ -z "$(git status --porcelain)" ]] || refuse "commit or stash what \`git status\` lists first"
+
+# Git points a hook at this repository, which would send the git commands that the tests and
+# the grammar build run elsewhere to it too
+# shellcheck disable=SC2046 # one variable name per word
+unset $(git rev-parse --local-env-vars)
+exec just pre-push </dev/null

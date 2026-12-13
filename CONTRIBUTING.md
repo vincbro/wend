@@ -9,10 +9,11 @@ You need [rustup](https://rustup.rs) and [just](https://github.com/casey/just).
 The coding rules are in the `code-standards/` submodule: clone with `--recurse-submodules`, or run `git submodule update --init` in a clone you already have. Building wend doesn't need it, reading and reviewing code does.
 
 ```sh
-just toolchain   # installs the pinned Rust, nightly rustfmt, the cargo tools and the git hooks
+just setup       # initializes submodules, installs the pinned Rust, nightly rustfmt, cargo tools and git hooks
 just run FILE    # runs wend from source, opening FILE
-just check       # what CI runs: fmt, clippy, docs, tests, dependencies
-just check-full  # the same, with the property tests run for 40000 cases
+just check       # the everyday gate: standards, fmt, clippy, docs, tests (1000 cases per property test), dependencies
+just check-full  # the same with 40000 cases, as CI runs it
+just pre-push    # check, commit messages and the rust-version build: what the pre-push hook runs
 just theme NAME  # a new built-in theme: a copy of themes/default.toml to edit
 just grammars    # builds the Rust and Markdown grammars the tests, the benches and highlighting read
 ```
@@ -30,11 +31,11 @@ The workspace lives in `crates/`, one flat folder per crate, each named after it
 
 In `wend-core`:
 
-- `editor` holds the state and routes input: the `Workspace` of open documents and grammars, the frame pool, the status bar and the messages.
-- `overlay` has the windows that float over the editor: the command line, the search and a test overlay.
-- `scratch` is the document on screen, and `text_box` is the text it and every prompt is made of, with its `Viewport`, `Limits` and search state. `input_box` is the one-line box inside `text_box`.
+- `editor` holds the state and routes input: the `Workspace` of open documents and grammars, the frame pool, the status bar, server logs and the messages.
+- `overlay` has the windows that float over the editor: the command line, search, diagnostics, language servers, shell output, trust prompt and a test overlay.
+- `scratch` is the document on screen, and `text_box` is the text it and every prompt is made of, with its `Viewport`, `Limits`, `Annotations`, `HoverBox`, `FindPrompt` and search state. `input_box` is the one-line box inside `text_box`.
 - `input` has the keys, modes and actions, and `config` reads the config and builds the key trees.
-- `buffer` and `syntax` hold the text and its grammars, and `frame`, `layout` and `output` are what the frontend gets back.
+- `buffer`, `syntax`, `diagnostics`, `server` and `places` hold the text, its grammars, LSP diagnostics, server states and relative display paths; `frame`, `layout` and `output` are what the frontend gets back.
 
 Every other crate is named after its folder, with the `wend-` prefix. Every crate inherits its version, edition, lints and shared dependencies from the root `Cargo.toml`.
 
@@ -46,11 +47,11 @@ The coding rules are shared by every project through the `code-standards/` submo
 
 [STANDARDS.local.md](STANDARDS.local.md) holds what is specific to wend: the gate, the hot paths, the performance problems that are measured and not yet fixed, and the overrides of the shared rules.
 
-To check a change against the rules tools can't enforce, ask your coding agent to run the `review` skill (`.claude/skills/review/SKILL.md`). It runs `just check`, then checks the code against both rule files, and lists what it found without changing anything. The `commit` skill does the same before it commits. Any agent that reads [AGENTS.md](AGENTS.md) finds them.
+To check a change against the rules tools can't enforce, ask your coding agent to run the `review` skill (`.claude/skills/review/SKILL.md`). It runs both the `design` skill (checking `DESIGN.md` and `TESTING.md`) and the `standards` skill (checking `STYLE.md`, `PERFORMANCE.md`, and running `just check`), and lists what it found without changing anything. The `commit` skill does the same before it commits. Any agent that reads [AGENTS.md](AGENTS.md) finds them.
 
 ## Before you push
 
-`just check` needs to pass before you push. It checks formatting, clippy and rustdoc warnings, tests, and dependencies (below). On a pull request, CI also checks every commit message (see [Commits](#commits)).
+`just pre-push` needs to pass before you push, and the pre-push hook (`just hooks`) runs it: `just check` (formatting, clippy and rustdoc warnings, tests, and dependencies, below), the commit messages (see [Commits](#commits)) and a build on `rust-version`. It checks the working tree, so the hook only lets you push the checked-out commit with nothing uncommitted. CI runs the same on Linux, with 40000 cases per property test instead of 1000 (`just check-full`), so it can find what the hook didn't.
 
 ## Benchmarks
 
@@ -113,7 +114,7 @@ Scrolling moved whole lines, so a line that wrapped past the bottom of
 the screen could never be scrolled through. Scroll one row at a time.
 ```
 
-`just hooks`, run by `just toolchain`, installs a commit-msg hook that rejects anything else, and CI runs the same check (`just commits`) on every commit in a pull request.
+`just hooks`, run by `just toolchain`, installs a commit-msg hook that rejects anything else (and the pre-push hook that runs `just pre-push`), and CI runs the same check (`just commits`) on every commit in a pull request.
 
 ## Releases
 

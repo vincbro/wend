@@ -1,6 +1,9 @@
+# MANAGED by code-standards: copied from code-standards/templates/rust/, never edited
+# in a project (`just standards` fails on drift). To change it, change it upstream.
+#
 # Run through `just fmt`, which uses the nightly pinned in the justfile: the
 # import options below are nightly-only. A stable `cargo fmt` warns and skips
-# them, so `just fmt-check` is the source of truth. Style: code-standards/rust/STYLE.md.
+# them, so `just fmt-check` is the source of truth. Rules: code-standards/rust/STYLE.md.
 edition = "2024"
 style_edition = "2024"
 use_field_init_shorthand = true

@@ -1,3 +1,6 @@
+# MANAGED by code-standards: copied from code-standards/templates/rust/, never edited
+# in a project (`just standards` fails on drift). To change it, change it upstream.
+
 allow-dbg-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true

@@ -8,15 +8,20 @@ fmt_toolchain := "nightly-2026-10-13"
 default:
     @just --list
 
+# Everything a fresh clone needs: submodules, toolchains, cargo tools and git hooks
+setup:
+    git submodule update --init
+    just toolchain
+
 # Run wend from source; extra args go to wend: just run [args]
 run *args:
     cargo run -p wend -- {{ args }}
 
 # Create a theme that ships with wend, a copy of the default to edit: just theme NAME
 theme name:
-    test ! -e themes/{{ name }}.toml || { echo "themes/{{ name }}.toml already exists"; exit 1; }
-    cp themes/default.toml themes/{{ name }}.toml
-    @echo "created themes/{{ name }}.toml: change its colors and the comment at its top; the next build ships it"
+    test ! -e themes/{{ quote(name) }}.toml || { echo "themes/{{ quote(name) }}.toml already exists"; exit 1; }
+    cp themes/default.toml themes/{{ quote(name) }}.toml
+    @echo "created themes/{{ quote(name) }}.toml: change its colors and the comment at its top; the next build ships it"
 
 # Build the workspace
 build:
@@ -37,12 +42,37 @@ fix:
     cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets
     cargo +{{ fmt_toolchain }} fmt --all
 
-# The CI gate: run it before you push
-check: fmt-check clippy doc test deps
+# The everyday gate: run it before you call a change done
+check: standards fmt-check clippy doc test deps
 
-# The CI gate with every property test run for 40000 cases instead of 256, which takes
-# a few minutes: run it before a release and after touching a stateful type
-check-full: fmt-check clippy doc test-full deps
+# The gate with 40000 cases per property test, as CI runs it: after touching a stateful type
+check-full: standards fmt-check clippy doc test-full deps
+
+# What the pre-push hook runs: all that CI does, with `check`'s fewer cases per property test
+pre-push: commits check msrv
+
+# Managed files are changed upstream, never in the project.
+# `.githooks/pre-push` is excluded because wend overrides it to run `just pre-push` (see STANDARDS.local.md).
+
+# Fail if a managed config file or git hook differs from code-standards/templates
+standards:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    [ -d code-standards/templates ] || { echo "code-standards submodule missing: git submodule update --init" >&2; exit 1; }
+    status=0
+    for pair in rust/rustfmt.toml:rustfmt.toml rust/clippy.toml:clippy.toml rust/taplo.toml:taplo.toml githooks/commit-msg:.githooks/commit-msg; do
+        diff -q "code-standards/templates/${pair%%:*}" "${pair#*:}" >/dev/null 2>&1 \
+            || { echo "${pair#*:} differs from code-standards/templates/${pair%%:*}: copy it over, or change it upstream" >&2; status=1; }
+    done
+    exit $status
+
+# Build on rust-version, the oldest Rust wend says it builds on, in a target folder of its own
+msrv:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+    rustup toolchain install "$msrv" --profile minimal
+    CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/msrv}" cargo "+$msrv" build --workspace --all-targets --locked
 
 # Fail on any file `just fmt` would change
 fmt-check:
@@ -58,11 +88,10 @@ clippy:
 doc:
     RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --locked
 
-# Build the grammars that the tests and the benches highlight with (Rust, and the two of Markdown),
-# with `wend grammar build`, into the cache wend reads (`wend/grammars/<name>/<rev>` under
-# $XDG_CACHE_HOME or ~/.cache), from the commits that config/default.toml pins. It reads the default config and not
-# yours, so what the tests find is what they expect. Needs git and the tree-sitter CLI, and builds
-# nothing when the grammar is there.
+# Builds Rust and Markdown grammars into $XDG_CACHE_HOME/wend/grammars from config/default.toml,
+# ignoring your personal config. Needs git and tree-sitter CLI; skips grammars already built.
+
+# Build the grammars that the tests and the benches highlight with
 grammars:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -70,32 +99,32 @@ grammars:
     trap 'rm -rf "$config"' EXIT
     XDG_CONFIG_HOME="$config" cargo run --quiet -p wend -- grammar build rust markdown markdown_inline
 
-# Run every test in the workspace
+# Run every test in the workspace, the property tests for 1000 cases each
 test: grammars
-    cargo test --workspace --locked
+    PROPTEST_CASES=1000 cargo test --workspace --locked
 
 # Run every test in the workspace, the property tests for 40000 cases each
 test-full: grammars
     PROPTEST_CASES=40000 cargo test --workspace --locked
 
-# Time an editing session over growing files; criterion compares with the last
-# run. Extra args go to criterion: just bench [args]
+# Criterion compares with the last run.
+
+# Time an editing session over growing files: just bench [args]
 bench *args: grammars
     cargo bench -p wend-core --bench session -- {{ args }}
 
-# Time a key press to the written frame, and the frames per second. Extra args go
-# to criterion: just bench-latency [args]
+# Time a key press to the written frame, and the frames per second: just bench-latency [args]
 bench-latency *args: grammars
     cargo bench -p wend --bench latency -- {{ args }}
 
-# Time key presses on the real release binary, through a pseudo terminal. Extra args
-# go to the script: just bench-e2e [--size 100000]
+# Time key presses on the real release binary, through a pseudo terminal: just bench-e2e [--size 100000]
 bench-e2e *args:
     cargo build --release -p wend
     python3 scripts/e2e_latency.py {{ args }}
 
-# Fail on unused dependencies, or on any cargo-deny check in deny.toml:
-# advisories, licenses, dependencies not shared through the workspace, sources
+# cargo-deny checks advisories, licenses, dependencies not shared through the workspace and sources.
+
+# Fail on unused dependencies or on any cargo-deny check in deny.toml
 deps:
     cargo machete
     cargo deny --locked check
@@ -103,21 +132,22 @@ deps:
 # Build the docs, private items included, and open a crate's page: just docs [crate]
 docs crate="wend_core":
     cargo doc --workspace --no-deps --document-private-items
-    open target/doc/{{ crate }}/index.html
+    open target/doc/{{ quote(crate) }}/index.html
 
 # Set every crate's version, internal requirements included: just bump 0.1.0
 bump version:
     cargo set-version --workspace {{ quote(version) }}
 
-# Install the pinned toolchain from rust-toolchain.toml and the nightly rustfmt
-# `just fmt` uses, and off CI the cargo tools other recipes call (CI installs
-# those prebuilt) and the git hooks
+# That is rust-toolchain.toml's toolchain and the nightly rustfmt `just fmt` uses. CI installs
+# the cargo tools prebuilt.
+
+# Install the pinned toolchains, and off CI the cargo tools and git hooks
 toolchain:
     rustup toolchain install
     rustup toolchain install {{ fmt_toolchain }} --profile minimal --component rustfmt
     @[ -n "${CI:-}" ] || just _tools hooks
 
-# Use the hooks in .githooks: commit-msg checks code-standards/COMMITS.md S-COMMITS
+# Use the hooks in .githooks: commit-msg checks the message, pre-push runs `just pre-push`
 hooks:
     git config core.hooksPath .githooks
 
@@ -150,6 +180,6 @@ commits base="origin/main":
     done
     exit $status
 
-# Each tool only if it's missing: command:crate
+# Each tool only if it's missing: command:crate@version
 _tools:
-    for tool in cargo-set-version:cargo-edit cargo-machete:cargo-machete cargo-deny:cargo-deny cargo-sort:cargo-sort taplo:taplo-cli; do command -v "${tool%%:*}" >/dev/null || cargo install --locked "${tool#*:}"; done
+    for tool in cargo-set-version:cargo-edit@0.13.13 cargo-machete:cargo-machete@0.9.2 cargo-deny:cargo-deny@0.20.2 cargo-sort:cargo-sort@2.1.4 taplo:taplo-cli@0.10.0 tree-sitter:tree-sitter-cli@0.27.2; do command -v "${tool%%:*}" >/dev/null || cargo install --locked "${tool#*:}"; done

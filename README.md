@@ -16,7 +16,7 @@ You need [rustup](https://rustup.rs) and [just](https://github.com/casey/just). 
 ```sh
 git clone --recurse-submodules https://github.com/vincbro/wend
 cd wend
-just run src/main.rs   # runs wend from source on a file
+just run crates/wend-cli/src/main.rs   # runs wend from source on a file
 cargo install --path crates/wend-cli   # installs the `wend` binary
 ```
 
@@ -42,9 +42,10 @@ A file is opened as it is, so `EDITOR=wend` works for `git commit` and the like.
 - **Shell commands.** `:sh ls | wc -l` runs a command and shows what it prints in a window as it comes in, with the same keys as the text, so it can be searched and scrolled. Closing the window with `Esc` stops the command.
 - **Search the project.** `<leader>f` lists the files that match a query and `<leader>/` the lines that do, and `Enter` opens the result.
 - **Config and themes.** One file for every setting and key, and eleven built-in themes.
+- **Language server diagnostics.** Configured language servers start for trusted project roots, report diagnostics inline, underlined, in a hover box, and in a diagnostics list, and show their status and logs.
 - **Fast drawing.** Only the cells that changed since the last frame are written to the terminal.
 
-Not yet: opening a second file other than through search, waypoints, a language server, other languages. [TODO.md](TODO.md) has the order they come in.
+Not yet: waypoints, LSP requests (go to definition, completion, rename), live file watching, remote editing. [TODO.md](TODO.md) has the order they come in.
 
 ## Keys
 
@@ -108,7 +109,7 @@ The rules below are the design wend is being built toward. Some of it is built, 
 - **Waypoints, not tabs.** Mark a spot, bind it to a key: `leader w c` takes you to `Cargo.toml`. Waypoints belong to the project, not the path, so they work wherever the repo is checked out, worktrees included. They follow the code when it moves around them. Cross-project waypoints work too.
 - **Remote editing over SSH.** Nothing to install on the other end.
 - **Live files.** When something else changes a file (a formatter, git, an agent), you see it change in the buffer. See [Live files](#live-files).
-- **Strong defaults.** Some choices can't be changed. If they don't fit how you work, [Alternatives](#alternatives) has editors that might. No hard feelings.
+- **Strong defaults, yours to change.** wend works with no config file. Whatever can be a setting is one, in the one config file, so you can tune it to how you work, down to the commands it runs.
 
 ### Namespaces
 
