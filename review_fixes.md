@@ -89,6 +89,10 @@ Decided with the user:
 
 ## Progress (2026-12-13, to resume after a limit)
 
+**Status:** 53 of 54 items done. Only #22 (open, waits for the user) and the verification steps below are left. The working tree was clean at the last check.
+
+**Commits:** `7420aea` (tooling and standards: group E config, recipes, pinned tools) and `a826a4f` (code: groups A to D and the code part of E and the docs).
+
 **Done and committed:** groups A, B, C, D and E, every item except #22. At the last run `just standards`, fmt, clippy, doc, machete, deny and `PROPTEST_CASES=1000 cargo test --workspace` all passed (199 + 467 + 96 tests). The `review` skill (design and standards) was run on the whole diff and its findings were fixed.
 
 **Left to do:**
