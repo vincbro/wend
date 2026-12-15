@@ -1,10 +1,12 @@
 use std::num::NonZeroUsize;
 
+use wend_term::number;
+
 use super::{
     Direction, TextBox,
     wrap::{ScrollOffset, SlotPosition, Wrap},
 };
-use crate::{buffer::Buffer, frame::Area, number};
+use crate::{buffer::Buffer, frame::Area};
 
 /// Which part of a buffer shows in an area: the wrapped rows from the scroll offset on.
 ///

@@ -1,6 +1,8 @@
 use std::ops;
 
-use crate::{frame::Grapheme, number};
+use wend_term::number;
+
+use crate::frame::Grapheme;
 
 /// Describes a grapheme as laid out: the bytes it covers, and how many tail slots follow
 /// its own slot.

@@ -364,9 +364,11 @@ fn line_start(text: &str, byte: usize) -> usize {
 }
 
 fn line_end(text: &str, byte: usize) -> usize {
-    let after = text[byte..]
-        .find('\n')
-        .map_or(text.len(), |offset| byte + offset);
+    // A `\r` ends a line only as the first half of `\r\n`, so one at the end of the text is text
+    let Some(offset) = text[byte..].find('\n') else {
+        return text.len();
+    };
+    let after = byte + offset;
     if after > 0 && text.as_bytes()[after - 1] == b'\r' {
         after - 1
     } else {

@@ -15,7 +15,6 @@ pub use file_path::FilePath;
 pub mod frame;
 pub mod input;
 pub mod layout;
-mod number;
 pub mod output;
 mod overlay;
 pub mod places;
@@ -23,6 +22,7 @@ pub mod scratch;
 pub mod server;
 pub mod syntax;
 pub mod text_box;
+pub mod theme;
 
 /// The text of a buffer, which an `Output::Save` carries, so a frontend names it from here and
 /// its version can't differ from the core's.
@@ -33,3 +33,8 @@ pub use crop::Rope;
 #[cfg(test)]
 #[path = "../tests/support/grammar.rs"]
 pub(crate) mod test_grammar;
+
+/// A theme that tells the layers of a cell apart, so the tests can read what an element said.
+#[cfg(test)]
+#[path = "../tests/support/probe.rs"]
+pub(crate) mod probe;

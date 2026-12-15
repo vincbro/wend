@@ -1,7 +1,7 @@
 //! How fast a key reaches the terminal, and how often a frame can be redrawn.
 //!
 //! Both run the whole path of the frontend with no terminal attached: `Editor::apply`
-//! (parsing included), the frame it sends out, `draw::render_frame` building the escape
+//! (parsing included), the frame it sends out, `Screen::present` building the escape
 //! sequences, and one write of them to `/dev/null`. Only the terminal itself is missing,
 //! so the numbers are what wend adds to a key press.
 //!
@@ -15,8 +15,6 @@ use std::{
     fmt::{self, Write as _},
     fs::{File, OpenOptions},
     hint,
-    io::Write,
-    mem,
     path::Path,
     sync::OnceLock,
     time::{Duration, Instant},
@@ -35,6 +33,7 @@ use wend_core::{
     output::Output,
     syntax::LanguageTag,
 };
+use wend_term::screen::Screen;
 
 // The Rust grammar of the benches, read from the cache `just grammars` fills
 #[path = "../../wend-core/tests/support/grammar.rs"]
@@ -44,12 +43,7 @@ mod grammar;
 // These files carry unit tests that the bench, with no test harness, never runs
 #[allow(
     dead_code,
-    reason = "test helpers of the file are compiled but not run here"
-)]
-#[path = "../src/draw.rs"]
-mod draw;
-#[allow(
-    dead_code,
+    unused_imports,
     reason = "test helpers of the file are compiled but not run here"
 )]
 #[path = "../src/theme.rs"]
@@ -261,16 +255,14 @@ impl Files {
 /// An editor and the frontend's half of the loop around it.
 struct Session {
     editor: Editor,
-    /// The frame `redraw` draws into.
-    frame: Frame,
-    /// The frame on screen, kept to draw only what differs from it. None in the `full` mode,
-    /// and before the first frame.
-    screen: Option<Frame>,
+    /// The frame `redraw` draws into, none while the screen holds it.
+    frame: Option<Frame>,
+    /// A second frame, for when the screen holds the first.
+    spare: Option<Frame>,
+    /// What the terminal shows, which is what a diff is made against. In the `full` mode it is
+    /// forgotten after every frame.
+    screen: Screen,
     diff: bool,
-    /// Built once, like the frontend's, so a frame doesn't time reading a theme file.
-    theme: theme::Theme,
-    /// One frame's bytes, reused like the frontend's.
-    bytes: Vec<u8>,
     sink: File,
     /// Outputs the editor sent that are not handled yet.
     outputs: Vec<Output>,
@@ -285,14 +277,13 @@ impl Session {
         let area = Area::new(COLS, ROWS);
         let mut editor = Editor::new(area, &Config::default())
             .expect("the wasm engine starts on every platform");
-        let frame = editor.frame();
+        let (frame, spare) = (editor.frame(), editor.frame());
         let mut session = Self {
             editor,
-            frame,
-            screen: None,
+            frame: Some(frame),
+            spare: Some(spare),
+            screen: Screen::new(),
             diff,
-            theme: theme::Theme::built_in("default").expect("default is built in"),
-            bytes: Vec::new(),
             sink: OpenOptions::new()
                 .write(true)
                 .open("/dev/null")
@@ -301,6 +292,10 @@ impl Session {
             file: kind.file(),
             source: text.to_owned(),
         };
+        // Built once, so a frame doesn't time reading a theme file
+        session.deliver(Input::Theme(Box::new(
+            theme::built_in("default").expect("default is built in"),
+        )));
         session.deliver(Input::File {
             path: file_path(kind.file()),
             name: Path::new("/").join(kind.file()).into(),
@@ -347,18 +342,7 @@ impl Session {
 
     /// Draws `frame` and gives the editor back the frame that was on screen before it.
     fn show(&mut self, frame: Frame) {
-        write(
-            &frame,
-            self.screen.as_ref(),
-            &self.theme,
-            &mut self.bytes,
-            &mut self.sink,
-        );
-        let returned = if self.diff {
-            self.screen.replace(frame)
-        } else {
-            Some(frame)
-        };
+        let returned = self.write(frame);
         if let Some(returned) = returned {
             self.editor.apply(Input::Drawn(returned));
         }
@@ -391,36 +375,31 @@ impl Session {
 
     /// Draws the frame again with nothing changed.
     fn redraw(&mut self) {
-        self.editor.update_frame(&mut self.frame);
-        write(
-            &self.frame,
-            self.screen.as_ref(),
-            &self.theme,
-            &mut self.bytes,
-            &mut self.sink,
-        );
+        let mut frame = self
+            .frame
+            .take()
+            .or_else(|| self.spare.take())
+            .expect("one of the two frames is free");
+        self.editor.update_frame(&mut frame);
+        self.frame = self.write(frame);
+    }
+
+    /// Writes `frame` out in one go, as the frontend does, over what the terminal shows when the
+    /// draw uses that. Returns the frame that is free to draw into again.
+    fn write(&mut self, frame: Frame) -> Option<Frame> {
         if !self.diff {
-            return;
+            drop(self.screen.invalidate());
         }
-        match &mut self.screen {
-            Some(screen) => mem::swap(screen, &mut self.frame),
-            None => self.screen = Some(self.frame.clone()),
+        let replaced = self
+            .screen
+            .present(frame, &mut self.sink)
+            .expect("writing to /dev/null works");
+        if self.diff {
+            replaced
+        } else {
+            self.screen.invalidate()
         }
     }
-}
-
-/// Turns `frame` into escape sequences in `bytes` and writes them out in one go, as the
-/// frontend does. `screen` is the frame the terminal shows, if the draw uses it.
-fn write(
-    frame: &Frame,
-    screen: Option<&Frame>,
-    theme: &theme::Theme,
-    bytes: &mut Vec<u8>,
-    sink: &mut File,
-) {
-    bytes.clear();
-    draw::render_frame(frame, screen, theme, bytes).expect("a Vec takes any write");
-    sink.write_all(bytes).expect("writing to /dev/null works");
 }
 
 /// How the sessions of a run are made: a new one for each run, or one for all of them that starts

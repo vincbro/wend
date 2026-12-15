@@ -1,12 +1,12 @@
 use std::{collections::VecDeque, time::Duration};
 
 use unicode_width::UnicodeWidthStr;
+use wend_term::number;
 
 use crate::{
     config::Messages,
-    frame::{Area, Content, Rect, Style},
+    frame::{Area, Content, Look, Rect},
     layout::{self, Canvas, text},
-    number,
 };
 
 #[cfg(test)]
@@ -206,7 +206,7 @@ fn draw(notice: &Notice, rect: Rect, row: u16, canvas: &mut Canvas<'_>) -> u16 {
     );
     layout::draw_outline(block, content, canvas);
     for (at, line) in (1..rows - 1).zip(text::lines(&notice.text, room)) {
-        text::write(canvas, block, at, 2, line, Style::from(content));
+        text::write(canvas, block, at, 2, line, Look::from(content));
     }
     row + rows
 }
@@ -216,7 +216,7 @@ mod tests {
     use std::num::NonZeroUsize;
 
     use super::*;
-    use crate::frame::Frame;
+    use crate::{frame::Frame, theme::Theme};
 
     fn config(history: usize) -> Messages {
         Messages {
@@ -234,7 +234,7 @@ mod tests {
     fn rows(notifications: &mut Notifications, cols: u16, rows: u16) -> Vec<String> {
         let area = Area::new(cols, rows);
         let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         notifications.render(Rect::new(0, 0, area), &mut canvas);
         (0..rows)
             .map(|row| {

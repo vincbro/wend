@@ -60,6 +60,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed"
 
 [[package]]
+name = "arrayvec"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1465,6 +1471,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
+name = "vt100"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
+dependencies = [
+ "itoa",
+ "unicode-width",
+ "vte",
+]
+
+[[package]]
+name = "vte"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5924018406ce0063cd67f8e008104968b74b563ee1b85dde3ed1f7cb87d3dbd"
+dependencies = [
+ "arrayvec",
+ "memchr",
+]
+
+[[package]]
 name = "walkdir"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1712,14 +1739,13 @@ dependencies = [
  "anyhow",
  "az",
  "criterion",
- "crossterm",
  "lexopt",
  "lsp-types",
  "proptest",
  "serde",
  "serde_json",
- "toml_edit",
  "wend-core",
+ "wend-term",
 ]
 
 [[package]]
@@ -1736,6 +1762,36 @@ dependencies = [
  "tree-sitter",
  "unicode-segmentation",
  "unicode-width",
+ "wend-term",
+]
+
+[[package]]
+name = "wend-dummy"
+version = "0.0.1"
+dependencies = [
+ "az",
+ "wend-term",
+ "wend-ui",
+]
+
+[[package]]
+name = "wend-term"
+version = "0.0.1"
+dependencies = [
+ "az",
+ "crossterm",
+ "proptest",
+ "serde",
+ "unicode-width",
+ "vt100",
+]
+
+[[package]]
+name = "wend-ui"
+version = "0.0.1"
+dependencies = [
+ "az",
+ "proptest",
 ]
 
 [[package]]

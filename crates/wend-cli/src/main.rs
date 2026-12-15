@@ -14,28 +14,26 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow};
-use crossterm::{event, terminal};
 use wend_core::{
     editor::Editor,
-    frame::{Area, Frame},
+    frame::Area,
     input::{
         Failure, Input, Message,
         action::{Action, EditorAction},
     },
     places::Places,
 };
+use wend_term::{event, screen};
 
 use crate::{
     files::Files,
     lsp::Lsp,
     router::{Routed, Router},
-    screen::TerminalGuard,
     trust::Trust,
 };
 
 mod args;
 mod config;
-mod draw;
 mod editor_loop;
 mod files;
 mod grammar;
@@ -46,7 +44,6 @@ mod process;
 mod real_path;
 mod resolve;
 mod router;
-mod screen;
 mod search;
 mod shell;
 mod theme;
@@ -123,12 +120,14 @@ fn edit(file: Option<Box<Path>>) -> Result<()> {
         input_tx.clone(),
     );
 
-    let _guard = TerminalGuard::enter().context("failed to set up the terminal")?;
+    let _guard = screen::TerminalGuard::enter().context("failed to set up the terminal")?;
 
-    let window = terminal::window_size().context("failed to read the terminal size")?;
-    let area = Area::new(window.columns, window.rows);
+    let area = screen::size().context("failed to read the terminal size")?;
     let editor = Editor::new(area, &config).context("failed to start the editor")?;
 
+    input_tx
+        .send(Input::Theme(Box::new(theme)))
+        .context("failed to send the theme")?;
     send_start(&input_tx, area, &root, is_trusted, &problems, file)?;
 
     let editor_thread = thread::spawn(move || editor_loop::run(editor, &input_rx, &output_tx));
@@ -136,11 +135,8 @@ fn edit(file: Option<Box<Path>>) -> Result<()> {
     let terminal_tx = input_tx.clone();
     thread::spawn(move || {
         while let Ok(event) = event::read() {
-            let Some(input) = input::to_input(&event) else {
-                continue;
-            };
             // The editor is gone, nobody is left to read input
-            if terminal_tx.send(input).is_err() {
+            if terminal_tx.send(input::to_input(event)).is_err() {
                 return;
             }
         }
@@ -148,12 +144,8 @@ fn edit(file: Option<Box<Path>>) -> Result<()> {
         drop(terminal_tx.send(Input::Action(Action::Editor(EditorAction::ForceQuit))));
     });
 
-    // One frame's bytes, kept between frames so it only grows when a frame is bigger than
-    // any before
-    let mut buf = Vec::new();
-
-    // The frame the terminal shows, so the next one only draws what differs from it
-    let mut on_screen: Option<Frame> = None;
+    // What the terminal shows, so the next frame only writes what differs from it
+    let mut terminal = screen::Screen::new();
     let mut quit = false;
 
     for output in output_rx {
@@ -168,19 +160,15 @@ fn edit(file: Option<Box<Path>>) -> Result<()> {
             }
             Routed::Handed => continue,
         };
-        buf.clear();
-        draw::render_frame(&frame, on_screen.as_ref(), &theme, &mut buf)
-            .context("failed to draw the screen")?;
         if panicked.load(Ordering::SeqCst) {
             break;
         }
-        let mut out = io::stdout().lock();
-        out.write_all(&buf)
-            .and_then(|()| out.flush())
+        let replaced = terminal
+            .present(frame, &mut io::stdout().lock())
             .context("failed to draw the screen")?;
 
         // The editor gets the frame before this one back, which is no longer on screen
-        if let Some(replaced) = on_screen.replace(frame)
+        if let Some(replaced) = replaced
             && input_tx.send(Input::Drawn(replaced)).is_err()
         {
             break;

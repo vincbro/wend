@@ -11,6 +11,7 @@ use crate::{
     places::Places,
     server::{ServerKey, ServerState},
     syntax::LanguageTag,
+    theme::Theme,
 };
 
 pub mod action;
@@ -121,6 +122,9 @@ pub enum Input {
     /// A new config, read by the frontend from wherever it is kept, to replace the one the
     /// editor has.
     Config(Box<Config>),
+    /// A new theme, read by the frontend, to replace the one the editor draws with. Until one
+    /// comes every cell is drawn in the terminal's own colors.
+    Theme(Box<Theme>),
     /// Something to tell the user.
     Message(Message),
     /// How long the editor has run. The core has no clock, so this is all it knows of time. The

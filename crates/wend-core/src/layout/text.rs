@@ -4,12 +4,10 @@ use std::iter;
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+use wend_term::number;
 
 use super::Canvas;
-use crate::{
-    frame::{Cell, CellPosition, Grapheme, Rect, Style},
-    number,
-};
+use crate::frame::{Cell, CellPosition, Grapheme, Look, Rect};
 
 /// Writes `text` on the row `row` of `rect` from its column `col`, up to the last grapheme that
 /// fits whole. Returns the column after it.
@@ -19,7 +17,7 @@ pub(crate) fn write(
     row: u16,
     mut col: usize,
     text: &str,
-    style: Style,
+    style: Look,
 ) -> usize {
     for symbol in text.graphemes(true) {
         let grapheme = Grapheme::from_bytes_iter(symbol.bytes());
@@ -35,9 +33,8 @@ pub(crate) fn write(
                 } else {
                     Grapheme::from_char(' ')
                 },
-                style,
+                look: style,
                 covered: offset > 0,
-                ..Cell::default()
             };
             let at = rect.col + number::exact::<usize, u16>(col + offset);
             canvas.write(CellPosition::new(at, rect.row + row), cell);

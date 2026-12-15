@@ -9,11 +9,11 @@ impl Layer {
     pub const BOTTOM: Self = Self(0);
 
     /// Above whatever elements float, for what nothing may cover.
-    pub(crate) const TOP: Self = Self(u8::MAX);
+    pub const TOP: Self = Self(u8::MAX);
 
     /// Returns the layer `steps` above this one.
     #[must_use]
-    pub(crate) fn lift(self, steps: u8) -> Self {
+    pub fn lift(self, steps: u8) -> Self {
         Self(self.0 + steps)
     }
 }

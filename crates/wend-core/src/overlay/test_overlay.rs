@@ -117,11 +117,11 @@ fn view(text: &str, config: &Config) -> Result<TextBox> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::Frame;
+    use crate::{frame::Frame, theme::Theme};
 
     fn drawn(cols: u16, rows: u16) -> Frame {
         let mut frame = Frame::new(Area::new(cols, rows), None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(cols, rows));
         canvas.child(&mut TestOverlay::new(&Config::default()).unwrap(), all);
         frame

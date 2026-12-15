@@ -3,7 +3,7 @@ use std::path::Path;
 use proptest::prelude::*;
 
 use super::*;
-use crate::{frame::Frame, input::key::KeyCode, layout::Canvas, overlay::Overlay};
+use crate::{frame::Frame, input::key::KeyCode, layout::Canvas, overlay::Overlay, theme::Theme};
 
 const FOLDERS: [&str; 3] = ["/p", "/a/very/long/folder/漢字/e\u{301}", "/line\nbreak"];
 
@@ -62,7 +62,7 @@ proptest! {
                 Call::Draw(cols, rows) => {
                     let area = Area::new(cols, rows);
                     let mut frame = Frame::new(area, None);
-                    Canvas::root(&mut frame).child(&mut overlay, Rect::new(0, 0, area));
+                    Canvas::root(&mut frame, &Theme::PLAIN).child(&mut overlay, Rect::new(0, 0, area));
                 }
             }
             overlay.check_invariants();

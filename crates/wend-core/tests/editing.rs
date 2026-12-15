@@ -2,6 +2,8 @@ use std::{num::NonZeroUsize, path::Path, time::Duration};
 
 #[path = "support/grammar.rs"]
 mod grammar;
+#[path = "support/probe.rs"]
+mod probe;
 
 use wend_core::{
     FilePath,
@@ -76,6 +78,7 @@ const STATUS_ROWS: u16 = 1;
 fn editor(text: &str, cols: u16, rows: u16) -> Editor {
     let mut editor = Editor::new(Area::new(cols, rows + STATUS_ROWS), &Config::default())
         .expect("the wasm engine starts");
+    exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
     let file = Input::File {
         path: file_path("a.txt"),
         name: Path::new("/").join("a.txt").into(),
@@ -313,6 +316,7 @@ mod tests {
     /// The editor with the file `name` open, and the outputs that came of opening it.
     fn opened(name: &str, text: &str, cols: u16) -> (Editor, Vec<Output>) {
         let mut editor = Editor::new(Area::new(cols, 3 + STATUS_ROWS), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path(name),
             name: Path::new("/").join(name).into(),
@@ -542,6 +546,7 @@ mod tests {
     #[test]
     fn keys_in_frame_out() {
         let mut editor = Editor::new(Area::new(20, 3), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path("a.txt"),
             name: Path::new("/").join("a.txt").into(),
@@ -571,6 +576,7 @@ mod tests {
     #[test]
     fn highlights_reach_the_frame_once_the_grammar_loads() {
         let mut editor = Editor::new(Area::new(20, 3), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path("a.rs"),
             name: Path::new("/").join("a.rs").into(),
@@ -579,19 +585,14 @@ mod tests {
         };
         let plain = send(&mut editor, file);
         assert_eq!(
-            plain[0].get(CellPosition::new(GUTTER, 0)).style.content,
+            probe::content(plain[0].get(CellPosition::new(GUTTER, 0))),
             Content::Plain,
             "no colors until the grammar is there"
         );
 
         let loaded = send(&mut editor, rust_language());
 
-        let content = |col: u16| {
-            loaded[0]
-                .get(CellPosition::new(GUTTER + col, 0))
-                .style
-                .content
-        };
+        let content = |col: u16| probe::content(loaded[0].get(CellPosition::new(GUTTER + col, 0)));
         assert_eq!(content(0), Content::Text(Highlight::Keyword), "the f of fn");
         assert_eq!(
             content(3),
@@ -658,7 +659,7 @@ mod tests {
             "the text is still there"
         );
         assert_eq!(
-            frames[0].get(CellPosition::new(GUTTER, 0)).style.content,
+            probe::content(frames[0].get(CellPosition::new(GUTTER, 0))),
             Content::Plain,
             "without a grammar it is plain text"
         );
@@ -751,6 +752,7 @@ mod tests {
     /// what it asked for since.
     fn markdown_with(text: &str) -> (Editor, Vec<Output>) {
         let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         editor.apply(Input::File {
             path: file_path("a.md"),
             name: Path::new("/").join("a.md").into(),
@@ -767,12 +769,7 @@ mod tests {
     fn row_of(editor: &mut Editor, row: u16) -> Vec<Content> {
         let frame = editor.frame();
         (0..30)
-            .map(|col| {
-                frame
-                    .get(CellPosition::new(GUTTER + col, row))
-                    .style
-                    .content
-            })
+            .map(|col| probe::content(frame.get(CellPosition::new(GUTTER + col, row))))
             .collect()
     }
 
@@ -800,6 +797,7 @@ mod tests {
     #[test]
     fn a_language_that_is_loaded_already_is_not_asked_for() {
         let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         editor.apply(Input::File {
             path: file_path("a.md"),
             name: Path::new("/").join("a.md").into(),
@@ -860,6 +858,7 @@ mod tests {
     #[test]
     fn a_language_that_failed_to_load_is_not_asked_for_again_in_a_fence() {
         let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         editor.apply(Input::File {
             path: file_path("a.md"),
             name: Path::new("/").join("a.md").into(),
@@ -922,6 +921,7 @@ mod tests {
     /// once the grammars are loaded.
     fn markdown_row(text: &str, row: u16) -> Vec<Content> {
         let mut editor = Editor::new(Area::new(40, 6), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         send(
             &mut editor,
             Input::File {
@@ -933,12 +933,7 @@ mod tests {
         );
         let loaded = send(&mut editor, markdown_language());
         (0..30)
-            .map(|col| {
-                loaded[0]
-                    .get(CellPosition::new(GUTTER + col, row))
-                    .style
-                    .content
-            })
+            .map(|col| probe::content(loaded[0].get(CellPosition::new(GUTTER + col, row))))
             .collect()
     }
 
@@ -1022,6 +1017,7 @@ mod tests {
     fn a_second_file_of_a_loaded_language_is_highlighted_without_asking_again() {
         let mut editor =
             Editor::new(Area::new(20, 3), &Config::default()).expect("the wasm engine starts");
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         exchange(&mut editor, rust_file());
         exchange(&mut editor, rust_language());
 
@@ -1047,7 +1043,7 @@ mod tests {
             })
             .expect("a frame is drawn for the new file");
         assert_eq!(
-            frame.get(CellPosition::new(GUTTER, 0)).style.content,
+            probe::content(frame.get(CellPosition::new(GUTTER, 0))),
             Content::Text(Highlight::Keyword),
             "the fn of the second file"
         );
@@ -1195,6 +1191,7 @@ mod tests {
         ] {
             let config = Config::parse(&format!("border = \"{name}\"")).unwrap();
             let mut editor = Editor::new(Area::new(40, 10), &config).unwrap();
+            exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
             let frame = press(&mut editor, ":");
 
@@ -1266,24 +1263,19 @@ mod tests {
     #[test]
     fn a_save_that_has_nowhere_to_go_is_told_and_the_editor_goes_on() {
         let mut editor = Editor::new(Area::new(80, 4), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
         let frame = press(&mut editor, ":w\n");
 
         let said = "the file shown has no path to save to";
         let row = popup_row(&frame, said).expect("it pops up");
         assert_eq!(
-            frame
-                .get(CellPosition::new(frame.area().cols - 3, row))
-                .style
-                .content,
+            probe::content(frame.get(CellPosition::new(frame.area().cols - 3, row))),
             Content::Error,
             "in the style of an error"
         );
         assert_eq!(
-            frame
-                .get(CellPosition::new(frame.area().cols - 1, row))
-                .style
-                .content,
+            probe::content(frame.get(CellPosition::new(frame.area().cols - 1, row))),
             Content::Error,
             "and so is its outline"
         );
@@ -1297,6 +1289,7 @@ mod tests {
     #[test]
     fn what_the_frontend_failed_at_is_said_with_its_reason() {
         let mut editor = Editor::new(Area::new(80, 4), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let failures = [
             (
                 Failure::Read {
@@ -1328,6 +1321,7 @@ mod tests {
     #[test]
     fn a_grammar_that_never_comes_may_be_asked_for_again() {
         let mut editor = Editor::new(Area::new(40, 4), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let asks = |outputs: Vec<Output>| {
             outputs
                 .iter()
@@ -1648,7 +1642,7 @@ mod find {
     fn selected(frame: &Frame) -> String {
         frame
             .iter()
-            .filter(|(_, cell)| cell.style.selected.is_some())
+            .filter(|(_, cell)| probe::selected(cell).is_some())
             .map(|(_, cell)| cell.grapheme.as_str_sanitize())
             .collect()
     }
@@ -2024,6 +2018,7 @@ mod trust {
     #[test]
     fn the_folder_is_trusted_only_by_picking_yes() {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let mut answer = |keys: &str| {
             let start = Input::Start {
                 places: Places::new(Path::new("/work"), None),
@@ -2089,6 +2084,7 @@ mod growable {
     #[test]
     fn the_search_grows_and_shrinks_with_what_is_found_and_keeps_its_top() {
         let mut editor = Editor::new(Area::new(80, 40), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let empty = last_frame(exchange(
             &mut editor,
             Input::Action(Action::Editor(EditorAction::OpenSearch(SearchKind::Files))),
@@ -2114,6 +2110,7 @@ mod growable {
     #[test]
     fn the_command_line_grows_as_its_text_wraps() {
         let mut editor = Editor::new(Area::new(20, 20), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
         let short = float(&press(&mut editor, ":abc"));
         let long = float(&press(&mut editor, "defghijklmnop"));
@@ -2126,6 +2123,7 @@ mod growable {
     #[test]
     fn a_long_folder_is_shown_whole_in_the_question_about_it() {
         let mut editor = Editor::new(Area::new(40, 20), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let folder = format!("/{}/the-end", "a".repeat(60));
         let start = Input::Start {
             places: Places::new(Path::new(&folder), None),
@@ -2155,6 +2153,7 @@ mod frames {
     #[test]
     fn what_changes_nothing_on_screen_draws_no_frame() {
         let mut editor = Editor::new(Area::new(20, 5), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let first = exchange(&mut editor, Input::Resize(Area::new(20, 5)));
         assert!(drawn(&first), "the first frame");
 
@@ -2200,7 +2199,7 @@ mod diagnostics {
         frame
             .iter()
             .filter(|(position, _)| position.row == 0)
-            .filter_map(|(position, cell)| Some((position.col, cell.style.diagnostic?)))
+            .filter_map(|(position, cell)| Some((position.col, probe::diagnostic(cell)?)))
             .collect()
     }
 
@@ -2320,6 +2319,7 @@ mod servers {
 
     fn started() -> Editor {
         let mut editor = Editor::new(Area::new(100, 12), &Config::default()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path("p/a.rs"),
             name: Path::new("/p/a.rs").into(),

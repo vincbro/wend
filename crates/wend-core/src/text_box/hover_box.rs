@@ -158,7 +158,7 @@ impl HoverBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::Frame;
+    use crate::{frame::Frame, theme::Theme};
 
     #[test]
     fn render_at_u16_max_row_does_not_overflow() {
@@ -167,7 +167,7 @@ mod tests {
         hover.set("hello", &[], Content::Border);
         let area = Area::new(20, 10);
         let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
 
         hover.render(
             CellPosition::new(0, u16::MAX),
@@ -184,7 +184,7 @@ mod tests {
         hover.set("hi", &[], Content::Border);
         let area = Area::new(20, 10);
         let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
 
         hover.render(
             CellPosition::new(1, 2),
@@ -212,7 +212,7 @@ mod tests {
         hover.set("hello", &[], Content::Border);
         let area = Area::new(20, 10);
         let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
 
         hover.render(
             CellPosition::new(u16::MAX, 2),

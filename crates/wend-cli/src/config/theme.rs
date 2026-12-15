@@ -6,8 +6,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
+use wend_core::theme::Theme;
 
-use crate::theme::{self, Theme};
+use crate::theme;
 
 /// Where the theme files live, next to the config file.
 fn directory() -> Option<PathBuf> {
@@ -39,7 +40,7 @@ fn valid_name(name: &str) -> Result<()> {
 pub(crate) fn load(name: &str) -> Result<Theme> {
     match directory() {
         Some(directory) => load_from(&directory, name),
-        None => Theme::built_in(plain_name(name)).ok_or_else(|| no_theme(name)),
+        None => theme::built_in(plain_name(name)).ok_or_else(|| no_theme(name)),
     }
 }
 
@@ -51,7 +52,7 @@ fn load_from(directory: &Path, name: &str) -> Result<Theme> {
         Some(text) => text
             .parse()
             .with_context(|| format!("invalid theme in {}", path.display())),
-        None => Theme::built_in(name).ok_or_else(|| no_theme(name)),
+        None => theme::built_in(name).ok_or_else(|| no_theme(name)),
     }
 }
 
@@ -81,7 +82,7 @@ pub(crate) fn load_or_default(name: &str) -> (Theme, Option<String>) {
     match load(name) {
         Ok(theme) => (theme, None),
         Err(error) => (
-            Theme::built_in("default").expect("the default theme is built in"),
+            theme::built_in("default").expect("the default theme is built in"),
             Some(format!(
                 "{}, using the default theme",
                 super::one_line(&error)
@@ -107,7 +108,7 @@ fn no_theme(name: &str) -> anyhow::Error {
 mod tests {
     use std::{env, fs, process};
 
-    use crossterm::style::Color;
+    use wend_term::style::Color;
 
     use super::*;
 
@@ -172,15 +173,11 @@ mod tests {
 
         let theme = load_from(&folder.0, "dusk").unwrap();
 
-        let blue = Color::Rgb {
-            r: 0x11,
-            g: 0x22,
-            b: 0x33,
-        };
+        let blue = Color::rgb(0x11, 0x22, 0x33);
         assert_eq!(theme.keyword.foreground, Some(blue), "the file's color");
         assert_eq!(
             theme.string,
-            Theme::built_in("default").unwrap().string,
+            theme::built_in("default").unwrap().string,
             "the rest is the file's too, which copied the default"
         );
     }
@@ -203,7 +200,7 @@ mod tests {
 
         assert_ne!(
             load_from(&folder.0, "nord").unwrap(),
-            Theme::built_in("nord").unwrap()
+            theme::built_in("nord").unwrap()
         );
     }
 
@@ -213,7 +210,7 @@ mod tests {
 
         assert_eq!(
             load_from(&folder.0, "nord").unwrap(),
-            Theme::built_in("nord").unwrap()
+            theme::built_in("nord").unwrap()
         );
     }
 

@@ -13,6 +13,7 @@ use crate::{
     },
     layout::Canvas,
     text_box::fuzz as text_box_fuzz,
+    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -54,7 +55,7 @@ proptest! {
                 Call::Render(area) => {
                     let mut frame = Frame::new(area, None);
                     let all = Rect::new(0, 0, area);
-                    let mut canvas = Canvas::root(&mut frame);
+                    let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
                     canvas.child(&mut input, all);
                 }
             }

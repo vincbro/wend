@@ -4,19 +4,19 @@
 use std::{fmt::Write, mem, ops::Range};
 
 use crop::Rope;
+use wend_term::number;
 
 use super::{TextBox, hover_box::HoverBox};
 use crate::{
     config::{Level, Target},
     diagnostics::Severity,
-    frame::{Area, CellPosition, Content, Rect, Style},
+    frame::{Area, CellPosition, Content, Look, Rect},
     input::{
         Mode,
         action::{Action, EditorAction, OverlayKind},
         key::Key,
     },
     layout::{Canvas, text},
-    number,
 };
 
 /// One thing to say of a stretch of the text.
@@ -421,10 +421,10 @@ impl TextBox {
                 continue;
             };
             let note = &notes[at];
-            let style = Style {
+            let style = Look {
                 content: inline_content(note.severity),
                 line: line == head_line,
-                ..Style::default()
+                ..Look::default()
             };
             // The last slot of a line is for its break, where the cursor can be, so one blank
             // column at least keeps it from being covered
@@ -496,6 +496,7 @@ mod tests {
         input::{action::TextBoxAction, key::KeyCode},
         layout::Element,
         text_box::{Direction, Motion, tests},
+        theme::Theme,
     };
 
     #[test]
@@ -534,7 +535,7 @@ mod tests {
         let screen = |text_box: &mut TextBox| {
             let mut frame = Frame::new(area, None);
             let rect = text_box.rect();
-            text_box.render(rect, &mut Canvas::root(&mut frame));
+            text_box.render(rect, &mut Canvas::root(&mut frame, &Theme::PLAIN));
             frame
         };
 

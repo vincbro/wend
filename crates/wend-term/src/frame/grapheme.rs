@@ -26,7 +26,7 @@ impl Grapheme {
 
     /// Creates the single space that blank cells show.
     #[must_use]
-    pub(crate) fn blank() -> Self {
+    pub fn blank() -> Self {
         Self::from_char(' ')
     }
 

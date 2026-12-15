@@ -1,12 +1,13 @@
 use std::num::NonZeroUsize;
 
+use wend_term::number;
+
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Cell, CellPosition, Grapheme, Rect},
     input::{Mode, action::Action, key::Key},
     layout::{Canvas, Element, Layout},
-    number,
     text_box::{Result, TextBox},
 };
 

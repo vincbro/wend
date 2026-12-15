@@ -1,10 +1,10 @@
 use az::SaturatingAs;
+use wend_term::number;
 
 use crate::{
     config::LineNumbers,
-    frame::{Cell, CellPosition, Content, Grapheme, Rect, Style},
+    frame::{Cell, CellPosition, Content, Grapheme, Look, Rect},
     layout::Canvas,
-    number,
 };
 
 /// Where the cursor is, which every other row's number is counted from.
@@ -117,9 +117,9 @@ fn write_number(canvas: &mut Canvas<'_>, rect: Rect, row: usize, number: usize, 
         let col = right_edge - number::exact::<usize, u16>(offset) - 1;
         let cell = Cell {
             grapheme: Grapheme::from_char(digit),
-            style: Style {
+            look: Look {
                 content,
-                ..Style::default()
+                ..Look::default()
             },
             ..Cell::default()
         };
@@ -192,6 +192,8 @@ mod tests {
     use crate::{
         config::Config,
         frame::{Area, Frame},
+        probe,
+        theme::Theme,
     };
 
     fn line_numbers() -> LineNumbers {
@@ -225,8 +227,9 @@ mod tests {
     fn rendered(rows: u16, rows_with_text: usize, head: Option<Head>) -> Frame {
         let area = Area::new(8, rows);
         let mut frame = Frame::new(area, None);
+        let theme = probe::theme();
         gutter().render(
-            &mut Canvas::root(&mut frame),
+            &mut Canvas::root(&mut frame, &theme),
             Rect::new(0, 0, area),
             rows_with_text,
             head,
@@ -294,10 +297,11 @@ mod tests {
     fn only_the_cursor_row_has_the_current_line_number_layer() {
         let frame = rendered(9, 8, Some(HEAD));
 
-        let content = |row: u16| frame.get(CellPosition::new(2, row)).style.content;
-        assert_eq!(content(5), Content::CurrentLineNumber, "the cursor's line");
-        assert_eq!(content(4), Content::LineNumber, "the row above");
-        assert_eq!(content(7), Content::LineNumber, "a row below");
+        let is =
+            |row: u16, content| probe::is_content(frame.get(CellPosition::new(2, row)), content);
+        assert!(is(5, Content::CurrentLineNumber), "the cursor's line");
+        assert!(is(4, Content::LineNumber), "the row above");
+        assert!(is(7, Content::LineNumber), "a row below");
     }
 
     #[test]
@@ -324,7 +328,7 @@ mod tests {
         let rect = Rect::new(0, 0, area);
 
         // One canvas, so the second draw lands on what the first one wrote
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         gutter().render(&mut canvas, rect, 1, Some(Head { row: 0, line: 99 }));
         gutter().render(&mut canvas, rect, 1, Some(Head { row: 0, line: 4 }));
 
@@ -337,7 +341,7 @@ mod tests {
         let mut frame = Frame::new(area, None);
 
         Gutter::new(0, 6, line_numbers()).render(
-            &mut Canvas::root(&mut frame),
+            &mut Canvas::root(&mut frame, &Theme::PLAIN),
             Rect::new(0, 0, area),
             1,
             Some(Head { row: 0, line: 122 }),

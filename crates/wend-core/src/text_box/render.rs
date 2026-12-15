@@ -2,7 +2,7 @@ use std::{mem, ops};
 
 use super::{Selection, Slot, SlotPosition, Spans, TextBox, Wrap};
 use crate::{
-    frame::{Area, Cell, Content, Grapheme, Rect, Style},
+    frame::{Area, Cell, Content, Grapheme, Look, Rect},
     input::Mode,
     layout::{Canvas, Element, Layout},
 };
@@ -57,29 +57,29 @@ impl Element for TextBox {
                 pos,
                 &selected,
             );
-            cell.style.line = row_on_line.1;
+            cell.look.line = row_on_line.1;
             match slot {
                 Slot::Glyph(glyph) => mark = marks.first_in_order_at(glyph.start()),
                 Slot::Tail(_) => {}
                 Slot::Marker(_) | Slot::Blank => mark = None,
             }
-            cell.style.diagnostic = mark;
+            cell.look.diagnostic = mark;
             if self.limits.is_frozen() {
-                cell.style = Style {
-                    content: cell.style.content,
-                    ..Style::default()
+                cell.look = Look {
+                    content: cell.look.content,
+                    ..Look::default()
                 };
             }
             // Tails are blanks, only the glyph itself has a color
             if let Slot::Glyph(glyph) = slot
                 && let Some(highlight) = highlights.at(glyph.start())
             {
-                cell.style.content = Content::Text(highlight);
+                cell.look.content = Content::Text(highlight);
             }
             if let Slot::Glyph(glyph) = slot
                 && let Some(content) = tint_at(&self.tints, &mut tint, glyph.start())
             {
-                cell.style.content = content;
+                cell.look.content = content;
             }
             canvas.write(Self::cell_position(rect, pos), cell);
         }
@@ -127,9 +127,9 @@ impl TextBox {
             return match slot {
                 Slot::Marker(c) => Cell {
                     grapheme: Grapheme::from_char(c),
-                    style: Style {
+                    look: Look {
                         content: Content::Marker,
-                        ..Style::default()
+                        ..Look::default()
                     },
                     ..blank
                 },
@@ -150,7 +150,7 @@ impl TextBox {
         Cell {
             grapheme,
             // The content is set by render, which walks the cells in order
-            style: Style {
+            look: Look {
                 content: Content::Plain,
                 line: false,
                 diagnostic: None,
@@ -158,7 +158,6 @@ impl TextBox {
                 cursor: glyph.to_range().contains(&selection.head()).then_some(mode),
             },
             covered,
-            ..Cell::default()
         }
     }
 }

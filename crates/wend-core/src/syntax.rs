@@ -4,8 +4,7 @@ use crop::Rope;
 use tree_sitter::{
     Language, Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
 };
-
-use crate::number;
+use wend_term::number;
 
 mod error;
 pub use error::{Error, Result};

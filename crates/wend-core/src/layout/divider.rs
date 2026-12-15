@@ -1,5 +1,5 @@
 use super::{Canvas, pane::Lines};
-use crate::frame::{Cell, CellPosition, Content, Grapheme, Rect, Style};
+use crate::frame::{Cell, CellPosition, Content, Grapheme, Look, Rect};
 
 /// Draws a line over `rect`, to set apart what is above it from what is below. A rect of more
 /// than one row gets the line on its first, and one of none gets nothing.
@@ -9,9 +9,9 @@ pub(crate) fn draw(rect: Rect, canvas: &mut Canvas<'_>) {
     }
     let cell = Cell {
         grapheme: Grapheme::from_char(Lines::of(canvas.border()).horizontal),
-        style: Style {
+        look: Look {
             content: Content::Border,
-            ..Style::default()
+            ..Look::default()
         },
         ..Cell::default()
     };

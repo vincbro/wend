@@ -1,6 +1,6 @@
 use crate::{
     config::Border,
-    frame::{Area, Cell, CellPosition, Content, Grapheme, Rect, Style},
+    frame::{Area, Cell, CellPosition, Content, Grapheme, Look, Rect},
     layout::{Canvas, Element, Layout},
 };
 
@@ -141,9 +141,9 @@ fn cell(glyph: Option<char>, content: Content) -> Cell {
     };
     Cell {
         grapheme: Grapheme::from_char(glyph),
-        style: Style {
+        look: Look {
             content,
-            ..Style::default()
+            ..Look::default()
         },
         ..Cell::default()
     }
@@ -155,6 +155,7 @@ mod tests {
     use crate::{
         frame::Frame,
         layout::{Fit, Size},
+        theme::Theme,
     };
 
     /// Writes a letter on the first row of its rect.
@@ -198,7 +199,7 @@ mod tests {
         let mut frame = Frame::new(Area::new(6, 4), None);
         let all = Rect::new(0, 0, Area::new(6, 4));
 
-        Canvas::root(&mut frame).child(&mut floating(4, 3), all);
+        Canvas::root(&mut frame, &Theme::PLAIN).child(&mut floating(4, 3), all);
 
         assert_eq!(
             [text(&frame, 0), text(&frame, 1), text(&frame, 2)],
@@ -212,7 +213,7 @@ mod tests {
     fn a_pane_blanks_what_is_under_it() {
         let mut frame = Frame::new(Area::new(6, 3), None);
         let all = Rect::new(0, 0, Area::new(6, 3));
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let mut under = Pane::new(Layout::FILL, Letter);
 
         canvas.child(&mut under, all);
@@ -229,7 +230,7 @@ mod tests {
     fn a_pane_takes_the_cursor_under_it_away() {
         let mut frame = Frame::new(Area::new(6, 4), None);
         let all = Rect::new(0, 0, Area::new(6, 4));
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let mut cursor = Pane::new(Layout::FILL, Letter);
 
         canvas.child(&mut cursor, all);
@@ -244,7 +245,7 @@ mod tests {
         let mut frame = Frame::new(Area::new(3, 3), None);
         let all = Rect::new(0, 0, Area::new(3, 3));
 
-        Canvas::root(&mut frame).child(&mut floating(0, 2), all);
+        Canvas::root(&mut frame, &Theme::PLAIN).child(&mut floating(0, 2), all);
 
         assert!(
             (0..3).all(|row| text(&frame, row) == "   "),

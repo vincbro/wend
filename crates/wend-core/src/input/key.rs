@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+pub use wend_term::event::{Key, KeyCode, Modifiers};
+
 use crate::input::action::Action;
 
 /// One step of a combo a tree binds: a key, or any character that types itself.
@@ -85,52 +87,6 @@ impl Default for KeyTree {
     fn default() -> Self {
         Self::new()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Key {
-    pub code: KeyCode,
-    pub modifiers: Modifiers,
-}
-
-impl Key {
-    #[must_use]
-    pub fn new(code: KeyCode) -> Self {
-        Self {
-            code,
-            modifiers: Modifiers::default(),
-        }
-    }
-
-    /// The character the key types, none for a named key or one held with control or alt.
-    #[must_use]
-    pub fn character(self) -> Option<char> {
-        match self.code {
-            KeyCode::Char(character) if !self.modifiers.control && !self.modifiers.alt => {
-                Some(character)
-            }
-            _ => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum KeyCode {
-    Char(char),
-    Enter,
-    Esc,
-    Backspace,
-    Tab,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
-pub struct Modifiers {
-    pub alt: bool,
-    pub control: bool,
-    /// Never set on a `KeyCode::Char`, whose character already is the shifted one: `H`,
-    /// not shift and `h`. The keymap binds characters that way, so a frontend has to drop
-    /// shift from them.
-    pub shift: bool,
 }
 
 #[cfg(test)]

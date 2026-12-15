@@ -16,7 +16,7 @@ use az::{CheckedCast, SaturatingCast};
 /// In debug builds, if `value` doesn't fit in `Destination`.
 #[must_use]
 #[track_caller]
-pub(crate) fn exact<Source, Destination>(value: Source) -> Destination
+pub fn exact<Source, Destination>(value: Source) -> Destination
 where
     Source: CheckedCast<Destination> + SaturatingCast<Destination> + Copy + Debug,
 {

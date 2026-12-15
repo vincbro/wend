@@ -1,5 +1,7 @@
 use std::{mem, num::NonZeroUsize, ops, sync::Arc};
 
+use wend_term::number;
+
 use crate::{
     buffer::{Buffer, Change, Changes},
     config::{Config, Target},
@@ -10,7 +12,6 @@ use crate::{
         action::{Action, OverlayKind, TextBoxAction},
         key::Key,
     },
-    number,
     syntax::{Grammar, Highlight, LanguageTag, Loader},
 };
 
@@ -646,6 +647,7 @@ pub(crate) mod tests {
     use crate::{
         frame::{Area, Content, Frame},
         layout::{Canvas, Element},
+        probe,
         syntax::{self, LanguageTag},
     };
 
@@ -666,7 +668,8 @@ pub(crate) mod tests {
     fn rendered(text_box: &mut TextBox) -> Frame {
         let mut frame = Frame::new(text_box.rect.area, None);
         let rect = text_box.rect;
-        text_box.render(rect, &mut Canvas::root(&mut frame));
+        let theme = probe::theme();
+        text_box.render(rect, &mut Canvas::root(&mut frame, &theme));
         frame
     }
 
@@ -755,23 +758,12 @@ pub(crate) mod tests {
 
         let frame = rendered(&mut text_box);
 
-        let style = |col: u16| frame.get(CellPosition::new(col, 0)).style;
+        let cell = |col: u16| frame.get(CellPosition::new(col, 0));
+        let both = |col: u16| (probe::selected(cell(col)), probe::cursor(cell(col)));
         let normal = Some(Mode::Normal);
-        assert_eq!(
-            (style(0).selected, style(0).cursor),
-            (normal, None),
-            "the a is selected"
-        );
-        assert_eq!(
-            (style(2).selected, style(2).cursor),
-            (normal, normal),
-            "the head is both"
-        );
-        assert_eq!(
-            (style(3).selected, style(3).cursor),
-            (None, None),
-            "the d is neither"
-        );
+        assert_eq!(both(0), (normal, None), "the a is selected");
+        assert_eq!(both(2), (normal, normal), "the head is both");
+        assert_eq!(both(3), (None, None), "the d is neither");
     }
 
     #[test]
@@ -782,9 +774,9 @@ pub(crate) mod tests {
 
         let frame = rendered(&mut text_box);
 
-        let style = frame.get(CellPosition::new(1, 0)).style;
+        let cell = frame.get(CellPosition::new(1, 0));
         assert_eq!(
-            (style.selected, style.cursor),
+            (probe::selected(cell), probe::cursor(cell)),
             (Some(Mode::Insert), Some(Mode::Insert)),
             "a theme colors both by the mode the text box is in"
         );
@@ -793,7 +785,7 @@ pub(crate) mod tests {
     /// The rows of the frame whose cells all carry the current line layer.
     fn rows_on_the_line(frame: &Frame) -> Vec<u16> {
         (0..frame.area().rows)
-            .filter(|&row| frame.row(row).iter().all(|cell| cell.style.line))
+            .filter(|&row| frame.row(row).iter().all(probe::is_on_line))
             .collect()
     }
 
@@ -818,9 +810,9 @@ pub(crate) mod tests {
 
         let frame = rendered(&mut text_box);
 
-        let style = frame.get(CellPosition::new(0, 0)).style;
+        let cell = frame.get(CellPosition::new(0, 0));
         assert!(
-            style.line && style.selected.is_some(),
+            probe::is_on_line(cell) && probe::selected(cell).is_some(),
             "the layers don't replace each other"
         );
     }
@@ -833,7 +825,7 @@ pub(crate) mod tests {
 
         let markers: Vec<_> = frame
             .iter()
-            .filter(|(_, cell)| cell.style.content == Content::Marker)
+            .filter(|(_, cell)| probe::is_content(cell, Content::Marker))
             .collect();
         assert_eq!(markers.len(), 2, "3, 3 and 2 characters, so two wraps");
         assert_eq!(markers[0].1.grapheme.as_str_sanitize(), "↩");
@@ -953,16 +945,13 @@ pub(crate) mod tests {
 
         let frame = rendered(&mut text_box);
 
-        let content = |col: u16| frame.get(CellPosition::new(col, 0)).style.content;
+        let is =
+            |col: u16, content| probe::is_content(frame.get(CellPosition::new(col, 0)), content);
         let keyword = Content::Text(Highlight::Keyword);
-        assert_eq!(content(0), keyword, "the f of fn");
-        assert_eq!(content(1), keyword, "the n of fn");
-        assert_eq!(content(2), Content::Plain, "the space");
-        assert_eq!(
-            content(3),
-            Content::Text(Highlight::Function),
-            "the m of main"
-        );
+        assert!(is(0, keyword), "the f of fn");
+        assert!(is(1, keyword), "the n of fn");
+        assert!(is(2, Content::Plain), "the space");
+        assert!(is(3, Content::Text(Highlight::Function)), "the m of main");
     }
 
     #[test]
@@ -1080,7 +1069,7 @@ pub(crate) mod tests {
         assert!(
             frame
                 .iter()
-                .all(|(_, cell)| cell.style.cursor.is_none() && !cell.style.line),
+                .all(|(_, cell)| probe::cursor(cell).is_none() && !probe::is_on_line(cell)),
             "nothing of the selection is drawn"
         );
 

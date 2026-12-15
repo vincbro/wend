@@ -1,33 +1,46 @@
+use wend_term::{frame::Cell as TermCell, style::Style};
+
 use super::Element;
 use crate::{
     config::Border,
-    frame::{Cell, CellPosition, Frame, Layer, Rect},
+    frame::{Cell, CellPosition, Frame, Layer, Look, Rect},
+    theme::Theme,
 };
 
 /// Where an element draws: a frame, cut down to the rect the element was given and on the
 /// layer it belongs to.
 ///
 /// The canvas stamps its layer on every cell and drops what falls outside its rect, so an
-/// element can't draw outside its space or on the wrong layer.
+/// element can't draw outside its space or on the wrong layer. It gives a cell its colors from
+/// the theme too, so an element only says what a cell is.
 #[derive(Debug)]
 pub struct Canvas<'frame> {
     frame: &'frame mut Frame,
+    theme: &'frame Theme,
     clip: Rect,
     layer: Layer,
     /// How the lines drawn on it look, which its children take after.
     border: Border,
+    /// The look written last and what the theme made of it, since a run of cells is mostly the
+    /// same look.
+    last_look: Look,
+    last_style: Style,
 }
 
 impl<'frame> Canvas<'frame> {
-    /// Starts a draw of the whole of `frame`, which is blanked first.
+    /// Starts a draw of the whole of `frame`, which is blanked first, with the colors of
+    /// `theme`.
     #[must_use]
-    pub fn root(frame: &'frame mut Frame) -> Self {
+    pub fn root(frame: &'frame mut Frame, theme: &'frame Theme) -> Self {
         frame.clear();
         Self {
             clip: Rect::new(0, 0, frame.area()),
             frame,
+            theme,
             layer: Layer::BOTTOM,
             border: Border::default(),
+            last_look: Look::default(),
+            last_style: theme.resolve(Look::default()),
         }
     }
 
@@ -49,9 +62,12 @@ impl<'frame> Canvas<'frame> {
         let (placed, left_over) = layout.place_element(free, self.clip, child);
         let mut canvas = Canvas {
             frame: &mut *self.frame,
+            theme: self.theme,
             clip: placed.intersection(self.clip),
             layer: self.layer.lift(layout.lift()),
             border: self.border,
+            last_look: self.last_look,
+            last_style: self.last_style,
         };
         child.render(placed, &mut canvas);
         left_over
@@ -69,9 +85,12 @@ impl<'frame> Canvas<'frame> {
         clip.area.cols += cols.min(to_edge);
         Canvas {
             frame: &mut *self.frame,
+            theme: self.theme,
             clip,
             layer: self.layer,
             border: self.border,
+            last_look: self.last_look,
+            last_style: self.last_style,
         }
     }
 
@@ -80,20 +99,34 @@ impl<'frame> Canvas<'frame> {
     pub(crate) fn on_top(&mut self) -> Canvas<'_> {
         Canvas {
             frame: &mut *self.frame,
+            theme: self.theme,
             clip: self.clip,
             layer: Layer::TOP,
             border: self.border,
+            last_look: self.last_look,
+            last_style: self.last_style,
         }
     }
 
     /// Writes `cell` on this canvas's layer. Nothing is written outside the canvas's rect, or
     /// over a cell on a higher layer.
-    pub fn write(&mut self, pos: CellPosition, mut cell: Cell) {
+    pub fn write(&mut self, pos: CellPosition, cell: Cell) {
         if !self.clip.contains(pos) {
             return;
         }
-        cell.layer = self.layer;
-        self.frame.write(pos, cell);
+        if cell.look != self.last_look {
+            self.last_look = cell.look;
+            self.last_style = self.theme.resolve(cell.look);
+        }
+        self.frame.write(
+            pos,
+            TermCell {
+                grapheme: cell.grapheme,
+                style: self.last_style,
+                layer: self.layer,
+                covered: cell.covered,
+            },
+        );
     }
 
     /// Puts the cursor at `pos`, unless that is outside the canvas's rect or the cursor is on a
@@ -171,7 +204,7 @@ mod tests {
     #[test]
     fn a_dock_and_a_fill_share_the_frame() {
         let mut frame = Frame::new(Area::new(3, 3), None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(3, 3));
 
         let free = canvas.child(&mut bar(Edge::Bottom, 'b'), all);
@@ -187,7 +220,7 @@ mod tests {
     #[test]
     fn a_float_wins_over_what_is_drawn_after_it() {
         let mut frame = Frame::new(Area::new(3, 1), None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(3, 1));
         let float = Layout::Float(Fit::centered(Size::Fixed(1), Size::Fill));
 
@@ -219,7 +252,7 @@ mod tests {
     #[test]
     fn a_cell_outside_the_rect_is_dropped() {
         let mut frame = Frame::new(Area::new(4, 1), None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(4, 1));
         let first_two = Layout::Fit(Fit {
             cols: Size::Fixed(2),
@@ -233,7 +266,7 @@ mod tests {
             "column 3 is outside the two columns"
         );
 
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         canvas.child(
             &mut Stray {
                 layout: Layout::FILL,
@@ -246,8 +279,8 @@ mod tests {
     #[test]
     fn starting_a_draw_blanks_the_frame_and_the_cursor() {
         let mut frame = Frame::new(Area::new(2, 1), Some(CellPosition::new(1, 0)));
-        Canvas::root(&mut frame).write(CellPosition::new(0, 0), letter('a'));
-        let mut canvas = Canvas::root(&mut frame);
+        Canvas::root(&mut frame, &Theme::PLAIN).write(CellPosition::new(0, 0), letter('a'));
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
 
         canvas.write(CellPosition::new(1, 0), letter('b'));
 
@@ -282,7 +315,7 @@ mod tests {
     #[test]
     fn the_cursor_stays_on_the_highest_layer_that_put_it() {
         let mut frame = Frame::new(Area::new(3, 1), None);
-        let mut canvas = Canvas::root(&mut frame);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(3, 1));
 
         canvas.child(

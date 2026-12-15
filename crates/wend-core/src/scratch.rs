@@ -356,13 +356,15 @@ impl Element for Scratch {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::number;
+
     use super::*;
     use crate::{
         buffer::Buffer,
         frame::{Area, CellPosition, Frame},
         input::key::{Key, KeyCode},
-        number,
         text_box::{Direction, Motion},
+        theme::Theme,
     };
 
     /// A scratch whose text is `cols` columns wide, with the gutter on top of that.
@@ -383,7 +385,7 @@ mod tests {
     fn rendered(scratch: &mut Scratch) -> Frame {
         let mut frame = Frame::new(scratch.rect.area, None);
         let rect = scratch.rect;
-        scratch.render(rect, &mut Canvas::root(&mut frame));
+        scratch.render(rect, &mut Canvas::root(&mut frame, &Theme::PLAIN));
         frame
     }
 

@@ -4,7 +4,7 @@ use unicode_width::UnicodeWidthStr;
 
 use super::servers;
 use crate::{
-    frame::{Content, Rect, Style},
+    frame::{Content, Look, Rect},
     input::Mode,
     layout::{Canvas, Edge, Element, Layout, Size, text},
     server::ServerState,
@@ -257,7 +257,7 @@ impl StatusBar {
             Mode::Select => (" SEL ", Content::StatusSelect),
             Mode::Insert => (" INS ", Content::StatusInsert),
         };
-        text::write(canvas, rect, 0, 0, mode, Style::from(content));
+        text::write(canvas, rect, 0, 0, mode, Look::from(content));
 
         let mark_cols = if self.is_unsaved { 2 } else { 0 };
         let name_cols = self.name.width() + mark_cols;
@@ -270,7 +270,7 @@ impl StatusBar {
         let mut col = right;
         for (at, piece) in self.right_pieces(least).enumerate() {
             col += if at == 0 { 1 } else { piece.gap };
-            col = text::write(canvas, rect, 0, col, piece.text, Style::from(piece.content));
+            col = text::write(canvas, rect, 0, col, piece.text, Look::from(piece.content));
         }
         if with_name.is_none() {
             return;
@@ -283,10 +283,10 @@ impl StatusBar {
             0,
             start,
             &self.name,
-            Style::from(Content::Status),
+            Look::from(Content::Status),
         );
         if self.is_unsaved {
-            text::write(canvas, rect, 0, end, " ●", Style::from(Content::Status));
+            text::write(canvas, rect, 0, end, " ●", Look::from(Content::Status));
         }
     }
 }
@@ -310,7 +310,7 @@ impl Element for StatusBar {
         }
         // The background reaches the end of the row, past what is said
         for col in 0..rect.area.width() {
-            text::write(canvas, rect, 0, col, " ", Style::from(Content::Status));
+            text::write(canvas, rect, 0, col, " ", Look::from(Content::Status));
         }
         self.render_facts(rect, canvas);
     }
@@ -356,7 +356,10 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::{Area, Frame};
+    use crate::{
+        frame::{Area, Frame},
+        theme::Theme,
+    };
 
     fn facts(name: &str) -> Facts<'_> {
         Facts {
@@ -421,7 +424,7 @@ mod tests {
     fn drawn(status_bar: &mut StatusBar, cols: u16, rows: u16) -> Frame {
         let mut frame = Frame::new(Area::new(cols, rows), None);
         let all = Rect::new(0, 0, Area::new(cols, rows));
-        Canvas::root(&mut frame).child(status_bar, all);
+        Canvas::root(&mut frame, &Theme::PLAIN).child(status_bar, all);
         frame
     }
 

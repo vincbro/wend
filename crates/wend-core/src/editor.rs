@@ -14,6 +14,7 @@ use crate::{
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
     text_box::annotations::AnnotationList,
+    theme::Theme,
 };
 
 mod frame_pool;
@@ -68,6 +69,8 @@ pub struct Editor {
     overlays: Overlays,
     /// What the editor follows, kept for the text boxes of the windows it opens.
     config: Config,
+    /// How every cell is drawn.
+    theme: Theme,
     /// The root and the home, which every path the user types is read against and every path the
     /// editor says is shown by.
     places: Places,
@@ -104,6 +107,7 @@ impl Editor {
             shown_name: String::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
+            theme: Theme::default(),
             places: Places::default(),
             outputs: vec![],
             requests: vec![],
@@ -153,7 +157,11 @@ impl Editor {
         // What changes the elements is for them to say, these change what they can't know of
         let changed = matches!(
             input,
-            Input::Resize(_) | Input::Config(_) | Input::Language { .. } | Input::Grammar { .. }
+            Input::Resize(_)
+                | Input::Config(_)
+                | Input::Theme(_)
+                | Input::Language { .. }
+                | Input::Grammar { .. }
         );
         if let Err(error) = self.try_apply(input) {
             self.fail(&error);
@@ -340,6 +348,7 @@ impl Editor {
                 }
             }
             Input::Config(config) => self.try_set_config(&config)?,
+            Input::Theme(theme) => self.theme = *theme,
             Input::Message(Message::Failed(failure)) => self.fail(&Error::Frontend(failure)),
             Input::Tick(now) => self.notifications.tick(now),
             Input::SearchResults { id, text } => self.search_results(id, &text),
@@ -606,7 +615,7 @@ impl Editor {
     /// Draws what the editor shows into `frame`, which leaves no element dirty.
     fn draw(&mut self, frame: &mut Frame) {
         let bounds = Rect::new(0, 0, self.area);
-        let mut canvas = Canvas::root(frame);
+        let mut canvas = Canvas::root(frame, &self.theme);
         canvas.set_border(self.config.border);
         // The status bar docks first, so the scratch gets the rows that are left
         let free = canvas.child(&mut self.status_bar, bounds);
@@ -714,6 +723,7 @@ mod tests {
             action::{Action, EditorAction, TextBoxAction},
             key::{Key, KeyCode},
         },
+        probe,
     };
 
     fn press(editor: &mut Editor, keys: &str) {
@@ -1105,7 +1115,7 @@ mod tests {
             };
             let cells = frame
                 .iter()
-                .filter(|(_, cell)| cell.style.diagnostic.is_some());
+                .filter(|(_, cell)| probe::diagnostic(cell).is_some());
             found = Some(cells.count());
             editor.apply(Input::Drawn(frame));
         }
@@ -1115,6 +1125,7 @@ mod tests {
     #[test]
     fn what_is_wrong_with_the_shown_file_is_drawn_when_it_changes() {
         let mut editor = Editor::new(Area::new(20, 4), &Config::default()).unwrap();
+        editor.apply(Input::Theme(Box::new(probe::theme())));
         let path = FilePath::new(Path::new("/a.txt")).unwrap();
         let other = FilePath::new(Path::new("/b.txt")).unwrap();
         editor.apply(Input::File {

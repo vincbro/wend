@@ -11,6 +11,7 @@ use crate::{
     layout::Canvas,
     overlay::Overlay,
     text_box::fuzz as text_box_fuzz,
+    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -61,7 +62,7 @@ proptest! {
                 Call::Render(area) => {
                     let mut frame = Frame::new(area, None);
                     let all = Rect::new(0, 0, area);
-                    Canvas::root(&mut frame).child(&mut overlay, all);
+                    Canvas::root(&mut frame, &Theme::PLAIN).child(&mut overlay, all);
                 }
             }
             overlay.check_invariants();

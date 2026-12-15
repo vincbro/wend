@@ -1,0 +1,28 @@
+[package]
+name = "wend-term"
+description = "The terminal side of wend: a frame of cells, and drawing only the cells that changed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords = ["terminal", "tui", "frame", "rendering"]
+categories = ["command-line-interface"]
+
+[lib]
+# Skip libtest's bench harness, the benches use criterion.
+bench = false
+
+[dependencies]
+az.workspace = true
+crossterm.workspace = true
+serde.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+vt100.workspace = true
+
+[lints]
+workspace = true

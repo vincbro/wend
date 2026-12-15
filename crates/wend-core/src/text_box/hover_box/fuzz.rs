@@ -9,6 +9,7 @@ use crate::{
     input::key::{Key, KeyCode},
     layout::Canvas,
     text_box::fuzz as text_box_fuzz,
+    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -62,7 +63,7 @@ proptest! {
                         bounds.row.saturating_add(bounds.area.rows).min(40),
                     );
                     let mut frame = Frame::new(area, None);
-                    let mut canvas = Canvas::root(&mut frame);
+                    let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
                     hover.render(at, bounds, most, &mut canvas);
                 }
             }

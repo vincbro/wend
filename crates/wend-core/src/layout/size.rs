@@ -1,4 +1,4 @@
-use crate::number;
+use wend_term::number;
 
 /// How much of the space on one axis an element takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

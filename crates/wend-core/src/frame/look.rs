@@ -1,12 +1,12 @@
 use crate::{diagnostics::Severity, input::Mode, syntax::Highlight};
 
-/// What a cell looks like, as layers drawn from the bottom up: the content, what is wrong with
+/// What a cell is, as layers drawn from the bottom up: the content, what is wrong with
 /// it, the line the cursor is on over that, the selection over that, and the cursor over all of it.
 ///
-/// The core only says which layers apply. The frontend's theme decides what each one
-/// changes, so a selected keyword can keep its color.
+/// The elements only say which layers apply. The theme decides what each one changes, so a
+/// selected keyword can keep its color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Style {
+pub struct Look {
     pub content: Content,
     /// The worst of what a language server finds wrong with the grapheme in the cell.
     pub diagnostic: Option<Severity>,
@@ -60,7 +60,7 @@ pub enum Content {
     Warning,
 }
 
-impl From<Content> for Style {
+impl From<Content> for Look {
     /// A style of `content` alone, with no layer over it.
     fn from(content: Content) -> Self {
         Self {
@@ -75,9 +75,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_style_stays_five_bytes() {
+    fn a_look_stays_five_bytes() {
         assert_eq!(
-            size_of::<Style>(),
+            size_of::<Look>(),
             5,
             "every cell of every frame carries one"
         );
