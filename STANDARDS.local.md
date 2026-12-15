@@ -12,7 +12,7 @@ What is specific to wend. The shared rules are in `code-standards/`. Where this 
 
 ## Hot paths
 
-The code that runs per key press and per frame: `Editor::apply`, `Keymap::press`, `Wrap::rebuild`, `Scratch::render`, `TextBox::render` and the frontend's draw. `TextBox::move_selection` and `TextBox::delete` run per key press too.
+The code that runs per key press and per frame: `Editor::apply`, `Keymap::press`, `Wrap::rebuild`, `Scratch::render`, `TextBox::render` and the frontend's draw (`Screen::present`). `TextBox::move_selection` and `TextBox::delete` run per key press too.
 
 ## Known performance opportunities
 

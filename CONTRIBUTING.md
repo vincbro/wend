@@ -14,6 +14,7 @@ just run FILE    # runs wend from source, opening FILE
 just check       # the everyday gate: standards, fmt, clippy, docs, tests (1000 cases per property test), dependencies
 just check-full  # the same with 40000 cases, as CI runs it
 just pre-push    # check, commit messages and the rust-version build: what the pre-push hook runs
+just dummy       # runs the gallery of what wend draws, to see and try new drawing without the editor: just dummy [scene]
 just theme NAME  # a new built-in theme: a copy of themes/default.toml to edit
 just grammars    # builds the Rust and Markdown grammars the tests, the benches and highlighting read
 ```
@@ -27,7 +28,10 @@ Run `just` on its own to list every recipe.
 The workspace lives in `crates/`, one flat folder per crate, each named after its crate:
 
 - `wend-core`: the editor itself, with buffers, editing and state, and no terminal attached.
-- `wend-cli`: the terminal frontend. Its package is named plain `wend`, so `cargo install wend` installs the binary.
+- `wend-term`: the terminal side, which knows nothing of the editor and is the only crate that names crossterm: the `Frame` of cells with its `Style`, the `Area` / `Rect` geometry, the `Screen`, which holds what the terminal shows and writes the fewest bytes that turn it into the next frame, the terminal guard, and the `Key` and `Event` the user's input becomes.
+- `wend-ui`: the layout and motion of the interface, in units and with no idea of a terminal and no dependency on the others: fixed-point `Fixed` numbers, `Rect`s of units, `snap`, which puts a rect on a grid of whole steps, the `Layout`, which sizes boxes by `Size::Fixed`, `Fit` or `Grow` and places them, the `Stack` of `Layer`s, which a key goes down until one consumes it, `float`, which puts a box by the box it hangs from, `Changes`, which says which boxes differ from the last frame, and the `Animator`, which holds values that move and says when it next wants to be looked at. `wend-dummy` shows it, see its `motion`, `layout`, `layers` and `changes` scenes.
+- `wend-dummy`: a gallery of what wend draws, made with `wend-term` (and `wend-ui` once it exists) and no editor behind it, for seeing and trying a new feature before it is put in the editor. It isn't published. Each page is a `Scene` in `src/scenes/`.
+- `wend-cli`: the terminal frontend. Its package is named plain `wend`, so `cargo install wend` installs the binary. It reads the config and the theme, and talks to the disk and the language servers.
 
 In `wend-core`:
 
@@ -35,7 +39,7 @@ In `wend-core`:
 - `overlay` has the windows that float over the editor: the command line, search, diagnostics, language servers, shell output, trust prompt and a test overlay.
 - `scratch` is the document on screen, and `text_box` is the text it and every prompt is made of, with its `Viewport`, `Limits`, `Annotations`, `HoverBox`, `FindPrompt` and search state. `input_box` is the one-line box inside `text_box`.
 - `input` has the keys, modes and actions, and `config` reads the config and builds the key trees.
-- `buffer`, `syntax`, `diagnostics`, `server` and `places` hold the text, its grammars, LSP diagnostics, server states and relative display paths; `frame`, `layout` and `output` are what the frontend gets back.
+- `buffer`, `syntax`, `diagnostics`, `server` and `places` hold the text, its grammars, LSP diagnostics, server states and relative display paths; `frame` (the `wend-term` frame with the editor's cell style), `layout` and `output` are what the frontend gets back.
 
 Every other crate is named after its folder, with the `wend-` prefix. Every crate inherits its version, edition, lints and shared dependencies from the root `Cargo.toml`.
 
@@ -57,7 +61,7 @@ To check a change against the rules tools can't enforce, ask your coding agent t
 
 `just bench` runs the benchmarks with [criterion](https://github.com/criterion-rs/criterion.rs). They live in `crates/wend-core/benches/session.rs` and time a headless editing session: `Editor` driven the way a terminal client drives it, a key and then a frame. Each phase (open, a redraw on its own, every motion in both directions, typing, deleting, reverting) is timed per action on files of 100 KB, 1 MB and 10 MB, so you can see what one key press costs and how it scales with file size.
 
-`just bench-latency` times what the frontend adds, with no terminal attached: a key press through `Editor::apply`, the frame it sends, `draw::render_frame` and one write of the escape sequences to `/dev/null`. `input_delay` is the time from a key to its written frame (typing, a line down and a page down, on 100 KB and 1 MB files, with Rust highlighting on). `fps` redraws an unchanged frame, and the throughput criterion prints is frames per second, the ceiling for the rest. It lives in `crates/wend-cli/benches/latency.rs`.
+`just bench-latency` times what the frontend adds, with no terminal attached: a key press through `Editor::apply`, the frame it sends, `Screen::present` and one write of the escape sequences to `/dev/null`. `input_delay` is the time from a key to its written frame (typing, a line down and a page down, on 100 KB and 1 MB files, with Rust highlighting on). `fps` redraws an unchanged frame, and the throughput criterion prints is frames per second, the ceiling for the rest. It lives in `crates/wend-cli/benches/latency.rs`.
 
 `just bench-e2e` runs the real release binary on a pseudo terminal with `scripts/e2e_latency.py` (Python 3, no packages): it types keys at wend and times each one until the frame that answers it has been written back, so threads, channels and the real terminal write are included. It leaves out the terminal emulator painting those bytes.
 
