@@ -17,6 +17,10 @@ setup:
 run *args:
     cargo run -p wend -- {{ args }}
 
+# Run the gallery of what wend draws, for trying new features: just dummy [scene]
+dummy *args:
+    cargo run -p wend-dummy -- {{ args }}
+
 # Create a theme that ships with wend, a copy of the default to edit: just theme NAME
 theme name:
     test ! -e themes/{{ quote(name) }}.toml || { echo "themes/{{ quote(name) }}.toml already exists"; exit 1; }

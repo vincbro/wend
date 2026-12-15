@@ -1,0 +1,21 @@
+//! The scenes. A new one is a type that implements `Scene` in a file of its own, listed here.
+
+use crate::scene::Scene;
+
+mod changes;
+mod layers;
+mod layout;
+mod motion;
+mod overview;
+mod styles;
+
+pub(crate) fn all() -> Vec<Box<dyn Scene>> {
+    vec![
+        Box::new(overview::Overview),
+        Box::new(layout::LayoutScene::new()),
+        Box::new(layers::Layers::new()),
+        Box::new(changes::Changes::new()),
+        Box::new(motion::Motion::new()),
+        Box::new(styles::Styles),
+    ]
+}

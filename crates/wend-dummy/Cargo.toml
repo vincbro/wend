@@ -1,0 +1,19 @@
+[package]
+name = "wend-dummy"
+description = "A testing ground for what wend draws: scenes made with wend-term, and later wend-ui, with no editor behind them."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+# A tool for working on wend, not something that ships
+publish = false
+
+[dependencies]
+az.workspace = true
+wend-term.workspace = true
+wend-ui.workspace = true
+
+[lints]
+workspace = true
