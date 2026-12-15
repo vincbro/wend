@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 4adb4a2add02ee643d184fee6905f7b66bbb6fda86b581a1b5f757f2e1d24c70 # shrinks to calls = [Push { takes: 2, is_modal: false, closes_on_escape: false }, Push { takes: 4, is_modal: true, closes_on_escape: false }, Press { key: 1, is_escape: false }]

@@ -1,0 +1,251 @@
+use std::iter;
+
+use super::{Axis, Extent, Layout, Placed, Size};
+use crate::{fixed::Fixed, id::Id, rect::Rect};
+
+impl Layout {
+    /// Works out how big every box is and where, in `area`. Each box that nothing is in is asked
+    /// for its size by `measure` when that is `Size::Fit`: given its id and the most width it has,
+    /// which is as much as there is when its width is what is asked.
+    ///
+    /// A box with more in it than it has room for lets it overflow, so every box has the size it
+    /// asked for, and what is past the edge is for whoever draws to cut.
+    pub fn solve(&mut self, area: Rect, measure: &mut impl FnMut(Id, Fixed) -> Extent) {
+        self.open.clear();
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            self.fit(axis, measure);
+            self.grow(axis, area);
+        }
+        self.position(area);
+        self.collect();
+        self.check_invariants();
+    }
+
+    fn children(&self, parent: usize) -> impl Iterator<Item = usize> + '_ {
+        iter::successors(self.nodes[parent].first_child, |&child| {
+            self.nodes[child].next_sibling
+        })
+    }
+
+    /// Sizes every box along `axis` to what is in it, from the innermost out. A box that grows
+    /// starts at its least, and a box that is a size is that.
+    fn fit(&mut self, axis: Axis, measure: &mut impl FnMut(Id, Fixed) -> Extent) {
+        for index in (0..self.nodes.len()).rev() {
+            let spec = self.nodes[index].spec.size_on(axis);
+            let size = match spec {
+                Size::Fixed(size) => size,
+                Size::Grow { min, .. } => min,
+                Size::Fit { .. } => spec.clamp(self.content(index, axis, measure)),
+            };
+            self.nodes[index].size[axis.index()] = size;
+        }
+    }
+
+    /// How big what is in the box at `index` is along `axis`, with its padding.
+    fn content(
+        &self,
+        index: usize,
+        axis: Axis,
+        measure: &mut impl FnMut(Id, Fixed) -> Extent,
+    ) -> Fixed {
+        let node = &self.nodes[index];
+        let (start, end) = node.spec.padding_on(axis);
+        if let (true, Some(id)) = (node.is_leaf, node.id) {
+            let measured = match axis {
+                // As wide as it is, which is what it would be with all the room there is
+                Axis::Horizontal => measure(id, Fixed::MAX).width,
+                // As tall as it is when it is as wide as it has been made
+                Axis::Vertical => measure(id, node.size[Axis::Horizontal.index()]).height,
+            };
+            return measured + start + end;
+        }
+        let along = node.spec.direction.axis() == axis;
+        let mut count = 0;
+        let mut total = Fixed::ZERO;
+        for child in self.children(index) {
+            let size = self.nodes[child].size[axis.index()];
+            total = if along { total + size } else { total.max(size) };
+            count += 1;
+        }
+        if along && count > 1 {
+            total = total + node.spec.gap.times(count - 1);
+        }
+        total + start + end
+    }
+
+    /// Gives what grows along `axis` the room that is left, from the outermost in.
+    fn grow(&mut self, axis: Axis, area: Rect) {
+        for index in 0..self.nodes.len() {
+            let node = self.nodes[index];
+            if node.parent.is_none()
+                && let spec @ Size::Grow { .. } = node.spec.size_on(axis)
+            {
+                let room = match axis {
+                    Axis::Horizontal => area.width,
+                    Axis::Vertical => area.height,
+                };
+                self.nodes[index].size[axis.index()] = spec.clamp(room);
+            }
+            if node.is_leaf {
+                continue;
+            }
+            let (start, end) = node.spec.padding_on(axis);
+            let inside = (self.nodes[index].size[axis.index()] - start - end).max(Fixed::ZERO);
+            if node.spec.direction.axis() == axis {
+                self.share(index, axis, inside);
+            } else {
+                self.fill_across(index, axis, inside);
+            }
+        }
+    }
+
+    /// Across the way the children go, each that grows is as big as the box allows.
+    fn fill_across(&mut self, parent: usize, axis: Axis, inside: Fixed) {
+        let mut child = self.nodes[parent].first_child;
+        while let Some(index) = child {
+            let spec = self.nodes[index].spec.size_on(axis);
+            if let Size::Grow { .. } = spec {
+                self.nodes[index].size[axis.index()] = spec.clamp(inside);
+            }
+            child = self.nodes[index].next_sibling;
+        }
+    }
+
+    /// Along the way the children go, shares what is left of `inside` equally among those that
+    /// grow, up to what each can take. A child that can take no more is given what it can and
+    /// what it leaves goes to the others, and what doesn't divide goes a little at a time to the
+    /// first of them, so the room is used to the last bit.
+    fn share(&mut self, parent: usize, axis: Axis, inside: Fixed) {
+        let slot = axis.index();
+        let mut used = Fixed::ZERO;
+        let mut count = 0;
+        let mut child = self.nodes[parent].first_child;
+        while let Some(index) = child {
+            let node = &mut self.nodes[index];
+            used = used + node.size[slot];
+            count += 1;
+            node.frozen = !matches!(node.spec.size_on(axis), Size::Grow { .. });
+            child = node.next_sibling;
+        }
+        used = used + self.nodes[parent].spec.gap.times(count - 1);
+        let mut pool = inside - used;
+        while pool > Fixed::ZERO {
+            let open = self.count_open(parent);
+            if open == 0 {
+                return;
+            }
+            let each = Fixed::from_raw(pool.raw() / open);
+            if self.freeze_full(parent, axis, each, &mut pool) {
+                continue;
+            }
+            let remainder = pool.raw() - each.raw() * open;
+            self.give_equally(parent, axis, each, remainder);
+            return;
+        }
+    }
+
+    /// Adds `each` to every child that grows and isn't full, and one more bit to the first
+    /// `remainder` of them.
+    fn give_equally(&mut self, parent: usize, axis: Axis, each: Fixed, remainder: i32) {
+        let slot = axis.index();
+        let mut given = 0;
+        let mut child = self.nodes[parent].first_child;
+        while let Some(index) = child {
+            let node = &mut self.nodes[index];
+            if !node.frozen {
+                let extra = i32::from(given < remainder);
+                node.size[slot] = node.size[slot] + each + Fixed::from_raw(extra);
+                given += 1;
+            }
+            child = node.next_sibling;
+        }
+    }
+
+    fn count_open(&self, parent: usize) -> i32 {
+        let open = self
+            .children(parent)
+            .filter(|&index| !self.nodes[index].frozen)
+            .count();
+        i32::try_from(open).unwrap_or(i32::MAX)
+    }
+
+    /// Gives the children that would be full with `each` more all they can take, and takes it
+    /// from `pool`. Returns whether any was, since the others then have more to share.
+    fn freeze_full(&mut self, parent: usize, axis: Axis, each: Fixed, pool: &mut Fixed) -> bool {
+        let slot = axis.index();
+        let mut froze = false;
+        let mut child = self.nodes[parent].first_child;
+        while let Some(index) = child {
+            let node = &mut self.nodes[index];
+            let (_, max) = node.spec.size_on(axis).limits();
+            let room = (max - node.size[slot]).max(Fixed::ZERO);
+            if !node.frozen && room <= each {
+                *pool = *pool - room;
+                node.size[slot] = node.size[slot] + room;
+                node.frozen = true;
+                froze = true;
+            }
+            child = node.next_sibling;
+        }
+        froze
+    }
+
+    /// Puts every box where it is: the ones that nothing is in at the corner of `area`, and the
+    /// children of a box one after another along the way they go, and each where its box says
+    /// across it.
+    fn position(&mut self, area: Rect) {
+        for index in 0..self.nodes.len() {
+            if self.nodes[index].parent.is_none() {
+                self.nodes[index].position = [area.left, area.top];
+            }
+            let node = self.nodes[index];
+            if node.is_leaf {
+                continue;
+            }
+            let main = node.spec.direction.axis();
+            let across = main.across();
+            let (main_start, main_end) = node.spec.padding_on(main);
+            let (across_start, across_end) = node.spec.padding_on(across);
+            let room_main = (node.size[main.index()] - main_start - main_end).max(Fixed::ZERO);
+            let room_across =
+                (node.size[across.index()] - across_start - across_end).max(Fixed::ZERO);
+            let mut taken = Fixed::ZERO;
+            let mut count = 0;
+            for child in self.children(index) {
+                taken = taken + self.nodes[child].size[main.index()];
+                count += 1;
+            }
+            taken = taken + node.spec.gap.times(count - 1);
+            let mut cursor = main_start + node.spec.main.offset(room_main, taken);
+            let mut child = node.first_child;
+            while let Some(at) = child {
+                let size = self.nodes[at].size;
+                let across_offset =
+                    across_start + node.spec.cross.offset(room_across, size[across.index()]);
+                self.nodes[at].position[main.index()] = node.position[main.index()] + cursor;
+                self.nodes[at].position[across.index()] =
+                    node.position[across.index()] + across_offset;
+                cursor = cursor + size[main.index()] + node.spec.gap;
+                child = self.nodes[at].next_sibling;
+            }
+        }
+    }
+
+    /// Lists the rects of the boxes that have an id.
+    fn collect(&mut self) {
+        self.placed.clear();
+        for node in &self.nodes {
+            if let Some(id) = node.id {
+                self.placed.push(Placed {
+                    id,
+                    rect: Rect::new(
+                        node.position[0],
+                        node.position[1],
+                        node.size[0],
+                        node.size[1],
+                    ),
+                });
+            }
+        }
+    }
+}

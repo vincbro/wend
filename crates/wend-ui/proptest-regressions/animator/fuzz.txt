@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 5c5042b5089424839a6fc5e8fc577f631f67518d94ae4fc88199a3a4a9b04b7f # shrinks to calls = [Set { id: 3, units: 0 }, Animate { at: 0, id: 3, units: -1, length: 0, easing: Linear }, Animate { at: 0, id: 3, units: 0, length: 298, easing: Linear }, Step { at: 0 }]

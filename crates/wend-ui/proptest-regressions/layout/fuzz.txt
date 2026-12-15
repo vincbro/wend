@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc fa9aa55c9bd72da894c0af540bbdd8502eb69837c3ba9ca6b9d03fdef9b6cd2c # shrinks to tree = Tree { spec: Spec { direction: Column, width: Fixed(Fixed(0)), height: Fixed(Fixed(0)), padding: Insets { left: Fixed(0), top: Fixed(0), right: Fixed(0), bottom: Fixed(0) }, gap: Fixed(0), main: Start, cross: Start }, children: [Tree { spec: Spec { direction: Column, width: Fixed(Fixed(0)), height: Fixed(Fixed(0)), padding: Insets { left: Fixed(0), top: Fixed(0), right: Fixed(0), bottom: Fixed(0) }, gap: Fixed(0), main: Start, cross: Start }, children: [] }] }, area = Rect { left: Fixed(0), top: Fixed(-256), width: Fixed(0), height: Fixed(0) }
