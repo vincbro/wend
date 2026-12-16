@@ -188,6 +188,32 @@ impl Frame {
         self.check_invariants();
     }
 
+    /// The cells of row `row`, for the screen to bring up to date with another frame.
+    pub(crate) fn row_mut(&mut self, row: u16) -> &mut [Cell] {
+        let start = self.index(CellPosition::new(0, row));
+        let width = self.area.width();
+        &mut self.cells[start..start + width]
+    }
+
+    /// Makes this frame show what `other` shows, with every cell on the bottom layer, so whatever
+    /// is drawn onto it next is over what is there.
+    pub(crate) fn copy_from(&mut self, other: &Self) {
+        self.area = other.area;
+        self.cells.clear();
+        self.cells.extend(other.cells.iter().map(|cell| Cell {
+            layer: Layer::BOTTOM,
+            ..*cell
+        }));
+        self.copy_cursor_from(other);
+    }
+
+    /// Takes the cursor of `other`, on the bottom layer.
+    pub(crate) fn copy_cursor_from(&mut self, other: &Self) {
+        self.cursor = other.cursor;
+        self.cursor_layer = Layer::BOTTOM;
+        self.check_invariants();
+    }
+
     /// # Panics
     ///
     /// If `row` is outside the frame's area.

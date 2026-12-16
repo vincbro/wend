@@ -10,7 +10,7 @@ use crossterm::{
 };
 
 use crate::{
-    frame::{Area, Cell, CellPosition, Frame},
+    frame::{Area, Cell, CellPosition, Frame, Layer},
     style::{Color, Modifiers, Style, Underline},
 };
 
@@ -65,20 +65,23 @@ impl Screen {
     }
 
     /// Writes to `writer` what turns what the terminal shows into `frame`, and keeps `frame` as
-    /// what it shows. Nothing is written when they are the same. Returns the frame that was shown
-    /// before, which is free to draw into again.
+    /// what it shows. Nothing is written when they are the same.
+    ///
+    /// Returns the frame that was shown before, brought up to date while the two are compared: it
+    /// shows what `frame` shows, with every cell on the bottom layer. It can be cleared and drawn
+    /// from scratch, or drawn onto where something changed and nowhere else. None when no frame
+    /// was shown.
     ///
     /// # Errors
     ///
     /// If `writer` fails. The terminal may then show half of the frame, so the screen forgets
     /// what it shows and the next frame draws every cell.
     pub fn present(&mut self, frame: Frame, writer: &mut impl Write) -> io::Result<Option<Frame>> {
-        let old = self.shown.take();
+        let mut old = self.shown.take();
         // The cells of a frame of another size don't line up with these
-        let previous = old.as_ref().filter(|old| old.area() == frame.area());
-        if previous.is_none()
-            && let Some(terminal) = &mut self.terminal
-        {
+        let previous = old.as_mut().filter(|old| old.area() == frame.area());
+        let was_compared = previous.is_some();
+        if !was_compared && let Some(terminal) = &mut self.terminal {
             // The terminal moves its cursor when it is resized
             terminal.cursor = None;
         }
@@ -91,6 +94,11 @@ impl Screen {
         };
         painter.paint(previous, &frame);
         self.terminal = painter.terminal;
+        match &mut old {
+            Some(old) if was_compared => old.copy_cursor_from(&frame),
+            Some(old) => old.copy_from(&frame),
+            None => {}
+        }
         if !self.bytes.is_empty() {
             // Terminals that support it hold the frame back until it is whole, so a half-drawn
             // one never shows. The others ignore it.
@@ -121,19 +129,24 @@ struct Painter<'a> {
 }
 
 impl Painter<'_> {
-    /// Draws every cell of `frame` that isn't what `previous`, which is on the terminal, has.
-    fn paint(&mut self, previous: Option<&Frame>, frame: &Frame) {
+    /// Draws every cell of `frame` that isn't what `previous`, which is on the terminal, has, and
+    /// makes `previous` the same as `frame` on the way.
+    fn paint(&mut self, mut previous: Option<&mut Frame>, frame: &Frame) {
         for row in 0..frame.area().rows {
-            let shown = previous.map(|previous| previous.row(row));
+            let shown = previous
+                .as_deref_mut()
+                .map(|previous| previous.row_mut(row));
             self.paint_row(frame.row(row), shown, row);
         }
     }
 
     /// Draws the cells of row `row` that aren't what `shown`, the same row on the terminal, has.
-    fn paint_row(&mut self, cells: &[Cell], shown: Option<&[Cell]>, row: u16) {
+    fn paint_row(&mut self, cells: &[Cell], mut shown: Option<&mut [Cell]>, row: u16) {
         for (col, cell) in (0..).zip(cells) {
-            if cell.covered || shown.is_some_and(|shown| unchanged(cell, &shown[usize::from(col)]))
-            {
+            let was_shown = shown
+                .as_deref_mut()
+                .is_some_and(|shown| sync(&mut shown[usize::from(col)], cell));
+            if cell.covered || was_shown {
                 continue;
             }
             let at = CellPosition::new(col, row);
@@ -233,6 +246,21 @@ impl Painter<'_> {
 /// Whether `cell` prints as one printable ASCII character, which every terminal draws as one cell.
 fn is_ascii(cell: &Cell) -> bool {
     !cell.covered && cell.grapheme.as_str_sanitize().len() == 1
+}
+
+/// Makes `shown` the same as `cell`, on the bottom layer, and returns whether it already looked
+/// the same.
+fn sync(shown: &mut Cell, cell: &Cell) -> bool {
+    let was_shown = unchanged(cell, shown);
+    if was_shown {
+        shown.layer = Layer::BOTTOM;
+    } else {
+        *shown = Cell {
+            layer: Layer::BOTTOM,
+            ..*cell
+        };
+    }
+    was_shown
 }
 
 /// Returns whether `cell` looks the same as the `shown` one. The layer is left out, because
@@ -650,7 +678,27 @@ mod tests {
     }
 
     #[test]
-    fn present_returns_the_frame_that_was_shown() {
+    fn the_returned_frame_can_be_drawn_on_where_a_higher_layer_was() {
+        let at = CellPosition::new(1, 0);
+        let glyph = |glyph, layer| Cell {
+            grapheme: Grapheme::from_char(glyph),
+            layer,
+            ..Cell::default()
+        };
+        let mut menu = plain("abc");
+        menu.write(at, glyph('M', Layer::BOTTOM.lift(1)));
+        let mut screen = Screen::new();
+        let mut bytes = Vec::new();
+        screen.present(menu.clone(), &mut bytes).unwrap();
+        let mut buffer = screen.present(menu, &mut bytes).unwrap().unwrap();
+
+        buffer.write(at, glyph('b', Layer::BOTTOM));
+
+        assert_eq!(buffer.get(at).grapheme, Grapheme::from_char('b'));
+    }
+
+    #[test]
+    fn present_returns_the_frame_that_was_shown_brought_up_to_date() {
         let mut screen = Screen::new();
         let mut bytes = Vec::new();
 
@@ -659,7 +707,7 @@ mod tests {
 
         assert_eq!(
             old.get(CellPosition::new(0, 0)).grapheme.as_str_sanitize(),
-            "a"
+            "c"
         );
     }
 
@@ -912,6 +960,18 @@ mod tests {
         Ok(())
     }
 
+    /// Checks that `returned` is `frame` as `present` hands it back: the same to look at, with
+    /// every cell on the bottom layer.
+    fn returns(returned: &Frame, frame: &Frame) -> Result<(), TestCaseError> {
+        prop_assert_eq!(returned.area(), frame.area());
+        prop_assert_eq!(returned.cursor(), frame.cursor());
+        for ((at, cell), (_, shown)) in returned.iter().zip(frame.iter()) {
+            prop_assert!(unchanged(cell, shown), "the cell at {:?}", at);
+            prop_assert_eq!(cell.layer, Layer::BOTTOM, "the layer at {:?}", at);
+        }
+        Ok(())
+    }
+
     proptest! {
         /// Frames shown one after the other leave the terminal showing the last, whatever the
         /// diff skipped, moved over or printed again.
@@ -931,9 +991,12 @@ mod tests {
                     screen.invalidate();
                 }
                 let mut bytes = Vec::new();
-                screen.present(frame.clone(), &mut bytes).unwrap();
+                let returned = screen.present(frame.clone(), &mut bytes).unwrap();
                 parser.process(&bytes);
                 shows(&parser, &frame)?;
+                if let Some(returned) = returned {
+                    returns(&returned, &frame)?;
+                }
             }
         }
     }
