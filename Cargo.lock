@@ -1763,6 +1763,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "wend-term",
+ "wend-ui",
 ]
 
 [[package]]

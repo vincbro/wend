@@ -393,7 +393,7 @@ impl Editor {
         self.diagnostics.forget(from);
         if was_shown {
             if self.overlays.diagnostics_mut().is_some() {
-                self.close_overlay();
+                self.close_overlays();
             }
             self.refresh_diagnostics();
         }
@@ -428,7 +428,7 @@ impl Editor {
     fn close_diagnostics_for_switch(&mut self, next: &FilePath) {
         // The window is of the file shown, so it closes when another takes its place
         if self.workspace.shown_path() != Some(next) && self.overlays.diagnostics_mut().is_some() {
-            self.close_overlay();
+            self.close_overlays();
         }
     }
 

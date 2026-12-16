@@ -118,14 +118,14 @@ impl Editor {
         Ok(())
     }
 
-    /// Closes the open overlay, and stops the command it shows, if it does.
-    pub(super) fn close_overlay(&mut self) {
-        self.outputs.extend(self.overlays.close());
+    /// Closes every open overlay, and stops the command one shows, if it does.
+    pub(super) fn close_overlays(&mut self) {
+        self.overlays.close_all(&mut self.outputs);
     }
 
     pub(super) fn open_trust(&mut self) {
-        self.close_overlay();
-        self.overlays.open_trust(self.places.root());
+        self.overlays
+            .open_trust(self.places.root(), &mut self.outputs);
     }
 
     fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
@@ -138,38 +138,24 @@ impl Editor {
                 path: self.places.expand(path),
                 line: Some(*line),
             }),
-            EditorAction::OpenCommandLine => {
-                self.close_overlay();
-                self.overlays.open_command();
-            }
+            EditorAction::OpenCommandLine => self.overlays.open_command(&mut self.outputs),
             EditorAction::OpenSearch(kind) => {
-                self.close_overlay();
-                self.overlays.open_search(*kind);
+                self.overlays.open_search(*kind, &mut self.outputs);
                 self.outputs.extend(self.overlays.take_output());
             }
             EditorAction::OpenLineDiagnostics => {
-                self.close_overlay();
+                self.close_overlays();
                 self.focus_diagnostics();
             }
             EditorAction::OpenFileDiagnostics => {
-                self.close_overlay();
+                self.close_overlays();
                 self.open_diagnostics();
             }
-            EditorAction::OpenServers => {
-                self.close_overlay();
-                self.open_servers();
-            }
+            EditorAction::OpenServers => self.open_servers(),
             EditorAction::OpenTrust => self.open_trust(),
-            EditorAction::CloseOverlay => self.close_overlay(),
-            EditorAction::OpenTestOverlay => {
-                self.close_overlay();
-                self.overlays.open_test();
-            }
-            EditorAction::Shell(command) => {
-                self.close_overlay();
-                let output = self.overlays.open_shell(command);
-                self.outputs.push(output);
-            }
+            EditorAction::CloseOverlay => self.outputs.extend(self.overlays.close_top()),
+            EditorAction::OpenTestOverlay => self.overlays.open_test(&mut self.outputs),
+            EditorAction::Shell(command) => self.overlays.open_shell(command, &mut self.outputs),
             EditorAction::Quit => {
                 let unsaved = self.workspace.unsaved(&self.scratch);
                 if !unsaved.is_empty() {
@@ -201,6 +187,7 @@ mod tests {
             key::KeyCode,
         },
         places::Places,
+        server::{ServerKey, ServerState},
     };
 
     /// The path of `name` in the root of the file system.
@@ -255,6 +242,26 @@ mod tests {
         press(&mut editor, KeyCode::Esc);
 
         assert!(!editor.overlays.is_open(), "esc is bound to close_overlay");
+    }
+
+    #[test]
+    fn escape_in_a_server_log_goes_back_to_the_list_of_servers() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new("/p").into(),
+            },
+            state: ServerState::Ready,
+        });
+        editor.perform(&Action::Editor(EditorAction::OpenServers));
+        press(&mut editor, KeyCode::Enter);
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(editor.overlays.is_open(), "only the log closed");
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open(), "then the list");
     }
 
     #[test]

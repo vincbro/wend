@@ -21,8 +21,7 @@ use crate::{
 enum Call {
     Open,
     List(usize, String),
-    TakeAndShow(String),
-    Append(String),
+    Take,
     Key(char),
     Render(Area),
 }
@@ -32,8 +31,7 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         1 => Just(Call::Open),
         2 => (0..4usize, text_box_fuzz::text()).prop_map(|(count, text)| Call::List(count, text)),
-        2 => text_box_fuzz::text().prop_map(Call::TakeAndShow),
-        2 => text_box_fuzz::text().prop_map(Call::Append),
+        2 => Just(Call::Take),
         4 => key.prop_map(Call::Key),
         2 => text_box_fuzz::area().prop_map(Call::Render),
     ]
@@ -57,15 +55,7 @@ proptest! {
                 Call::List(count, text) => {
                     overlay.list(&text, iter::repeat_with(server).take(count));
                 }
-                Call::TakeAndShow(text) => {
-                    if let Some(key) = overlay.take_wanted() {
-                        overlay.show_log(key, &text);
-                    }
-                }
-                Call::Append(text) => {
-                    let lines = text.lines().count();
-                    let _ = overlay.append(&server(), &text, lines);
-                }
+                Call::Take => drop(overlay.take_wanted()),
                 Call::Key(c) => {
                     let code = match c {
                         '\n' => KeyCode::Enter,

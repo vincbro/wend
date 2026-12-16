@@ -120,7 +120,7 @@ impl Editor {
         // On the first at or after the cursor
         let at = self.scratch.first_selected().start;
         let next = entries.iter().position(|entry| entry.range.start >= at);
-        self.overlays.open_diagnostics();
+        self.overlays.open_diagnostics(&mut self.outputs);
         if let Some(window) = self.overlays.diagnostics_mut() {
             window.list(&text, entries);
             window.go_to_entry(next.unwrap_or_default());

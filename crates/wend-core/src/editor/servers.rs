@@ -34,7 +34,7 @@ pub(super) fn mark(state: &ServerState) -> &'static str {
 
 impl Editor {
     pub(super) fn open_servers(&mut self) {
-        self.overlays.open_servers();
+        self.overlays.open_servers(&mut self.outputs);
         self.list_servers();
     }
 
@@ -73,14 +73,14 @@ impl Editor {
         };
         let mut text = String::new();
         self.server_logs.write(&key, &mut text);
-        window.show_log(key, &text);
+        self.overlays.open_server_log(key, &text);
     }
 
     pub(super) fn take_server_log(&mut self, key: &ServerKey, text: &str) {
         let is_shown = self
             .overlays
-            .servers_mut()
-            .is_some_and(|window| window.is_showing(key));
+            .server_log_mut()
+            .is_some_and(|window| window.is_of(key));
         if !is_shown {
             self.server_logs.add(key, text);
             return;
@@ -90,12 +90,12 @@ impl Editor {
         if count == 0 {
             return;
         }
-        let Some(window) = self.overlays.servers_mut() else {
+        let Some(window) = self.overlays.server_log_mut() else {
             return;
         };
         if window.append(key, &capped, count) {
             self.server_logs.write(key, &mut capped);
-            window.show_log(key.clone(), &capped);
+            window.fill(key.clone(), &capped);
         }
     }
 }
