@@ -46,6 +46,18 @@ pub struct Snapped {
 }
 
 impl Snapped {
+    /// Whether every step of the grid that `other` covers is one this covers.
+    #[must_use]
+    pub fn contains(&self, other: &Self) -> bool {
+        let end = |start: i32, length: u32| i64::from(start) + i64::from(length);
+        let is_empty = other.width == 0 || other.height == 0;
+        is_empty
+            || (self.left <= other.left
+                && self.top <= other.top
+                && end(other.left, other.width) <= end(self.left, self.width)
+                && end(other.top, other.height) <= end(self.top, self.height))
+    }
+
     /// Whether the two share a step of the grid. One with no width or height shares none.
     #[must_use]
     pub fn intersects(&self, other: &Self) -> bool {
@@ -89,6 +101,41 @@ mod tests {
             Fixed::from_units(width),
             Fixed::from_units(height),
         )
+    }
+
+    #[track_caller]
+    fn check_contains(other: (i32, i32, i32, i32), expected: bool) {
+        let cells = |(left, top, width, height)| snap(units(left, top, width, height), Fixed::ONE);
+        assert_eq!(cells((2, 2, 6, 4)).contains(&cells(other)), expected);
+    }
+
+    #[test]
+    fn a_rect_contains_one_that_is_the_same() {
+        check_contains((2, 2, 6, 4), true);
+    }
+
+    #[test]
+    fn a_rect_contains_one_that_is_inside_it() {
+        check_contains((3, 3, 2, 2), true);
+    }
+
+    #[test]
+    fn a_rect_does_not_contain_one_that_reaches_past_any_side() {
+        check_contains((1, 2, 6, 4), false);
+        check_contains((2, 1, 6, 4), false);
+        check_contains((2, 2, 7, 4), false);
+        check_contains((2, 2, 6, 5), false);
+    }
+
+    #[test]
+    fn a_rect_does_not_contain_one_that_is_shifted() {
+        check_contains((5, 2, 6, 4), false);
+    }
+
+    #[test]
+    fn a_rect_contains_one_that_covers_nothing() {
+        check_contains((50, 50, 0, 4), true);
+        check_contains((50, 50, 6, 0), true);
     }
 
     #[test]

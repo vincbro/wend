@@ -30,12 +30,23 @@ fn main() -> io::Result<()> {
     let mut screen = Screen::new();
     let mut stdout = io::stdout().lock();
     let mut area = size()?;
+    // The frame the screen gave back, which holds what the terminal shows
+    let mut buffer: Option<Frame> = None;
+    // The scene that is on the screen, whose draws the buffer holds
+    let mut shown: Option<usize> = None;
     // Time is what has gone since here, which every scene is told
     let began = Instant::now();
     scenes[current].enter(began.elapsed());
     loop {
         let wake = scenes[current].step(began.elapsed(), scene_area(area));
-        screen.present(frame(&mut scenes, current, area), &mut stdout)?;
+        let previous = buffer
+            .take()
+            .filter(|buffer| shown == Some(current) && buffer.area() == area);
+        let drawn = frame(&mut scenes, current, area, previous);
+        let replaced = screen.present(drawn, &mut stdout)?;
+        // The first frame replaces none, so the buffer for the second is a copy of it
+        buffer = replaced.or_else(|| screen.shown().cloned());
+        shown = Some(current);
         // The wait is until the time the scene asked for, and for ever when it asked for none
         let wait = wake.map(|wake| wake.saturating_sub(began.elapsed()));
         match event::read_timeout(wait)? {
@@ -97,13 +108,37 @@ fn scene_area(area: Area) -> Rect {
     Rect::new(0, 0, area).split_bottom(1).1
 }
 
-/// A frame of `area` with scene `current` on it and the gallery's line under it.
-fn frame(scenes: &mut [Box<dyn Scene>], current: usize, area: Area) -> Frame {
-    let mut frame = Frame::new(area, None);
+/// A frame of `area` with scene `current` on it and the gallery's line under it. It is drawn onto
+/// `previous` when there is one, which holds what the scene drew last, and from nothing otherwise.
+fn frame(
+    scenes: &mut [Box<dyn Scene>],
+    current: usize,
+    area: Area,
+    previous: Option<Frame>,
+) -> Frame {
+    let scene = &mut scenes[current];
+    let kept = scene.kept(scene_area(area));
+    let mut frame = match previous {
+        Some(previous) if kept.is_some() => previous,
+        _ => {
+            scene.invalidate();
+            Frame::new(area, None)
+        }
+    };
+    draw(scene.as_mut(), &mut frame, kept);
+    // Everything from scratch as well, which a box that should have been dirty shows up against
+    #[cfg(debug_assertions)]
+    if let Some(kept) = kept {
+        let mut whole = Frame::new(area, None);
+        scene.invalidate();
+        draw(scene.as_mut(), &mut whole, Some(kept));
+        for row in kept.row..kept.row + kept.area.rows {
+            assert_same_row(&frame, &whole, row);
+        }
+    }
+
     let mut painter = Painter::new(&mut frame);
-    let (line, scene_area) = Rect::new(0, 0, area).split_bottom(1);
-    painter.fill(Rect::new(0, 0, area), Style::NONE);
-    scenes[current].draw(&mut painter, scene_area);
+    let line = Rect::new(0, 0, area).split_bottom(1).0;
     let text = format!(
         " {}/{}  {}   tab next · shift-tab previous · 1-{} jump · q quit",
         current + 1,
@@ -116,6 +151,28 @@ fn frame(scenes: &mut [Box<dyn Scene>], current: usize, area: Area) -> Frame {
     frame
 }
 
+/// Draws `scene` into `frame`, with what is outside of `kept` blanked first.
+fn draw(scene: &mut dyn Scene, frame: &mut Frame, kept: Option<Rect>) {
+    let area = scene_area(frame.area());
+    let mut painter = Painter::new(frame);
+    match kept {
+        None => painter.fill(area, Style::NONE),
+        Some(kept) => painter.fill(area.split_top(kept.area.rows).1, Style::NONE),
+    }
+    scene.draw(&mut painter, area);
+}
+
+#[cfg(debug_assertions)]
+fn assert_same_row(frame: &Frame, whole: &Frame, row: u16) {
+    for (col, (cell, expected)) in (0..).zip(frame.row(row).iter().zip(whole.row(row))) {
+        let looks = (cell.grapheme, cell.style, cell.covered);
+        assert!(
+            looks == (expected.grapheme, expected.style, expected.covered),
+            "the cell at {col},{row} is not what a full draw gives, so a box should have been dirty"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,7 +183,7 @@ mod tests {
         for current in 0..scenes.len() {
             for (cols, rows) in [(0, 0), (1, 1), (2, 1), (5, 3), (20, 6), (80, 24), (200, 60)] {
                 let area = Area::new(cols, rows);
-                let shown = frame(&mut scenes, current, area);
+                let shown = frame(&mut scenes, current, area, None);
                 assert_eq!(shown.area(), area);
             }
         }

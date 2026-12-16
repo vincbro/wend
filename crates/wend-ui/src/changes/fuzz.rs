@@ -86,46 +86,87 @@ fn paint(grid: &mut Grid, at: usize, shown: Shown) {
     }
 }
 
+/// Checks that the grid that is kept is, after each of `frames`, what a blank one with every box
+/// drawn on it would be.
+fn check(frames: &[Frame]) -> Result<(), TestCaseError> {
+    let mut changes = Changes::new(Fixed::ONE);
+    let mut kept = blank();
+    let mut before: [Option<Shown>; BOXES] = [None; BOXES];
+    for frame in frames {
+        if frame.lost {
+            kept = blank();
+            changes.invalidate();
+        }
+        changes.begin();
+        for (at, shown) in frame.boxes.iter().enumerate() {
+            let Some(shown) = shown else {
+                continue;
+            };
+            // Only what the box shows: that it moved is for `Changes` to see
+            let is_dirty = before[at].is_some_and(|before| before.revision != shown.revision);
+            changes.mark(id(at), rect(*shown), is_dirty);
+        }
+        changes.finish();
+
+        for left in changes.uncovered() {
+            for cell in covered(*left) {
+                kept[cell] = None;
+            }
+        }
+        for (at, shown) in frame.boxes.iter().enumerate() {
+            if let Some(shown) = shown
+                && changes.needs_drawing(id(at))
+            {
+                paint(&mut kept, at, *shown);
+            }
+        }
+
+        let mut whole = blank();
+        for (at, shown) in frame.boxes.iter().enumerate() {
+            if let Some(shown) = shown {
+                paint(&mut whole, at, *shown);
+            }
+        }
+        prop_assert_eq!(&kept, &whole);
+        before = frame.boxes;
+    }
+    Ok(())
+}
+
+fn id(at: usize) -> Id {
+    Id::new(u32::try_from(at).unwrap_or(0))
+}
+
+/// A start, and then one box changed at a time, so most of the boxes stay where they are, under
+/// and over the one that changes.
+fn evolving() -> impl Strategy<Value = Vec<Frame>> {
+    (frame(), collection::vec((0..BOXES, shown()), 0..30)).prop_map(|(first, edits)| {
+        let mut frames = vec![first];
+        for (at, edit) in edits {
+            let mut next = frames[frames.len() - 1].clone();
+            next.boxes[at] = edit;
+            next.lost = false;
+            frames.push(next);
+        }
+        frames
+    })
+}
+
 proptest! {
-    /// Drawing the boxes that need it over a grid that is kept is the same as drawing all of them
-    /// on a blank one, after every frame, including one that follows the screen being lost.
+    /// Drawing the boxes that need it onto the frame before is the same as drawing all of them on
+    /// a blank one, including after the frame before was lost.
     #[test]
-    fn drawing_only_what_changed_gives_what_drawing_everything_does(
+    fn drawing_only_what_needs_it_gives_what_drawing_everything_does(
         frames in collection::vec(frame(), 0..30),
     ) {
-        let mut changes = Changes::new(Fixed::ONE);
-        let mut kept = blank();
-        for frame in frames {
-            if frame.lost {
-                kept = blank();
-                changes.invalidate();
-            }
-            changes.begin();
-            for (at, shown) in frame.boxes.iter().enumerate() {
-                if let Some(shown) = shown {
-                    changes.mark(Id::new(u32::try_from(at).unwrap_or(0)), rect(*shown), shown.revision);
-                }
-            }
-            changes.finish();
+        check(&frames)?;
+    }
 
-            for damage in changes.damage() {
-                for cell in covered(*damage) {
-                    kept[cell] = None;
-                }
-            }
-            for (at, shown) in frame.boxes.iter().enumerate() {
-                if let Some(shown) = shown && changes.needs_drawing(rect(*shown)) {
-                    paint(&mut kept, at, *shown);
-                }
-            }
-
-            let mut whole = blank();
-            for (at, shown) in frame.boxes.iter().enumerate() {
-                if let Some(shown) = shown {
-                    paint(&mut whole, at, *shown);
-                }
-            }
-            prop_assert_eq!(&kept, &whole);
-        }
+    /// The same when one box changes at a time, which leaves boxes that overlap and don't change.
+    #[test]
+    fn drawing_only_what_needs_it_is_right_when_one_box_changes_at_a_time(
+        frames in evolving(),
+    ) {
+        check(&frames)?;
     }
 }

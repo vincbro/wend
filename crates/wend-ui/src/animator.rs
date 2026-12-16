@@ -11,6 +11,10 @@ pub const MIN_GAP: Duration = Duration::from_micros(16_667);
 #[derive(Debug, Clone, Copy)]
 struct Slot {
     id: Id,
+    /// The element that is drawn differently when the value changes, if one was named.
+    owner: Option<Id>,
+    /// Whether the value has shown as something else since the dirt was last cleared.
+    is_dirty: bool,
     /// What it is at the time of the last step.
     value: Fixed,
     /// The motion it is in the middle of, if any.
@@ -87,11 +91,14 @@ impl Animator {
     pub fn set(&mut self, id: Id, value: Fixed) {
         match self.slots.iter_mut().find(|slot| slot.id == id) {
             Some(slot) => {
+                slot.is_dirty |= slot.value != value;
                 slot.value = value;
                 slot.motion = None;
             }
             None => self.slots.push(Slot {
                 id,
+                owner: None,
+                is_dirty: true,
                 value,
                 motion: None,
             }),
@@ -126,6 +133,35 @@ impl Animator {
             .map_or(Fixed::ZERO, |slot| slot.value)
     }
 
+    /// Says that the value `id` is part of how the element `owner` is drawn, so the element is
+    /// dirty when the value changes. A value that isn't held yet is held at nothing.
+    pub fn own(&mut self, id: Id, owner: Id) {
+        if !self.slots.iter().any(|slot| slot.id == id) {
+            self.set(id, Fixed::ZERO);
+        }
+        for slot in self.slots.iter_mut().filter(|slot| slot.id == id) {
+            slot.owner = Some(owner);
+        }
+        self.check_invariants();
+    }
+
+    /// Whether a value of `owner` has shown as something else since the last `clear_dirty`. A step
+    /// that leaves a value on the same step of the grid doesn't count.
+    #[must_use]
+    pub fn is_dirty(&self, owner: Id) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.owner == Some(owner) && slot.is_dirty)
+    }
+
+    /// Forgets what was dirty, for when it has been drawn.
+    pub fn clear_dirty(&mut self) {
+        for slot in &mut self.slots {
+            slot.is_dirty = false;
+        }
+        self.check_invariants();
+    }
+
     /// Whether anything is in the middle of a motion.
     #[must_use]
     pub fn is_moving(&self) -> bool {
@@ -145,7 +181,9 @@ impl Animator {
             let Some(motion) = slot.motion else {
                 continue;
             };
-            slot.value = motion.value(now);
+            let value = motion.value(now);
+            slot.is_dirty |= value.in_steps(step) != slot.value.in_steps(step);
+            slot.value = value;
             if motion.is_finished(now) {
                 slot.motion = None;
             } else {
@@ -187,6 +225,27 @@ mod tests {
             Easing::Linear,
         );
         animator
+    }
+
+    const OWNER: Id = Id::new(9);
+
+    /// Whether the owner of `SLOT` is dirty after a step to `now`, from a clean start.
+    fn is_dirty_at(now: Duration) -> bool {
+        let mut animator = sliding();
+        animator.own(SLOT, OWNER);
+        animator.clear_dirty();
+        animator.step(now, Fixed::ONE);
+        animator.is_dirty(OWNER)
+    }
+
+    #[test]
+    fn a_value_that_reaches_another_step_of_the_grid_makes_its_owner_dirty() {
+        assert!(is_dirty_at(ms(500)));
+    }
+
+    #[test]
+    fn a_value_that_moves_less_than_a_step_leaves_its_owner_clean() {
+        assert!(!is_dirty_at(ms(5)));
     }
 
     #[test]

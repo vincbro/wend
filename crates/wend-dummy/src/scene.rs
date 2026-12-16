@@ -32,6 +32,17 @@ pub(crate) trait Scene {
         None
     }
 
+    /// The part of `area` that the scene draws only where something changed. The frame it is given
+    /// holds there what its last draw left, and everywhere else is blank. None for a scene that
+    /// draws all of itself each time.
+    fn kept(&self, _area: Rect) -> Option<Rect> {
+        None
+    }
+
+    /// What the scene drew before is not in the frame it gets next, so the next draw is of all of
+    /// it.
+    fn invalidate(&mut self) {}
+
     /// Draws the scene in `area`, which is the whole frame less the row for the gallery's own
     /// line. It is `&mut self` for the scenes that will keep what they animate between frames.
     fn draw(&mut self, painter: &mut Painter<'_>, area: Rect);

@@ -13,8 +13,8 @@
 //! modal, and one can close on escape. [`float()`] puts a box that floats by the box it is anchored
 //! to, on the side it fits.
 //!
-//! [`Changes`] remembers the boxes of the frame before and says which of this one differ, so
-//! only those are drawn again.
+//! [`Changes`] takes which boxes are dirty and says which have to be drawn, onto a frame that
+//! still holds the one before.
 //!
 //! Time is a step. An [`Animator`] is told the time since the run began, [`Animator::step`], and
 //! says when it would next like to be, if anything is still moving. What it shows at a time is

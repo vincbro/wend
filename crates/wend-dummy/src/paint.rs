@@ -101,21 +101,6 @@ impl<'frame> Painter<'frame> {
         }
     }
 
-    /// Copies every cell of `from` onto this frame with its top left corner at that of `at`.
-    /// What falls outside of the frame is left out.
-    pub(crate) fn blit(&mut self, from: &Frame, at: Rect) {
-        let Area { cols, rows } = self.frame.area();
-        for (pos, cell) in from.iter() {
-            let (col, row) = (
-                at.col.saturating_add(pos.col),
-                at.row.saturating_add(pos.row),
-            );
-            if col < cols && row < rows {
-                self.frame.write(CellPosition::new(col, row), *cell);
-            }
-        }
-    }
-
     /// Blanks the cells of `rect` in `style` laid over the plain one.
     pub(crate) fn fill(&mut self, rect: Rect, style: Style) {
         let blanks = " ".repeat(usize::from(rect.area.cols));
