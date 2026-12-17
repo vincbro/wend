@@ -44,6 +44,11 @@ pub struct Frame {
     cursor: Option<CellPosition>,
     /// The layer the cursor was put on, so a cursor on a higher layer is kept.
     cursor_layer: Layer,
+    /// Whether the terminal's own cursor shows where the cursor is.
+    is_cursor_shown: bool,
+    /// The style the cells under the cursor get if it is still theirs when the frame is finished,
+    /// and how many cells that is.
+    under_cursor: Option<(Style, u16)>,
 }
 
 impl Frame {
@@ -54,6 +59,7 @@ impl Frame {
         let drawn = |cell: &Cell| (cell.grapheme, cell.style, cell.covered);
         self.area == other.area
             && self.cursor() == other.cursor()
+            && self.shown_cursor() == other.shown_cursor()
             && self
                 .cells
                 .iter()
@@ -69,7 +75,60 @@ impl Frame {
             cells: vec![Cell::default(); area.len()],
             cursor,
             cursor_layer: Layer::BOTTOM,
+            is_cursor_shown: false,
+            under_cursor: None,
         }
+    }
+
+    /// Puts the cursor as [`Frame::put_cursor`] does, over `cols` cells that are drawn as `style`
+    /// if the terminal's cursor is still there when the frame is finished, with
+    /// [`Frame::finish_cursor`].
+    pub fn put_cursor_over(&mut self, pos: CellPosition, layer: Layer, style: Style, cols: u16) {
+        if self.takes_cursor(layer) {
+            self.put_cursor(pos, layer);
+            self.under_cursor = Some((style, cols));
+        }
+        self.check_invariants();
+    }
+
+    fn takes_cursor(&self, layer: Layer) -> bool {
+        self.cursor.is_none() || layer >= self.cursor_layer
+    }
+
+    /// Whether `finish_cursor` has nothing left to do.
+    pub(crate) fn is_cursor_finished(&self) -> bool {
+        self.under_cursor.is_none()
+    }
+
+    /// Gives the cells under the shown cursor the style they were said to have there. For when
+    /// everything is drawn, since until then a later draw can take the cursor.
+    pub fn finish_cursor(&mut self) {
+        let under = self.under_cursor.take();
+        let (Some(at), Some((style, cols))) = (self.shown_cursor(), under) else {
+            return;
+        };
+        let end = at.col.saturating_add(cols).min(self.area.cols);
+        for col in at.col..end {
+            let index = self.index(CellPosition::new(col, at.row));
+            let cell = &mut self.cells[index];
+            if cell.layer <= self.cursor_layer {
+                cell.style = style;
+            }
+        }
+        self.check_invariants();
+    }
+
+    /// Says whether the terminal's own cursor shows where this frame's cursor is. It doesn't
+    /// until it is told to, for a consumer that draws the cursor as a cell.
+    pub fn set_cursor_shown(&mut self, is_shown: bool) {
+        self.is_cursor_shown = is_shown;
+    }
+
+    /// Where the terminal's own cursor shows, none when it is hidden: the frame has no cursor,
+    /// or doesn't show it.
+    #[must_use]
+    pub fn shown_cursor(&self) -> Option<CellPosition> {
+        self.cursor.filter(|_| self.is_cursor_shown)
     }
 
     /// Returns where the cursor is, none when the area is empty and can't show it.
@@ -81,9 +140,10 @@ impl Frame {
     /// Puts the cursor at `pos` unless it is already on a higher layer than `layer`. A write on
     /// a higher layer than the cursor's takes the cursor away if it lands on its cell.
     pub fn put_cursor(&mut self, pos: CellPosition, layer: Layer) {
-        if self.cursor.is_none() || layer >= self.cursor_layer {
+        if self.takes_cursor(layer) {
             self.cursor = Some(pos);
             self.cursor_layer = layer;
+            self.under_cursor = None;
         }
         self.check_invariants();
     }
@@ -111,6 +171,8 @@ impl Frame {
         self.cells.fill(Cell::default());
         self.cursor = None;
         self.cursor_layer = Layer::BOTTOM;
+        self.is_cursor_shown = false;
+        self.under_cursor = None;
         self.check_invariants();
     }
 
@@ -121,10 +183,13 @@ impl Frame {
             .zip(self.cells.iter())
     }
 
-    /// Fits the frame to `area` and blanks every cell, since at a new width the old cells
-    /// would land on other positions.
+    /// Fits the frame to `area`, blanks every cell and takes the cursor away, since at a new size
+    /// the old cells would land on other positions and the cursor could be outside.
     pub fn resize(&mut self, area: Area) {
         self.area = area;
+        self.cursor = None;
+        self.cursor_layer = Layer::BOTTOM;
+        self.under_cursor = None;
         self.cells.clear();
         self.cells.resize(area.len(), Cell::default());
         self.check_invariants();
@@ -211,6 +276,8 @@ impl Frame {
     pub(crate) fn copy_cursor_from(&mut self, other: &Self) {
         self.cursor = other.cursor;
         self.cursor_layer = Layer::BOTTOM;
+        self.is_cursor_shown = other.is_cursor_shown;
+        self.under_cursor = None;
         self.check_invariants();
     }
 
@@ -231,6 +298,18 @@ mod fuzz;
 mod tests {
     use super::*;
     use crate::style::Color;
+
+    #[test]
+    fn a_resize_takes_the_cursor_away() {
+        let mut frame = Frame::new(Area::new(4, 1), None);
+        frame.set_cursor_shown(true);
+        frame.put_cursor_over(CellPosition::new(3, 0), Layer::BOTTOM, Style::NONE, 1);
+
+        frame.resize(Area::new(2, 1));
+        frame.finish_cursor();
+
+        assert_eq!(frame.cursor(), None, "it would be outside the frame");
+    }
 
     #[test]
     fn a_cell_stays_within_its_size() {

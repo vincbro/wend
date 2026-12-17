@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc c7dd7d4c1b0f6e73f4a4f4f737887f66bc5299cec5181ae3c180bcd16e90ebd8 # shrinks to start = Area { cols: 0, rows: 0 }, calls = [Resize(Area { cols: 1, rows: 1 })]
+cc 2b6b890a526c51690891a6d8fbe38386dfbf9241b32670c18f7bdd6e59475f31 # shrinks to start = Area { cols: 0, rows: 0 }, calls = [Resize(Area { cols: 1, rows: 30 }), SetCursorShown(true), PutCursorOver { col: 0, row: 31786, layer: 0, cols: 1 }, Resize(Area { cols: 1, rows: 0 }), FinishCursor]

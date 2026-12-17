@@ -39,6 +39,8 @@ assert!(second.len() < first.len());
 
 ## On a real terminal
 
+The terminal's cursor is hidden unless a frame asks for it: give the frame a cursor with `put_cursor`, and `set_cursor_shown(true)`.
+
 `TerminalGuard` puts the terminal in raw mode on the alternate screen, and restores it when dropped.
 
 ```rust,no_run

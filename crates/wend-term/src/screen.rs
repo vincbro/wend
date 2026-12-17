@@ -15,13 +15,13 @@ use crate::{
 };
 
 /// The most cells that are printed over again, when they are the same as what is there, instead
-/// of moving the cursor over them. A move forward is four bytes, so more than three cost more.
+/// of moving the draw head over them. A move forward is four bytes, so more than three cost more.
 const MOST_REPRINTED: u16 = 3;
 
 /// Holds what the terminal shows, and writes the fewest bytes that turn it into the next frame.
 ///
-/// It also holds what it has told the terminal about the style and the cursor, so the next
-/// frame goes on from there and writes nothing for what is already so.
+/// It also holds what it has told the terminal about the style, the draw head and the cursor, so
+/// the next frame goes on from there and writes nothing for what is already so.
 #[derive(Debug, Default)]
 pub struct Screen {
     /// The frame the terminal shows, none before the first one and after `invalidate`.
@@ -40,8 +40,11 @@ pub struct Screen {
 struct Terminal {
     /// What its next glyph is drawn with.
     style: Style,
-    /// Where its cursor is, none when that isn't certain.
-    cursor: Option<CellPosition>,
+    /// Where it draws the next glyph, none when that isn't certain. To the terminal this is its
+    /// cursor, but cursor here always means the user's, which is the frame's.
+    draw_head: Option<CellPosition>,
+    /// Whether its cursor shows, none when that isn't certain.
+    is_cursor_shown: Option<bool>,
 }
 
 impl Screen {
@@ -77,13 +80,17 @@ impl Screen {
     /// If `writer` fails. The terminal may then show half of the frame, so the screen forgets
     /// what it shows and the next frame draws every cell.
     pub fn present(&mut self, frame: Frame, writer: &mut impl Write) -> io::Result<Option<Frame>> {
+        debug_assert!(
+            frame.is_cursor_finished(),
+            "whoever draws with `put_cursor_over` calls `finish_cursor` before the frame is shown"
+        );
         let mut old = self.shown.take();
         // The cells of a frame of another size don't line up with these
         let previous = old.as_mut().filter(|old| old.area() == frame.area());
         let was_compared = previous.is_some();
         if !was_compared && let Some(terminal) = &mut self.terminal {
-            // The terminal moves its cursor when it is resized
-            terminal.cursor = None;
+            // A resize moves the draw head
+            terminal.draw_head = None;
         }
         self.bytes.clear();
         let mut painter = Painter {
@@ -93,6 +100,7 @@ impl Screen {
             terminal: self.terminal,
         };
         painter.paint(previous, &frame);
+        painter.place_cursor(&frame);
         self.terminal = painter.terminal;
         match &mut old {
             Some(old) if was_compared => old.copy_cursor_from(&frame),
@@ -163,15 +171,42 @@ impl Painter<'_> {
         write_style(self.bytes, Style::default());
         Terminal {
             style: Style::default(),
-            cursor: None,
+            draw_head: None,
+            is_cursor_shown: None,
         }
     }
 
-    /// Puts the cursor at `at`, in the cheapest way. `cells` is the row it is in.
-    fn move_to(&mut self, terminal: &mut Terminal, cells: &[Cell], at: CellPosition) {
-        let Some(from) = terminal.cursor else {
+    /// Shows the cursor where `frame` has it, or hides it when `frame` shows none. A terminal
+    /// shows its cursor at the draw head, so that is moved there, and the cells have to be drawn
+    /// by now.
+    fn place_cursor(&mut self, frame: &Frame) {
+        let cursor = frame.shown_cursor();
+        let Some(mut terminal) = self.terminal.take() else {
+            return;
+        };
+        if let Some(at) = cursor
+            && terminal.draw_head != Some(at)
+        {
             self.queue(cursor::MoveTo(at.col, at.row));
-            terminal.cursor = Some(at);
+            terminal.draw_head = Some(at);
+        }
+        let is_shown = cursor.is_some();
+        if terminal.is_cursor_shown != Some(is_shown) {
+            if is_shown {
+                self.queue(cursor::Show);
+            } else {
+                self.queue(cursor::Hide);
+            }
+            terminal.is_cursor_shown = Some(is_shown);
+        }
+        self.terminal = Some(terminal);
+    }
+
+    /// Puts the draw head at `at`, in the cheapest way. `cells` is the row it is in.
+    fn move_to(&mut self, terminal: &mut Terminal, cells: &[Cell], at: CellPosition) {
+        let Some(from) = terminal.draw_head else {
+            self.queue(cursor::MoveTo(at.col, at.row));
+            terminal.draw_head = Some(at);
             return;
         };
         if from == at {
@@ -193,7 +228,7 @@ impl Painter<'_> {
         } else {
             self.queue(cursor::MoveTo(at.col, at.row));
         }
-        terminal.cursor = Some(at);
+        terminal.draw_head = Some(at);
     }
 
     /// Changes the terminal's style to `style`, in the shorter of changing what differs and
@@ -231,10 +266,10 @@ impl Painter<'_> {
     fn print(&mut self, terminal: &mut Terminal, cell: &Cell, at: CellPosition, cols: usize) {
         self.bytes
             .extend_from_slice(cell.grapheme.as_str_sanitize().as_bytes());
-        // The terminal advances the cursor by what it thinks a glyph is wide, so only plain
+        // The terminal advances the draw head by what it thinks a glyph is wide, so only plain
         // ASCII, which it can't disagree on, keeps the position. One in the last column leaves
-        // the cursor waiting to wrap, which isn't a position either.
-        terminal.cursor = (is_ascii(cell) && usize::from(at.col) + 1 < cols)
+        // the draw head waiting to wrap, which isn't a position either.
+        terminal.draw_head = (is_ascii(cell) && usize::from(at.col) + 1 < cols)
             .then(|| CellPosition::new(at.col + 1, at.row));
     }
 
@@ -421,7 +456,7 @@ pub fn size() -> io::Result<Area> {
 mod tests {
     use std::num::NonZeroU16;
 
-    use proptest::{collection, prelude::*};
+    use proptest::{collection, option, prelude::*};
 
     use super::*;
     use crate::frame::Grapheme;
@@ -588,6 +623,52 @@ mod tests {
 
         assert_eq!(printed(&bytes), "X");
         assert!(bytes.contains("\x1b[2;2H"), "{bytes:?}");
+    }
+
+    fn with_cursor(text: &str, col: u16) -> Frame {
+        let mut frame = plain(text);
+        frame.put_cursor(CellPosition::new(col, 0), Layer::BOTTOM);
+        frame.set_cursor_shown(true);
+        frame
+    }
+
+    #[test]
+    fn the_cursor_is_moved_to_after_the_cells_and_shown() {
+        let bytes = written(&mut Screen::new(), with_cursor("abcd", 1));
+
+        assert!(
+            bytes.ends_with("\x1b[1;2H\x1b[?25h\x1b[?2026l"),
+            "{bytes:?}"
+        );
+    }
+
+    #[test]
+    fn a_cursor_that_only_moved_is_a_move_and_nothing_else() {
+        let bytes = drawn(with_cursor("abcd", 2), with_cursor("abcd", 1));
+
+        assert_eq!(bytes, "\x1b[?2026h\x1b[1;3H\x1b[?2026l");
+    }
+
+    #[test]
+    fn a_cursor_that_stayed_writes_nothing() {
+        assert_eq!(drawn(with_cursor("abcd", 1), with_cursor("abcd", 1)), "");
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "calls `finish_cursor`")]
+    fn a_frame_whose_cursor_was_not_finished_is_a_bug() {
+        let mut frame = plain("abcd");
+        frame.put_cursor_over(CellPosition::new(1, 0), Layer::BOTTOM, Style::NONE, 1);
+
+        written(&mut Screen::new(), frame);
+    }
+
+    #[test]
+    fn a_cursor_that_went_away_is_hidden() {
+        let bytes = drawn(plain("abcd"), with_cursor("abcd", 1));
+
+        assert_eq!(bytes, "\x1b[?2026h\x1b[?25l\x1b[?2026l");
     }
 
     #[test]
@@ -981,12 +1062,17 @@ mod tests {
             rows in 1..5u16,
             frames in collection::vec(collection::vec(cell_strategy(), 1..40), 1..8),
             forgets in collection::vec(any::<bool>(), 8),
+            cursors in collection::vec(option::of((0..14u16, 0..5u16)), 8),
         ) {
             let mut screen = Screen::new();
             let size = |cells: u16| NonZeroU16::new(cells).expect("the strategy starts at one");
             let mut parser = vt100::Parser::new(size(rows), size(cols), 0);
-            for (frame, forget) in frames.iter().zip(forgets) {
-                let frame = frame_of(cols, rows, frame);
+            for ((frame, forget), cursor) in frames.iter().zip(forgets).zip(cursors) {
+                let mut frame = frame_of(cols, rows, frame);
+                if let Some((col, row)) = cursor {
+                    frame.put_cursor(CellPosition::new(col % cols, row % rows), Layer::BOTTOM);
+                    frame.set_cursor_shown(true);
+                }
                 if forget {
                     screen.invalidate();
                 }
@@ -994,6 +1080,10 @@ mod tests {
                 let returned = screen.present(frame.clone(), &mut bytes).unwrap();
                 parser.process(&bytes);
                 shows(&parser, &frame)?;
+                prop_assert_eq!(parser.screen().hide_cursor(), cursor.is_none());
+                if let Some(at) = frame.shown_cursor() {
+                    prop_assert_eq!(parser.screen().cursor_position(), (at.row, at.col));
+                }
                 if let Some(returned) = returned {
                     returns(&returned, &frame)?;
                 }
