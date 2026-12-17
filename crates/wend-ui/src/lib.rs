@@ -42,3 +42,8 @@ pub use layer::{Handled, Layer, Press, Stack};
 pub use layout::{Align, Direction, Insets, Layout, Placed, Size, Source, Spec, Target};
 pub use rect::{Rect, Snapped, snap};
 pub use tween::Tween;
+
+/// Runs the examples in the README as doctests, so they can't go stale.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

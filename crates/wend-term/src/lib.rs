@@ -9,3 +9,8 @@ pub mod frame;
 pub mod number;
 pub mod screen;
 pub mod style;
+
+/// Runs the examples in the README as doctests, so they can't go stale.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -166,7 +166,17 @@ Planned: something like [99](https://github.com/ThePrimeagen/99). Select some co
 
 The core never blocks. It takes in events (keys, file changes, sync updates, language server messages), updates its state and emits a snapshot of what the screen should look like. The frontend feeds it input and draws the latest snapshot. Anything slow (disk, network, language servers) runs elsewhere and reports back as just another event, so the search is a command the frontend runs and the files it reads are events too.
 
-The code is in `crates/wend-core` (the editor) and `crates/wend-cli` (the terminal frontend). [CONTRIBUTING.md](CONTRIBUTING.md) has the module layout.
+The code is split into crates, each with a README that shows how it is used:
+
+| Crate | What it is |
+| --- | --- |
+| [`wend-core`](crates/wend-core/README.md) | the editor, with no terminal attached |
+| [`wend-cli`](crates/wend-cli/README.md) | the terminal frontend, the `wend` binary |
+| [`wend-term`](crates/wend-term/README.md) | a frame of cells, and drawing the ones that changed |
+| [`wend-ui`](crates/wend-ui/README.md) | layout, layers and animation, with no idea of a terminal |
+| [`wend-dummy`](crates/wend-dummy/README.md) | a gallery for trying what wend draws without the editor |
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the module layout.
 
 ## Alternatives
 

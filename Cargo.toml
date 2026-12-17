@@ -9,7 +9,6 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/vincbro/wend"
-readme = "README.md"
 
 # Internal crates require their exact sibling version, so a published wend never
 # mixes with another release's wend-core. Cargo can't inherit a version here, so

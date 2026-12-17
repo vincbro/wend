@@ -38,3 +38,8 @@ pub(crate) mod test_grammar;
 #[cfg(test)]
 #[path = "../tests/support/probe.rs"]
 pub(crate) mod probe;
+
+/// Runs the examples in the README as doctests, so they can't go stale.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
