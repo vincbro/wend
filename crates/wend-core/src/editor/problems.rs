@@ -220,3 +220,224 @@ fn word(severity: Severity) -> &'static str {
         Severity::Hint => "hint",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{
+        FilePath,
+        config::Config,
+        diagnostics::{Diagnostic, Position, Unit},
+        frame::Area,
+        input::{
+            Input,
+            action::{Action, EditorAction},
+            key::{Key, KeyCode},
+        },
+        probe,
+    };
+
+    fn found(columns: Range<u32>, severity: Severity, message: &str) -> Diagnostic {
+        Diagnostic {
+            start: Position {
+                line: 1,
+                column: columns.start,
+            },
+            end: Position {
+                line: 1,
+                column: columns.end,
+            },
+            severity,
+            message: message.into(),
+            source: None,
+            code: None,
+        }
+    }
+
+    /// An editor that follows `settings` of `[diagnostics]`, on a file whose second line has
+    /// `items`. The cursor is on the first line.
+    fn editor_with(settings: &str, items: Box<[Diagnostic]>) -> Editor {
+        let config = Config::parse(&format!("[diagnostics]\n{settings}")).unwrap();
+        let mut editor = Editor::new(Area::new(120, 30), &config).unwrap();
+        editor.apply(Input::Theme(Box::new(probe::theme())));
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
+        editor.apply(Input::File {
+            path: path.clone(),
+            name: path.as_path().into(),
+            bytes: Box::from(&b"ok\nbad odd\nend"[..]),
+            line: None,
+        });
+        editor.apply(Input::Diagnostics {
+            path,
+            server: "ra".into(),
+            version: None,
+            unit: Unit::Utf8,
+            items,
+        });
+        editor
+    }
+
+    /// The same with an error on `bad` and a warning on `odd`.
+    fn editor(settings: &str) -> Editor {
+        let items = [
+            found(0..3, Severity::Error, "the error"),
+            found(4..7, Severity::Warning, "the warning"),
+        ];
+        editor_with(settings, items.into())
+    }
+
+    fn press(editor: &mut Editor, keys: &str) {
+        for c in keys.chars() {
+            editor.apply(Input::Key(Key::new(KeyCode::Char(c))));
+        }
+    }
+
+    fn perform(editor: &mut Editor, action: EditorAction) {
+        editor.apply(Input::Action(Action::Editor(action)));
+    }
+
+    fn screen(editor: &mut Editor) -> String {
+        let frame = editor.frame();
+        let mut text = String::new();
+        for row in 0..frame.area().rows {
+            for cell in frame.row(row) {
+                text.push_str(cell.grapheme.as_str_sanitize());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    fn underlined(editor: &mut Editor) -> usize {
+        let frame = editor.frame();
+        frame
+            .iter()
+            .filter(|(_, cell)| probe::diagnostic(cell).is_some())
+            .count()
+    }
+
+    #[test]
+    fn everything_is_underlined_by_default() {
+        assert_eq!(underlined(&mut editor("")), 6);
+    }
+
+    #[test]
+    fn what_is_below_the_underline_level_is_not_underlined() {
+        assert_eq!(underlined(&mut editor("underline = \"error\"")), 3);
+    }
+
+    #[test]
+    fn nothing_is_underlined_when_underlines_are_off() {
+        assert_eq!(underlined(&mut editor("underline = \"off\"")), 0);
+    }
+
+    #[test]
+    fn the_text_after_a_line_counts_the_others() {
+        assert!(screen(&mut editor("")).contains("● the error (+1)"));
+    }
+
+    #[test]
+    fn the_count_of_the_others_can_be_left_out() {
+        let shown = screen(&mut editor("show_count = false"));
+        assert!(shown.contains("● the error"), "{shown}");
+        assert!(!shown.contains("(+1)"), "{shown}");
+    }
+
+    #[test]
+    fn what_is_below_the_inline_level_is_not_counted() {
+        let shown = screen(&mut editor("inline = \"error\""));
+        assert!(!shown.contains("(+1)"), "{shown}");
+    }
+
+    #[test]
+    fn the_box_comes_up_for_what_is_at_the_hover_level() {
+        let mut editor = editor("hover = \"error\"\ninline = \"off\"");
+        press(&mut editor, "gn");
+        assert!(screen(&mut editor).contains("the error"));
+    }
+
+    #[test]
+    fn the_box_stays_away_for_what_is_below_the_hover_level() {
+        let mut editor = editor("hover = \"error\"\ninline = \"off\"");
+        press(&mut editor, "gngn");
+        assert!(!screen(&mut editor).contains("the warning"));
+    }
+
+    #[test]
+    fn asking_shows_what_is_at_the_cursor_when_the_box_is_off() {
+        let mut editor = editor("hover = \"off\"\ninline = \"off\"");
+        press(&mut editor, "gngn");
+        perform(&mut editor, EditorAction::OpenLineDiagnostics);
+        assert!(screen(&mut editor).contains("the warning"));
+    }
+
+    #[test]
+    fn asking_shows_what_is_at_the_cursor_when_it_is_below_the_hover_level() {
+        let mut editor = editor("hover = \"error\"\ninline = \"off\"");
+        press(&mut editor, "gngn");
+        perform(&mut editor, EditorAction::OpenLineDiagnostics);
+        let shown = screen(&mut editor);
+        assert!(shown.contains("the warning"), "{shown}");
+        assert!(
+            !shown.contains("the error"),
+            "it is not at the cursor: {shown}"
+        );
+    }
+
+    #[test]
+    fn the_list_of_the_file_has_every_severity() {
+        let mut editor = editor("inline = \"off\"\nhover = \"off\"\nunderline = \"off\"");
+        perform(&mut editor, EditorAction::OpenFileDiagnostics);
+        let shown = screen(&mut editor);
+        assert!(shown.contains("error: the error"), "{shown}");
+        assert!(shown.contains("warning: the warning"), "{shown}");
+    }
+
+    #[test]
+    fn the_jumps_go_to_every_severity() {
+        let mut editor = editor("inline = \"off\"\nhover = \"off\"\nunderline = \"off\"");
+        press(&mut editor, "gngn");
+        assert_eq!(
+            editor.scratch.first_selected().start,
+            7,
+            "where the warning starts"
+        );
+    }
+
+    #[test]
+    fn the_status_bar_counts_every_severity() {
+        let off = "inline = \"off\"\nhover = \"off\"\nunderline = \"off\"";
+        let row = |mut editor: Editor| screen(&mut editor).lines().last().unwrap().to_owned();
+        let without = row(editor_with("", Box::default()));
+        assert_ne!(row(editor(off)), without, "the counts are there");
+        assert_eq!(row(editor(off)), row(editor("")));
+    }
+
+    /// The columns and rows of the box on screen, its border included.
+    fn box_size(settings: &str) -> (usize, usize) {
+        let message = "word ".repeat(200);
+        let items = [found(0..3, Severity::Error, &message)];
+        let mut editor = editor_with(settings, items.into());
+        press(&mut editor, "gn");
+        let shown = screen(&mut editor);
+        let rows: Vec<_> = shown.lines().collect();
+        let top = rows.iter().position(|row| row.contains('╭')).unwrap();
+        let bottom = rows.iter().position(|row| row.contains('╰')).unwrap();
+        let line: Vec<_> = rows[top].chars().collect();
+        let left = line.iter().position(|&c| c == '╭').unwrap();
+        let right = line.iter().position(|&c| c == '╮').unwrap();
+        (right - left + 1, bottom - top + 1)
+    }
+
+    #[test]
+    fn the_box_is_no_wider_than_the_config_says() {
+        assert_eq!(box_size("hover_max_width = 30").0, 30);
+    }
+
+    #[test]
+    fn the_box_is_no_taller_than_the_config_says() {
+        assert_eq!(box_size("hover_max_height = 5").1, 5);
+    }
+}

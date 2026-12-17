@@ -333,9 +333,10 @@ impl TextBox {
         let head = self.selection.head();
         let is_lent = self.annotations.is_lent();
         // Asked for, it is shown even when the config has it never come up on its own
-        let level = match self.config.diagnostics.hover {
-            Level::Off if is_lent => Level::Hint,
-            level => level,
+        let level = if is_lent {
+            Level::Hint
+        } else {
+            self.config.diagnostics.hover
         };
         if self.annotations.hover_state == HoverState::Off
             || (self.mode == Mode::Insert && !is_lent)
