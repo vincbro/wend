@@ -4,7 +4,7 @@ The layout, layers and animation of [wend](../../README.md)'s interface, with no
 
 ## Layout
 
-A box is sized fixed, to fit what is in it, or to grow into what is left.
+A box is sized fixed, to fit what is in it, to grow into what is left, or as below.
 
 ```rust
 use wend_ui::{Fixed, Id, Layout, Rect, Size, Spec};
@@ -25,6 +25,42 @@ layout.solve(screen, &mut ());
 
 assert_eq!(layout.rect(TEXT), Some(Rect::new(units(0), units(0), units(80), units(23))));
 assert_eq!(layout.rect(STATUS), Some(Rect::new(units(0), units(23), units(80), units(1))));
+```
+
+A box can also be a percent of the box it is in, or fit what is in it and shrink when there isn't room.
+
+```rust
+use wend_ui::{Fixed, Id, Layout, Rect, Size, Source, Spec};
+
+const QUERY: Id = Id::new(1);
+const RESULTS: Id = Id::new(2);
+let units = Fixed::from_units;
+
+/// Ten results were found.
+struct Found;
+
+impl Source for Found {
+    fn width(&mut self, _id: Id) -> Fixed {
+        Fixed::ZERO
+    }
+
+    fn height(&mut self, _id: Id, _width: Fixed) -> Fixed {
+        Fixed::from_units(10)
+    }
+}
+
+let shrink = Size::Shrink { min: Fixed::ZERO, max: Fixed::MAX };
+let mut layout = Layout::new();
+layout.open(None, Spec::column().size(Size::Percent(60), Size::GROW));
+layout.leaf(QUERY, Spec::row().size(Size::GROW, Size::units(1)));
+layout.leaf(RESULTS, Spec::row().size(Size::GROW, shrink));
+layout.close();
+
+layout.solve(Rect::new(units(0), units(0), units(80), units(8)), &mut Found);
+
+// The query keeps its row, and the results get the seven that are left
+assert_eq!(layout.rect(QUERY), Some(Rect::new(units(0), units(0), units(48), units(1))));
+assert_eq!(layout.rect(RESULTS), Some(Rect::new(units(0), units(1), units(48), units(7))));
 ```
 
 ## Floating

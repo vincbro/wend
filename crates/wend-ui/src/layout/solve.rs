@@ -67,7 +67,10 @@ impl Layout {
             let size = match spec {
                 Size::Fixed(size) => size,
                 Size::Grow { min, .. } => min,
-                Size::Fit { .. } => spec.clamp(self.content(index, axis, source)),
+                Size::Fit { .. } | Size::Shrink { .. } => {
+                    spec.clamp(self.content(index, axis, source))
+                }
+                Size::Percent(_) => Fixed::ZERO,
             };
             self.nodes[index].size[axis.index()] = size;
         }
@@ -107,20 +110,15 @@ impl Layout {
             if !node.kind.is_in_flow() {
                 continue;
             }
-            if node.parent.is_none()
-                && let spec @ Size::Grow { .. } = node.spec.size_on(axis)
-            {
-                let room = match axis {
-                    Axis::Horizontal => area.width,
-                    Axis::Vertical => area.height,
-                };
-                self.nodes[index].size[axis.index()] = spec.clamp(room);
+            if node.parent.is_none() {
+                self.size_outermost(index, axis, area);
             }
             if matches!(node.kind, Kind::Leaf) {
                 continue;
             }
             let (start, end) = node.spec.padding_on(axis);
             let inside = (self.nodes[index].size[axis.index()] - start - end).max(Fixed::ZERO);
+            self.size_percents(index, axis, inside);
             if node.spec.direction.axis() == axis {
                 self.share(index, axis, inside);
             } else {
@@ -129,15 +127,49 @@ impl Layout {
         }
     }
 
-    /// Across the way the children go, each that grows is as big as the box allows.
+    /// Gives the box at `index`, which is in no other, its size along `axis` when that comes from
+    /// the area.
+    fn size_outermost(&mut self, index: usize, axis: Axis, area: Rect) {
+        let room = match axis {
+            Axis::Horizontal => area.width,
+            Axis::Vertical => area.height,
+        };
+        let node = &mut self.nodes[index];
+        let spec = node.spec.size_on(axis);
+        let size = &mut node.size[axis.index()];
+        *size = match spec {
+            Size::Fixed(_) | Size::Fit { .. } => *size,
+            Size::Grow { .. } => spec.clamp(room),
+            Size::Shrink { .. } => spec.clamp((*size).min(room)),
+            Size::Percent(_) => spec.percent_of(room).unwrap_or_default(),
+        };
+    }
+
+    fn size_percents(&mut self, parent: usize, axis: Axis, inside: Fixed) {
+        let mut child = self.nodes[parent].first_child;
+        while let Some(index) = child {
+            let node = &mut self.nodes[index];
+            if let Some(size) = node.spec.size_on(axis).percent_of(inside) {
+                node.size[axis.index()] = size;
+            }
+            child = node.next_sibling;
+        }
+    }
+
+    /// Across the way the children go, each that grows is as big as the box allows, and each that
+    /// shrinks is no bigger.
     fn fill_across(&mut self, parent: usize, axis: Axis, inside: Fixed) {
         let mut child = self.nodes[parent].first_child;
         while let Some(index) = child {
-            let spec = self.nodes[index].spec.size_on(axis);
-            if let Size::Grow { .. } = spec {
-                self.nodes[index].size[axis.index()] = spec.clamp(inside);
-            }
-            child = self.nodes[index].next_sibling;
+            let node = &mut self.nodes[index];
+            let spec = node.spec.size_on(axis);
+            let size = &mut node.size[axis.index()];
+            *size = match spec {
+                Size::Fixed(_) | Size::Fit { .. } | Size::Percent(_) => *size,
+                Size::Grow { .. } => spec.clamp(inside),
+                Size::Shrink { .. } => spec.clamp((*size).min(inside)),
+            };
+            child = node.next_sibling;
         }
     }
 
@@ -159,6 +191,10 @@ impl Layout {
         }
         used = used + self.nodes[parent].spec.gap.times(count - 1);
         let mut pool = inside - used;
+        if pool < Fixed::ZERO {
+            self.shrink(parent, axis, Fixed::ZERO - pool);
+            return;
+        }
         while pool > Fixed::ZERO {
             let open = self.count_open(parent);
             if open == 0 {
@@ -171,6 +207,45 @@ impl Layout {
             let remainder = pool.raw() - each.raw() * open;
             self.give_equally(parent, axis, each, remainder);
             return;
+        }
+    }
+
+    /// Takes `missing` from the children that shrink, equally from those that are over their
+    /// least, until it is all taken or none of them can give more.
+    fn shrink(&mut self, parent: usize, axis: Axis, mut missing: Fixed) {
+        while missing > Fixed::ZERO {
+            let open = self
+                .children(parent)
+                .filter(|&index| self.can_give(index, axis))
+                .count();
+            let Ok(open @ 1..) = i32::try_from(open) else {
+                return;
+            };
+            // Rounded up, so that every turn takes something
+            let each = Fixed::from_raw((missing.raw() - 1) / open + 1);
+            self.take_from_each(parent, axis, each, &mut missing);
+        }
+    }
+
+    fn can_give(&self, index: usize, axis: Axis) -> bool {
+        let node = &self.nodes[index];
+        let spec = node.spec.size_on(axis);
+        matches!(spec, Size::Shrink { min, .. } if node.size[axis.index()] > min)
+    }
+
+    /// Takes up to `each` from every child that can give, and no more than `missing` in all.
+    fn take_from_each(&mut self, parent: usize, axis: Axis, each: Fixed, missing: &mut Fixed) {
+        let slot = axis.index();
+        let mut child = self.nodes[parent].first_child;
+        while let Some(index) = child {
+            if self.can_give(index, axis) {
+                let node = &mut self.nodes[index];
+                let (min, _) = node.spec.size_on(axis).limits();
+                let taken = each.min(*missing).min(node.size[slot] - min);
+                node.size[slot] = node.size[slot] - taken;
+                *missing = *missing - taken;
+            }
+            child = self.nodes[index].next_sibling;
         }
     }
 

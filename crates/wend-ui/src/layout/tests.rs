@@ -554,3 +554,159 @@ fn how_tall_is_only_asked_at_the_width_a_float_got() {
 
     assert_eq!(asked.0, ["width", "height at 20.00"]);
 }
+
+/// A column of `room` rows with a box of one row, and under it one that would be `wanted` rows
+/// and shrinks to no less than `least`.
+fn shrinking(room: i32, wanted: i32, least: i32) -> Layout {
+    let mut layout = Layout::new();
+    layout.open(
+        Some(ROOT),
+        Spec::column().size(Size::units(40), Size::units(room)),
+    );
+    layout.leaf(FIRST, Spec::row().size(Size::GROW, Size::units(1)));
+    let height = Size::Shrink {
+        min: Fixed::from_units(least),
+        max: Fixed::MAX,
+    };
+    layout.leaf(SECOND, Spec::row().size(Size::GROW, height));
+    layout.close();
+    let measure = move |_: Id, _: Fixed| Extent::new(Fixed::ZERO, Fixed::from_units(wanted));
+    layout.solve(units(0, 0, 40, room), &mut Measure(measure));
+    layout
+}
+
+#[test]
+fn a_box_that_shrinks_is_as_big_as_what_is_in_it_when_there_is_room() {
+    let layout = shrinking(20, 10, 0);
+
+    assert_eq!(at(&layout, SECOND), (0, 1, 40, 10));
+}
+
+#[test]
+fn a_box_that_shrinks_gives_up_what_there_is_no_room_for() {
+    let layout = shrinking(8, 10, 0);
+
+    assert_eq!(
+        at(&layout, FIRST).3,
+        1,
+        "the box that doesn't shrink keeps its row"
+    );
+    assert_eq!(at(&layout, SECOND), (0, 1, 40, 7));
+}
+
+#[test]
+fn a_box_that_shrinks_stops_at_its_least() {
+    let layout = shrinking(3, 10, 5);
+
+    assert_eq!(at(&layout, SECOND).3, 5);
+}
+
+#[test]
+fn boxes_that_shrink_share_what_is_missing() {
+    let mut layout = Layout::new();
+    layout.open(
+        Some(ROOT),
+        Spec::row().size(Size::units(30), Size::units(1)),
+    );
+    for id in [FIRST, SECOND] {
+        let width = Size::Shrink {
+            min: Fixed::ZERO,
+            max: Fixed::MAX,
+        };
+        layout.leaf(id, Spec::row().size(width, Size::units(1)));
+    }
+    layout.close();
+    let measure = |_: Id, _: Fixed| Extent::new(Fixed::from_units(20), Fixed::ONE);
+
+    layout.solve(units(0, 0, 30, 1), &mut Measure(measure));
+
+    assert_eq!(at(&layout, FIRST).2, 15);
+    assert_eq!(at(&layout, SECOND).2, 15);
+}
+
+#[test]
+fn a_box_that_shrinks_is_no_bigger_across_than_the_box_it_is_in() {
+    let mut layout = Layout::new();
+    layout.open(
+        Some(ROOT),
+        Spec::column().size(Size::units(30), Size::units(5)),
+    );
+    let width = Size::Shrink {
+        min: Fixed::ZERO,
+        max: Fixed::MAX,
+    };
+    layout.leaf(FIRST, Spec::row().size(width, Size::units(1)));
+    layout.close();
+    let measure = |_: Id, _: Fixed| Extent::new(Fixed::from_units(50), Fixed::ONE);
+
+    layout.solve(units(0, 0, 30, 5), &mut Measure(measure));
+
+    assert_eq!(at(&layout, FIRST).2, 30);
+}
+
+#[test]
+fn a_percent_is_of_the_inside_of_the_box_it_is_in_in_whole_units() {
+    let mut layout = Layout::new();
+    layout.open(
+        Some(ROOT),
+        Spec::column()
+            .size(Size::units(83), Size::units(25))
+            .padding(Insets::all(Fixed::ONE)),
+    );
+    layout.leaf(
+        FIRST,
+        Spec::row().size(Size::Percent(50), Size::Percent(70)),
+    );
+    layout.close();
+
+    layout.solve(units(0, 0, 83, 25), &mut ());
+
+    let rect = layout.rect(FIRST).unwrap();
+    assert_eq!(
+        rect.width,
+        Fixed::from_units(40),
+        "half of 81, rounded down"
+    );
+    assert_eq!(
+        rect.height,
+        Fixed::from_units(16),
+        "70% of 23, rounded down"
+    );
+}
+
+#[test]
+fn a_percent_of_the_outermost_box_is_of_the_area() {
+    let mut layout = Layout::new();
+    layout.leaf(
+        FIRST,
+        Spec::row().size(Size::Percent(60), Size::Percent(200)),
+    );
+
+    layout.solve(units(0, 0, 80, 24), &mut ());
+
+    assert_eq!(at(&layout, FIRST), (0, 0, 48, 24), "more than all is all");
+}
+
+#[test]
+fn what_is_centered_with_an_odd_room_left_is_on_a_whole_unit() {
+    let mut layout = Layout::new();
+    layout.open(
+        Some(ROOT),
+        Spec::column()
+            .size(Size::units(81), Size::units(24))
+            .main(Align::Center)
+            .cross(Align::Center),
+    );
+    layout.leaf(FIRST, Spec::row().size(Size::units(40), Size::units(3)));
+    layout.close();
+
+    layout.solve(units(0, 0, 81, 24), &mut ());
+
+    let rect = layout.rect(FIRST).unwrap();
+    assert_eq!(
+        rect.left,
+        Fixed::from_units(20),
+        "the spare column is on the right"
+    );
+    assert_eq!(rect.top, Fixed::from_units(10), "the spare row is below");
+}

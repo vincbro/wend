@@ -6,9 +6,11 @@
 //! pixel. Drawing code is only given a rect to fill.
 //!
 //! A [`Layout`] puts boxes in a rect, by how each says it is sized: [`Size::Fixed`] to a size,
-//! [`Size::Fit`] to what is in it, [`Size::Grow`] to what is left. It is built each time, into
-//! memory it keeps, and solved in passes. A box can also [`Float`] out of the flow, placed against
-//! a box, another float, or a rect that only the consumer knows and tells through [`Source`].
+//! [`Size::Fit`] to what is in it, [`Size::Shrink`] to what is in it or less when there isn't room,
+//! [`Size::Grow`] to what is left and [`Size::Percent`] to a share of the box it is in. It is built
+//! each time, into memory it keeps, and solved in passes. A box can also [`Float`] out of the flow,
+//! placed against a box, another float, or a rect that only the consumer knows and tells through
+//! [`Source`].
 //!
 //! A [`Stack`] of layers takes a key from the top down until a layer consumes it, a layer can be
 //! modal, and one can close on escape.

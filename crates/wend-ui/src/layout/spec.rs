@@ -1,3 +1,5 @@
+use az::SaturatingAs;
+
 use super::Axis;
 use crate::fixed::Fixed;
 
@@ -35,7 +37,7 @@ impl Align {
         let spare = (room - size).max(Fixed::ZERO);
         match self {
             Self::Start => Fixed::ZERO,
-            Self::Center => Fixed::from_raw(spare.raw() / 2),
+            Self::Center => spare.half_in_units(),
             Self::End => spare,
         }
     }
@@ -51,6 +53,14 @@ pub enum Size {
     /// As much of what is left as it can have once the boxes that aren't `Grow` have theirs,
     /// shared with the others that grow, at least `min` and at most `max`.
     Grow { min: Fixed, max: Fixed },
+    /// As `Fit`, but it gives up room when the box it is in doesn't have enough for everything
+    /// in it, down to `min`. Along the way the box lays out, those that shrink share what is
+    /// missing.
+    Shrink { min: Fixed, max: Fixed },
+    /// This much of the inside of the box it is in, or for a float of what it is kept within, in
+    /// whole units rounded down. More than 100 is 100. A box that fits what is in it counts it as
+    /// nothing, since its size comes from that box and not the other way.
+    Percent(u8),
 }
 
 impl Size {
@@ -80,11 +90,23 @@ impl Size {
         }
     }
 
+    /// How big it is when it is a percent of `room`, none when it isn't a percent.
+    pub(crate) fn percent_of(self, room: Fixed) -> Option<Fixed> {
+        let Self::Percent(percent) = self else {
+            return None;
+        };
+        let units = i64::from(room.max(Fixed::ZERO).floor()) * i64::from(percent.min(100)) / 100;
+        Some(Fixed::from_units(units.saturating_as()))
+    }
+
     /// The smallest and the largest it can be.
     pub(super) fn limits(self) -> (Fixed, Fixed) {
         match self {
             Self::Fixed(size) => (size, size),
-            Self::Fit { min, max } | Self::Grow { min, max } => (min, max),
+            Self::Fit { min, max } | Self::Grow { min, max } | Self::Shrink { min, max } => {
+                (min, max)
+            }
+            Self::Percent(_) => (Fixed::ZERO, Fixed::MAX),
         }
     }
 

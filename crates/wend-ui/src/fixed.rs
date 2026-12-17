@@ -47,6 +47,12 @@ impl Fixed {
         self.0 >> FRACTION_BITS
     }
 
+    /// Half of it, in whole units rounded down. What is centered by it lands on a whole unit,
+    /// where half a unit would be rounded up to the next one when it is drawn.
+    pub(crate) const fn half_in_units(self) -> Self {
+        Self::from_units(self.0.div_euclid(2 * UNIT))
+    }
+
     /// The nearest whole number of units, with a half going up.
     #[must_use]
     pub fn round(self) -> i32 {

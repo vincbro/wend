@@ -99,8 +99,8 @@ impl Float {
         match self.place {
             Place::Beside(side @ (Side::Above | Side::Below), align) => {
                 let on = clipped(on, within);
-                let width = wanted_width(spec, id, source).min(within.width);
-                let wanted = wanted_height(spec, id, width, source);
+                let width = wanted_width(spec, id, within, source).min(within.width);
+                let wanted = wanted_height(spec, id, width, within, source);
                 let side = roomier(side, on, within, wanted);
                 let height = wanted.min(room(on, within, side));
                 let top = if side == Side::Above {
@@ -114,10 +114,10 @@ impl Float {
             }
             Place::Beside(side @ (Side::Left | Side::Right), align) => {
                 let on = clipped(on, within);
-                let wanted = wanted_width(spec, id, source);
+                let wanted = wanted_width(spec, id, within, source);
                 let side = roomier(side, on, within, wanted);
                 let width = wanted.min(room(on, within, side));
-                let height = wanted_height(spec, id, width, source).min(within.height);
+                let height = wanted_height(spec, id, width, within, source).min(within.height);
                 let left = if side == Side::Left {
                     on.left - width
                 } else {
@@ -139,8 +139,8 @@ impl Float {
                     (on.height - inset.top - inset.bottom).max(Fixed::ZERO),
                 );
                 let inner = clipped(inner, within);
-                let width = wanted_width(spec, id, source).min(inner.width);
-                let height = wanted_height(spec, id, width, source).min(inner.height);
+                let width = wanted_width(spec, id, inner, source).min(inner.width);
+                let height = wanted_height(spec, id, width, inner, source).min(inner.height);
                 Rect::new(
                     inner.left + across.offset(inner.width, width),
                     inner.top + down.offset(inner.height, height),
@@ -160,27 +160,28 @@ fn not_backwards(rect: Rect) -> Rect {
     }
 }
 
-fn wanted_width(spec: &Spec, id: Id, source: &mut impl Source) -> Fixed {
-    wanted(spec.width, || {
+fn wanted_width(spec: &Spec, id: Id, room: Rect, source: &mut impl Source) -> Fixed {
+    wanted(spec.width, room.width, || {
         source.width(id) + spec.padding.left + spec.padding.right
     })
 }
 
-fn wanted_height(spec: &Spec, id: Id, width: Fixed, source: &mut impl Source) -> Fixed {
+fn wanted_height(spec: &Spec, id: Id, width: Fixed, room: Rect, source: &mut impl Source) -> Fixed {
     let padding = spec.padding;
-    wanted(spec.height, || {
+    wanted(spec.height, room.height, || {
         let inside = (width - padding.left - padding.right).max(Fixed::ZERO);
         source.height(id, inside) + padding.top + padding.bottom
     })
 }
 
-/// How long a side sized by `size` would be with all the room there is. `content` is only asked
-/// for a side that fits what is in it.
-fn wanted(size: Size, content: impl FnOnce() -> Fixed) -> Fixed {
+/// How long a side sized by `size` would be with all the room there is, a percent being of `room`.
+/// `content` is only asked for a side that fits what is in it.
+fn wanted(size: Size, room: Fixed, content: impl FnOnce() -> Fixed) -> Fixed {
     let wanted = match size {
         Size::Fixed(size) => size,
-        Size::Fit { .. } => size.clamp(content()),
+        Size::Fit { .. } | Size::Shrink { .. } => size.clamp(content()),
         Size::Grow { .. } => size.clamp(Fixed::MAX),
+        Size::Percent(_) => size.percent_of(room).unwrap_or_default(),
     };
     wanted.max(Fixed::ZERO)
 }
@@ -225,7 +226,7 @@ fn lined_up(start: Fixed, length: Fixed, extent: Fixed, align: Align) -> Fixed {
     let spare = length - extent;
     match align {
         Align::Start => start,
-        Align::Center => start + Fixed::from_raw(spare.raw() / 2),
+        Align::Center => start + spare.half_in_units(),
         Align::End => start + spare,
     }
 }
@@ -278,6 +279,14 @@ mod tests {
     fn a_box_can_be_lined_up_with_the_middle() {
         let float = Float::beside(Side::Below, Align::Center);
         check(float, units(20, 5, 10, 1), (4, 2), units(23, 6, 4, 2));
+    }
+
+    #[test]
+    fn a_box_can_be_a_percent_of_what_it_is_kept_within() {
+        let spec = Spec::row().size(Size::Percent(50), Size::Percent(25));
+        let screen = units(0, 0, 80, 24);
+        let at = Float::below().place(Id::new(0), units(10, 5, 6, 1), screen, &spec, &mut ());
+        assert_eq!(at, units(10, 6, 40, 6));
     }
 
     #[test]

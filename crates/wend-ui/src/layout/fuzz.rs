@@ -20,6 +20,11 @@ fn size() -> impl Strategy<Value = Size> {
         (0..40i32).prop_map(Size::units),
         Just(Size::FIT),
         Just(Size::GROW),
+        (0..=120u8).prop_map(Size::Percent),
+        (0..30i32, 0..60i32).prop_map(|(min, extra)| Size::Shrink {
+            min: Fixed::from_units(min),
+            max: Fixed::from_units(min + extra),
+        }),
         (0..30i32, 0..60i32).prop_map(|(min, extra)| Size::Grow {
             min: Fixed::from_units(min),
             max: Fixed::from_units(min + extra),
@@ -218,6 +223,38 @@ proptest! {
             .map(|number| i64::from(layout.rect(Id::new(number)).unwrap().width.raw()))
             .sum();
         prop_assert_eq!(total, inside);
+    }
+
+    /// Boxes that shrink take up exactly the room there is when they want more than that and
+    /// their leasts allow it, keep their sizes when there is room for all, and are at their
+    /// leasts when there isn't even room for those.
+    #[test]
+    fn boxes_that_shrink_give_up_exactly_what_is_missing(
+        boxes in collection::vec((0..20i32, 0..40i32), 1..8),
+        room in 0..300i32,
+    ) {
+        let mut layout = Layout::new();
+        layout.open(None, Spec::column().size(Size::units(1), Size::units(room)));
+        for (number, &(min, _)) in (0..).zip(&boxes) {
+            let height = Size::Shrink { min: Fixed::from_units(min), max: Fixed::MAX };
+            layout.leaf(Id::new(number), Spec::row().size(Size::units(1), height));
+        }
+        layout.close();
+        let wanted = |id: Id| {
+            let (min, extra) = boxes[usize::try_from(id.number()).unwrap()];
+            Fixed::from_units(min + extra)
+        };
+
+        layout.solve(Rect::default(), &mut Measure(|id, _| Extent::new(Fixed::ONE, wanted(id))));
+
+        let least: i32 = boxes.iter().map(|(min, _)| min).sum();
+        let all: i32 = boxes.iter().map(|(min, extra)| min + extra).sum();
+        let total: i64 = (0..)
+            .take(boxes.len())
+            .map(|number| i64::from(layout.rect(Id::new(number)).unwrap().height.raw()))
+            .sum();
+        let expected = room.clamp(least, all);
+        prop_assert_eq!(total, i64::from(Fixed::from_units(expected).raw()));
     }
 }
 
