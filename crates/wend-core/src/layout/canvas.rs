@@ -3,7 +3,7 @@ use wend_term::{frame::Cell as TermCell, style::Style};
 use super::Element;
 use crate::{
     config::Border,
-    frame::{Cell, CellPosition, Frame, Layer, Look, Rect},
+    frame::{Cell, CellPosition, Frame, Grapheme, Layer, Look, Rect},
     theme::Theme,
 };
 
@@ -110,9 +110,13 @@ impl<'frame> Canvas<'frame> {
 
     /// Writes `cell` on this canvas's layer. Nothing is written outside the canvas's rect, or
     /// over a cell on a higher layer.
-    pub fn write(&mut self, pos: CellPosition, cell: Cell) {
+    pub fn write(&mut self, pos: CellPosition, mut cell: Cell) {
         if !self.clip.contains(pos) {
             return;
+        }
+        // A terminal prints all of a wide grapheme, so one that reaches past the rect would too
+        if pos.col + 1 == self.clip.col + self.clip.area.cols && cell.grapheme.width() > 1 {
+            cell.grapheme = Grapheme::blank();
         }
         if cell.look != self.last_look {
             self.last_look = cell.look;
@@ -142,9 +146,24 @@ impl<'frame> Canvas<'frame> {
 mod tests {
     use super::*;
     use crate::{
-        frame::{Area, Grapheme},
+        frame::Area,
         layout::{Edge, Fit, Layout, Size},
     };
+
+    #[test]
+    fn a_wide_grapheme_with_only_half_of_it_inside_is_a_blank() {
+        let mut frame = Frame::new(Area::new(3, 1), None);
+        let wide = Cell {
+            grapheme: Grapheme::from_char('漢'),
+            look: Look::default(),
+            covered: false,
+        };
+
+        Canvas::root(&mut frame, &Theme::PLAIN).write(CellPosition::new(2, 0), wide);
+
+        let written = frame.get(CellPosition::new(2, 0)).grapheme;
+        assert_eq!(written, Grapheme::blank());
+    }
 
     /// Draws `letter` over all of its rect, in the layout it was made with.
     struct Fill {
