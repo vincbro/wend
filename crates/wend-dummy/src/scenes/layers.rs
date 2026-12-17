@@ -16,8 +16,7 @@ use wend_term::{
     style::Style,
 };
 use wend_ui::{
-    Align, Animator, Changes as Marks, Easing, Extent, Fixed, Handled, Id, Layer, Side, Stack,
-    float,
+    Animator, Changes as Marks, Easing, Fixed, Float, Handled, Id, Layer, Rect, Size, Spec, Stack,
 };
 
 use crate::{
@@ -32,6 +31,7 @@ const DIALOG_REVEAL: Id = Id::new(2);
 const TEXT: Id = Id::new(3);
 const ANCHOR: Id = Id::new(4);
 const COUNT: Id = Id::new(5);
+const MENU: Id = Id::new(6);
 /// The first id of a layer that is opened. Each gets one of its own.
 const FIRST_OPENED: u32 = 10;
 const OPEN: Duration = Duration::from_millis(160);
@@ -198,11 +198,11 @@ impl Layers {
     /// Where the menu is, with the part of it that has been shown.
     fn menu_cells(&self, area: Cells, shown: Fixed) -> Cells {
         let target = to_units(self.anchor_cells(area));
-        let full = Extent::new(
-            Fixed::from_units(i32::from(MENU_WIDTH)),
-            Fixed::from_units(i32::try_from(ITEMS.len() + 2).unwrap_or(0)),
+        let full = Spec::row().size(
+            Size::units(i32::from(MENU_WIDTH)),
+            Size::units(i32::try_from(ITEMS.len() + 2).unwrap_or(0)),
         );
-        let whole = float(target, full, to_units(area), Side::Below, Align::Start);
+        let whole = Float::below().place(MENU, target, to_units(area), &full, &mut ());
         // It opens out from the box it hangs from, whichever side it is on
         let height = shown.min(whole.height);
         let top = if whole.top < target.top {
@@ -210,7 +210,7 @@ impl Layers {
         } else {
             whole.top
         };
-        to_cells(wend_ui::Rect::new(whole.left, top, whole.width, height))
+        to_cells(Rect::new(whole.left, top, whole.width, height))
     }
 
     /// Where the dialog is, which opens out from its middle.

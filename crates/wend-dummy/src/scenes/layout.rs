@@ -9,7 +9,7 @@ use wend_term::{
     event::{Key, KeyCode},
     frame::Rect as Cells,
 };
-use wend_ui::{Animator, Easing, Extent, Fixed, Id, Layout, Rect, Size, Spec};
+use wend_ui::{Animator, Easing, Fixed, Id, Layout, Rect, Size, Spec};
 
 use crate::{
     paint::{Border, Painter, clipped},
@@ -72,7 +72,7 @@ impl LayoutScene {
         layout.leaf(STATUS, Spec::row().size(Size::GROW, Size::units(1)));
         layout.close();
         // Nothing here is measured, every size is a number or what is left
-        layout.solve(to_units(area), &mut |_: Id, _: Fixed| Extent::default());
+        layout.solve(to_units(area), &mut ());
     }
 
     fn rect(&self, id: Id) -> Rect {

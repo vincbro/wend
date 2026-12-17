@@ -11,7 +11,7 @@ use wend_term::{
     frame::Rect as Cells,
     style::Style,
 };
-use wend_ui::{Animator, Changes as Marks, Easing, Extent, Fixed, Id, Layout, Rect, Size, Spec};
+use wend_ui::{Animator, Changes as Marks, Easing, Fixed, Id, Layout, Rect, Size, Spec};
 
 use crate::{
     paint::{Border, Painter},
@@ -73,7 +73,7 @@ impl Changes {
         layout.close();
         layout.leaf(PANEL, Spec::row().size(Size::Fixed(panel), Size::GROW));
         layout.close();
-        layout.solve(to_units(area), &mut |_: Id, _: Fixed| Extent::default());
+        layout.solve(to_units(area), &mut ());
     }
 
     fn rect(&self, id: Id) -> Rect {

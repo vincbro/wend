@@ -31,7 +31,7 @@ pub enum Align {
 impl Align {
     /// How far in something of `size` sits when there are `room` units for it, none when there
     /// aren't enough.
-    pub(super) fn offset(self, room: Fixed, size: Fixed) -> Fixed {
+    pub(crate) fn offset(self, room: Fixed, size: Fixed) -> Fixed {
         let spare = (room - size).max(Fixed::ZERO);
         match self {
             Self::Start => Fixed::ZERO,
@@ -89,7 +89,7 @@ impl Size {
     }
 
     /// `size` kept between the limits, which a minimum that is above the maximum wins over.
-    pub(super) fn clamp(self, size: Fixed) -> Fixed {
+    pub(crate) fn clamp(self, size: Fixed) -> Fixed {
         let (min, max) = self.limits();
         size.min(max).max(min)
     }
@@ -225,19 +225,5 @@ impl Spec {
     #[must_use]
     pub const fn cross(self, cross: Align) -> Self {
         Self { cross, ..self }
-    }
-}
-
-/// How big something that is measured is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Extent {
-    pub width: Fixed,
-    pub height: Fixed,
-}
-
-impl Extent {
-    #[must_use]
-    pub const fn new(width: Fixed, height: Fixed) -> Self {
-        Self { width, height }
     }
 }

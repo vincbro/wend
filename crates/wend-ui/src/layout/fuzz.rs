@@ -1,8 +1,12 @@
 //! Builds random trees and solves them in random areas, and checks what has to be true of any.
 
-use proptest::{collection, prelude::*};
+use proptest::{collection, option, prelude::*};
 
-use super::*;
+use super::{
+    testing::{Extent, Measure},
+    *,
+};
+use crate::float::Side;
 
 /// A box in a random tree: how it is sized and set out, and what is in it.
 #[derive(Debug, Clone)]
@@ -146,7 +150,7 @@ proptest! {
         let mut layout = Layout::new();
         build(&mut layout, &tree, &mut 0);
 
-        layout.solve(area, &mut measure);
+        layout.solve(area, &mut Measure(measure));
 
         check(&layout, &tree)?;
     }
@@ -155,10 +159,10 @@ proptest! {
     fn solving_twice_gives_the_same_layout(tree in tree(), area in area()) {
         let mut layout = Layout::new();
         build(&mut layout, &tree, &mut 0);
-        layout.solve(area, &mut measure);
+        layout.solve(area, &mut Measure(measure));
         let first = layout.placed().to_vec();
 
-        layout.solve(area, &mut measure);
+        layout.solve(area, &mut Measure(measure));
 
         prop_assert_eq!(first, layout.placed());
     }
@@ -172,13 +176,13 @@ proptest! {
     ) {
         let mut used = Layout::new();
         build(&mut used, &before, &mut 0);
-        used.solve(area, &mut measure);
+        used.solve(area, &mut Measure(measure));
         used.clear();
         build(&mut used, &tree, &mut 0);
-        used.solve(area, &mut measure);
+        used.solve(area, &mut Measure(measure));
         let mut new = Layout::new();
         build(&mut new, &tree, &mut 0);
-        new.solve(area, &mut measure);
+        new.solve(area, &mut Measure(measure));
 
         prop_assert_eq!(used.placed(), new.placed());
     }
@@ -208,7 +212,7 @@ proptest! {
             - i64::from(gap) * i64::from(count - 1);
         prop_assume!(inside >= 0);
 
-        layout.solve(Rect::default(), &mut measure);
+        layout.solve(Rect::default(), &mut Measure(measure));
 
         let total: i64 = (0..count)
             .map(|number| i64::from(layout.rect(Id::new(number)).unwrap().width.raw()))
@@ -223,6 +227,7 @@ enum Call {
     Open,
     Leaf,
     Close,
+    Float,
     Clear,
     Solve,
 }
@@ -232,6 +237,7 @@ fn call() -> impl Strategy<Value = Call> {
         3 => Just(Call::Open),
         3 => Just(Call::Leaf),
         3 => Just(Call::Close),
+        3 => Just(Call::Float),
         1 => Just(Call::Clear),
         2 => Just(Call::Solve),
     ]
@@ -249,32 +255,237 @@ proptest! {
         let mut layout = Layout::new();
         let mut next = 0;
         let mut ids = Vec::new();
+        let mut last = None;
         for call in calls {
             let id = Id::new(next);
             let spec = Spec::row().size(Size::FIT, Size::GROW);
             match call {
                 Call::Open => {
-                    layout.open(Some(id), spec);
+                    last = Some(layout.open(Some(id), spec));
                     ids.push(id);
                     next += 1;
                 }
                 Call::Leaf => {
-                    layout.leaf(id, spec);
+                    last = Some(layout.leaf(id, spec));
                     ids.push(id);
                     next += 1;
                 }
                 Call::Close => layout.close(),
+                Call::Float => {
+                    // Against whatever was built last, which may be from before a clear
+                    if let Some(on) = last {
+                        last = Some(layout.float(id, on, Float::below(), spec));
+                        next += 1;
+                    }
+                }
                 Call::Clear => {
                     layout.clear();
                     ids.clear();
                 }
                 Call::Solve => {
-                    layout.solve(area, &mut measure);
+                    layout.solve(area, &mut Measure(measure));
                     for id in &ids {
                         prop_assert!(layout.rect(*id).is_some(), "every box was placed");
                     }
                 }
             }
         }
+    }
+}
+
+/// Something that is built out of the flow, on whichever of the things before it `on` picks.
+#[derive(Debug, Clone)]
+enum Dependent {
+    /// An anchor that is at this part of what it is in and this big, which can be empty or
+    /// backwards, or that is nowhere.
+    Anchor {
+        on: usize,
+        at: Option<(i32, i32, i32, i32)>,
+    },
+    Float {
+        on: usize,
+        within: Option<usize>,
+        side: Option<Side>,
+        width: i32,
+        height: i32,
+    },
+}
+
+fn dependent() -> impl Strategy<Value = Dependent> {
+    let side = prop_oneof![
+        Just(None),
+        Just(Some(Side::Above)),
+        Just(Some(Side::Below)),
+        Just(Some(Side::Left)),
+        Just(Some(Side::Right)),
+    ];
+    prop_oneof![
+        (
+            any::<usize>(),
+            option::of((-20..120i32, -20..80i32, -6..12i32, -6..12i32))
+        )
+            .prop_map(|(on, at)| Dependent::Anchor { on, at }),
+        (
+            any::<usize>(),
+            option::of(any::<usize>()),
+            side,
+            0..120i32,
+            0..80i32
+        )
+            .prop_map(|(on, within, side, width, height)| Dependent::Float {
+                on,
+                within,
+                side,
+                width,
+                height
+            }),
+    ]
+}
+
+/// Answers for the anchors of a random tree, whose ids are their place in the list.
+struct Anchors<'a>(&'a [Dependent]);
+
+impl Source for Anchors<'_> {
+    fn width(&mut self, id: Id) -> Fixed {
+        Measure(measure).width(id)
+    }
+
+    fn height(&mut self, id: Id, width: Fixed) -> Fixed {
+        Measure(measure).height(id, width)
+    }
+
+    fn anchor(&mut self, id: Id, owner: Rect) -> Option<Rect> {
+        let at = usize::try_from(id.number() - FIRST_DEPENDENT).unwrap();
+        let Dependent::Anchor { at: offset, .. } = self.0[at] else {
+            panic!("only an anchor is asked where it is");
+        };
+        offset.map(|(left, top, width, height)| {
+            Rect::new(
+                owner.left + Fixed::from_units(left),
+                owner.top + Fixed::from_units(top),
+                Fixed::from_units(width),
+                Fixed::from_units(height),
+            )
+        })
+    }
+}
+
+const FIRST_DEPENDENT: u32 = 1000;
+
+/// The room a rect has, which is none along a side that is backwards.
+fn room_of(rect: Rect) -> Rect {
+    Rect::new(
+        rect.left,
+        rect.top,
+        rect.width.max(Fixed::ZERO),
+        rect.height.max(Fixed::ZERO),
+    )
+}
+
+fn float_of(side: Option<Side>) -> Float {
+    match side {
+        Some(side) => Float::beside(side, Align::Start),
+        None => Float::inside(Align::End, Align::Center, Insets::all(Fixed::ONE)),
+    }
+}
+
+fn is_inside(inner: Rect, outer: Rect) -> bool {
+    inner.left >= outer.left
+        && inner.top >= outer.top
+        && inner.right() <= outer.right()
+        && inner.bottom() <= outer.bottom()
+}
+
+/// Whether the two share any room, which one with no width or height doesn't.
+fn overlaps(one: Rect, two: Rect) -> bool {
+    let is_empty = |rect: Rect| rect.width == Fixed::ZERO || rect.height == Fixed::ZERO;
+    if is_empty(one) || is_empty(two) {
+        return false;
+    }
+    one.left < two.right()
+        && two.left < one.right()
+        && one.top < two.bottom()
+        && two.top < one.bottom()
+}
+
+proptest! {
+    /// Over random dependency trees: a float is placed exactly when everything it depends on is,
+    /// it is inside what it is kept within and no bigger than it asked to be, one that goes
+    /// beside something covers none of it, and none of it moves a box that is in the flow.
+    #[test]
+    fn floats_are_placed_by_what_they_depend_on(
+        tree in tree(),
+        area in area(),
+        dependents in collection::vec(dependent(), 0..24),
+    ) {
+        let mut layout = Layout::new();
+        layout.leaf(Id::new(999), Spec::row().size(Size::GROW, Size::GROW));
+        build(&mut layout, &tree, &mut 0);
+        layout.solve(area, &mut Measure(measure));
+        let flow = layout.placed().to_vec();
+
+        layout.clear();
+        let root = layout.leaf(Id::new(999), Spec::row().size(Size::GROW, Size::GROW));
+        build(&mut layout, &tree, &mut 0);
+        let mut targets = vec![root];
+        for (number, dependent) in (FIRST_DEPENDENT..).zip(&dependents) {
+            let id = Id::new(number);
+            let pick = |at: usize| targets[at % targets.len()];
+            let target = match *dependent {
+                Dependent::Anchor { on, .. } => layout.anchor(id, pick(on)),
+                Dependent::Float { on, within, side, width, height } => {
+                    let spec = Spec::row().size(Size::units(width), Size::units(height));
+                    match within {
+                        Some(within) => {
+                            layout.float_within(id, pick(on), pick(within), float_of(side), spec)
+                        }
+                        None => layout.float(id, pick(on), float_of(side), spec),
+                    }
+                }
+            };
+            targets.push(target);
+        }
+
+        layout.solve(area, &mut Anchors(&dependents));
+
+        // Where each target is by the rules, worked out from the ones before it
+        let mut rects: Vec<Option<Rect>> = vec![Some(area)];
+        for (number, dependent) in (FIRST_DEPENDENT..).zip(&dependents) {
+            let id = Id::new(number);
+            let pick = |at: usize| rects[at % rects.len()];
+            let rect = match *dependent {
+                Dependent::Anchor { on, .. } => {
+                    let owner = pick(on);
+                    let listed = layout.placed().iter().any(|placed| placed.id == id);
+                    prop_assert!(!listed, "an anchor is not listed");
+                    let rect = owner.and_then(|owner| Anchors(&dependents).anchor(id, owner));
+                    prop_assert_eq!(layout.rect(id), rect);
+                    rect.map(room_of)
+                }
+                Dependent::Float { on, within, side, width, height } => {
+                    let bounds = within.map_or(Some(area), pick);
+                    let rect = layout.rect(id);
+                    prop_assert_eq!(rect.is_some(), pick(on).is_some() && bounds.is_some());
+                    if let (Some(rect), Some(on), Some(bounds)) = (rect, pick(on), bounds) {
+                        prop_assert!(is_inside(rect, bounds), "{rect:?} is outside {bounds:?}");
+                        prop_assert!(rect.width <= Fixed::from_units(width));
+                        prop_assert!(rect.height <= Fixed::from_units(height));
+                        prop_assert!(
+                            side.is_none() || !overlaps(rect, on),
+                            "{rect:?} covers {on:?}, which it is beside"
+                        );
+                    }
+                    rect
+                }
+            };
+            rects.push(rect);
+        }
+        let in_flow: Vec<Placed> = layout
+            .placed()
+            .iter()
+            .filter(|placed| placed.id.number() < FIRST_DEPENDENT)
+            .copied()
+            .collect();
+        prop_assert_eq!(in_flow, flow);
     }
 }

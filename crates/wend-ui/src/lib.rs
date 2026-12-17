@@ -7,11 +7,11 @@
 //!
 //! A [`Layout`] puts boxes in a rect, by how each says it is sized: [`Size::Fixed`] to a size,
 //! [`Size::Fit`] to what is in it, [`Size::Grow`] to what is left. It is built each time, into
-//! memory it keeps, and solved in passes.
+//! memory it keeps, and solved in passes. A box can also [`Float`] out of the flow, placed against
+//! a box, another float, or a rect that only the consumer knows and tells through [`Source`].
 //!
 //! A [`Stack`] of layers takes a key from the top down until a layer consumes it, a layer can be
-//! modal, and one can close on escape. [`float()`] puts a box that floats by the box it is anchored
-//! to, on the side it fits.
+//! modal, and one can close on escape.
 //!
 //! [`Changes`] takes which boxes are dirty and says which have to be drawn, onto a frame that
 //! still holds the one before.
@@ -36,9 +36,9 @@ pub use animator::{Animator, MIN_GAP};
 pub use changes::Changes;
 pub use easing::Easing;
 pub use fixed::Fixed;
-pub use float::{Side, float};
+pub use float::{Float, Side};
 pub use id::Id;
 pub use layer::{Handled, Layer, Press, Stack};
-pub use layout::{Align, Direction, Extent, Insets, Layout, Placed, Size, Spec};
+pub use layout::{Align, Direction, Insets, Layout, Placed, Size, Source, Spec, Target};
 pub use rect::{Rect, Snapped, snap};
 pub use tween::Tween;

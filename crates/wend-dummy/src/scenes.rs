@@ -3,6 +3,7 @@
 use crate::scene::Scene;
 
 mod changes;
+mod floats;
 mod layers;
 mod layout;
 mod motion;
@@ -14,6 +15,7 @@ pub(crate) fn all() -> Vec<Box<dyn Scene>> {
         Box::new(overview::Overview),
         Box::new(layout::LayoutScene::new()),
         Box::new(layers::Layers::new()),
+        Box::new(floats::Floats::new()),
         Box::new(changes::Changes::new()),
         Box::new(motion::Motion::new()),
         Box::new(styles::Styles),

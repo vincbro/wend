@@ -1,22 +1,51 @@
 use std::iter;
 
-use super::{Axis, Extent, Layout, Placed, Size};
+use super::{Axis, Kind, Layout, Placed, Size};
 use crate::{fixed::Fixed, id::Id, rect::Rect};
 
+/// What a layout asks about while it is solved.
+///
+/// How wide and how tall are asked apart, since for something like text only the second means
+/// wrapping it.
+pub trait Source {
+    /// How wide what is in the box or float `id` is, with all the room there is.
+    fn width(&mut self, id: Id) -> Fixed;
+
+    /// How tall what is in the box or float `id` is, when it is `width` wide.
+    fn height(&mut self, id: Id, width: Fixed) -> Fixed;
+
+    /// Where the anchor `id` is, now that what it is part of has been solved and is at `owner`.
+    /// None when it is nowhere to be seen, which leaves what depends on it unplaced.
+    fn anchor(&mut self, _id: Id, _owner: Rect) -> Option<Rect> {
+        None
+    }
+}
+
+/// The source of a layout where nothing is sized by what is in it, and there are no anchors.
+impl Source for () {
+    fn width(&mut self, _id: Id) -> Fixed {
+        Fixed::ZERO
+    }
+
+    fn height(&mut self, _id: Id, _width: Fixed) -> Fixed {
+        Fixed::ZERO
+    }
+}
+
 impl Layout {
-    /// Works out how big every box is and where, in `area`. Each box that nothing is in is asked
-    /// for its size by `measure` when that is `Size::Fit`: given its id and the most width it has,
-    /// which is as much as there is when its width is what is asked.
+    /// Works out how big every box is and where, in `area`. `source` is asked how big what is in
+    /// a box is when that box is `Size::Fit` and has nothing in it, and where each anchor is.
     ///
     /// A box with more in it than it has room for lets it overflow, so every box has the size it
     /// asked for, and what is past the edge is for whoever draws to cut.
-    pub fn solve(&mut self, area: Rect, measure: &mut impl FnMut(Id, Fixed) -> Extent) {
+    pub fn solve(&mut self, area: Rect, source: &mut impl Source) {
         self.open.clear();
         for axis in [Axis::Horizontal, Axis::Vertical] {
-            self.fit(axis, measure);
+            self.fit(axis, source);
             self.grow(axis, area);
         }
         self.position(area);
+        self.place_dependents(area, source);
         self.collect();
         self.check_invariants();
     }
@@ -29,33 +58,31 @@ impl Layout {
 
     /// Sizes every box along `axis` to what is in it, from the innermost out. A box that grows
     /// starts at its least, and a box that is a size is that.
-    fn fit(&mut self, axis: Axis, measure: &mut impl FnMut(Id, Fixed) -> Extent) {
+    fn fit(&mut self, axis: Axis, source: &mut impl Source) {
         for index in (0..self.nodes.len()).rev() {
+            if !self.nodes[index].kind.is_in_flow() {
+                continue;
+            }
             let spec = self.nodes[index].spec.size_on(axis);
             let size = match spec {
                 Size::Fixed(size) => size,
                 Size::Grow { min, .. } => min,
-                Size::Fit { .. } => spec.clamp(self.content(index, axis, measure)),
+                Size::Fit { .. } => spec.clamp(self.content(index, axis, source)),
             };
             self.nodes[index].size[axis.index()] = size;
         }
     }
 
     /// How big what is in the box at `index` is along `axis`, with its padding.
-    fn content(
-        &self,
-        index: usize,
-        axis: Axis,
-        measure: &mut impl FnMut(Id, Fixed) -> Extent,
-    ) -> Fixed {
+    fn content(&self, index: usize, axis: Axis, source: &mut impl Source) -> Fixed {
         let node = &self.nodes[index];
         let (start, end) = node.spec.padding_on(axis);
-        if let (true, Some(id)) = (node.is_leaf, node.id) {
+        if let (Kind::Leaf, Some(id)) = (node.kind, node.id) {
             let measured = match axis {
                 // As wide as it is, which is what it would be with all the room there is
-                Axis::Horizontal => measure(id, Fixed::MAX).width,
+                Axis::Horizontal => source.width(id),
                 // As tall as it is when it is as wide as it has been made
-                Axis::Vertical => measure(id, node.size[Axis::Horizontal.index()]).height,
+                Axis::Vertical => source.height(id, node.size[Axis::Horizontal.index()]),
             };
             return measured + start + end;
         }
@@ -77,6 +104,9 @@ impl Layout {
     fn grow(&mut self, axis: Axis, area: Rect) {
         for index in 0..self.nodes.len() {
             let node = self.nodes[index];
+            if !node.kind.is_in_flow() {
+                continue;
+            }
             if node.parent.is_none()
                 && let spec @ Size::Grow { .. } = node.spec.size_on(axis)
             {
@@ -86,7 +116,7 @@ impl Layout {
                 };
                 self.nodes[index].size[axis.index()] = spec.clamp(room);
             }
-            if node.is_leaf {
+            if matches!(node.kind, Kind::Leaf) {
                 continue;
             }
             let (start, end) = node.spec.padding_on(axis);
@@ -195,11 +225,15 @@ impl Layout {
     /// across it.
     fn position(&mut self, area: Rect) {
         for index in 0..self.nodes.len() {
+            if !self.nodes[index].kind.is_in_flow() {
+                continue;
+            }
+            self.nodes[index].is_placed = true;
             if self.nodes[index].parent.is_none() {
                 self.nodes[index].position = [area.left, area.top];
             }
             let node = self.nodes[index];
-            if node.is_leaf {
+            if matches!(node.kind, Kind::Leaf) {
                 continue;
             }
             let main = node.spec.direction.axis();
@@ -234,18 +268,17 @@ impl Layout {
     /// Lists the rects of the boxes that have an id.
     fn collect(&mut self) {
         self.placed.clear();
-        for node in &self.nodes {
-            if let Some(id) = node.id {
-                self.placed.push(Placed {
-                    id,
-                    rect: Rect::new(
-                        node.position[0],
-                        node.position[1],
-                        node.size[0],
-                        node.size[1],
-                    ),
-                });
-            }
-        }
+        let boxes = self.nodes.iter().filter(|node| node.kind.is_in_flow());
+        // After every box, so that what floats is drawn over them
+        let floats = self
+            .nodes
+            .iter()
+            .filter(|node| matches!(node.kind, Kind::Float { .. }) && node.is_placed);
+        self.placed.extend(boxes.chain(floats).filter_map(|node| {
+            Some(Placed {
+                id: node.id?,
+                rect: node.rect(),
+            })
+        }));
     }
 }

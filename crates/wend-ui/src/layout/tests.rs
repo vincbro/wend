@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    testing::{Extent, Measure},
+    *,
+};
 
 const FIRST: Id = Id::new(1);
 const SECOND: Id = Id::new(2);
@@ -26,10 +29,6 @@ fn at(layout: &Layout, id: Id) -> (i32, i32, i32, i32) {
 }
 
 /// What a leaf measures as: a size of its own, or nothing.
-fn nothing(_: Id, _: Fixed) -> Extent {
-    Extent::default()
-}
-
 #[test]
 fn a_row_gives_what_the_others_leave_to_the_one_that_grows() {
     let mut layout = Layout::new();
@@ -39,7 +38,7 @@ fn a_row_gives_what_the_others_leave_to_the_one_that_grows() {
     layout.leaf(THIRD, Spec::row().size(Size::units(5), Size::GROW));
     layout.close();
 
-    layout.solve(units(0, 0, 100, 20), &mut nothing);
+    layout.solve(units(0, 0, 100, 20), &mut ());
 
     assert_eq!(at(&layout, FIRST), (0, 0, 10, 20));
     assert_eq!(at(&layout, SECOND), (10, 0, 85, 20), "all of what is left");
@@ -57,7 +56,7 @@ fn boxes_that_grow_share_the_room_equally_and_use_all_of_it() {
 
     layout.solve(
         Rect::new(Fixed::ZERO, Fixed::ZERO, Fixed::from_raw(1000), Fixed::ONE),
-        &mut nothing,
+        &mut (),
     );
 
     let widths: Vec<i32> = (1..=3)
@@ -89,7 +88,7 @@ fn a_box_that_can_take_no_more_leaves_the_rest_to_the_others() {
     layout.leaf(THIRD, Spec::row().size(Size::GROW, Size::GROW));
     layout.close();
 
-    layout.solve(units(0, 0, 100, 1), &mut nothing);
+    layout.solve(units(0, 0, 100, 1), &mut ());
 
     assert_eq!(at(&layout, FIRST).2, 10);
     assert_eq!(at(&layout, SECOND).2, 45);
@@ -110,7 +109,7 @@ fn a_column_has_its_padding_and_the_gap_between_its_children() {
     layout.leaf(SECOND, Spec::row().size(Size::GROW, Size::GROW));
     layout.close();
 
-    layout.solve(units(0, 0, 40, 20), &mut nothing);
+    layout.solve(units(0, 0, 40, 20), &mut ());
 
     assert_eq!(at(&layout, FIRST), (2, 2, 36, 3), "inside the padding");
     assert_eq!(
@@ -132,12 +131,12 @@ fn a_box_that_fits_is_as_big_as_what_is_in_it() {
     layout.leaf(FIRST, Spec::row());
     layout.leaf(SECOND, Spec::row());
     layout.close();
-    let mut measure = |id: Id, _: Fixed| match id {
+    let measure = |id: Id, _: Fixed| match id {
         FIRST => Extent::new(Fixed::from_units(6), Fixed::from_units(2)),
         _ => Extent::new(Fixed::from_units(4), Fixed::from_units(3)),
     };
 
-    layout.solve(units(0, 0, 80, 24), &mut measure);
+    layout.solve(units(0, 0, 80, 24), &mut Measure(measure));
 
     assert_eq!(
         at(&layout, ROOT),
@@ -158,23 +157,23 @@ fn a_box_that_fits_stays_between_its_least_and_its_most() {
     layout.open(Some(ROOT), Spec::row().size(wide, Size::FIT));
     layout.leaf(FIRST, Spec::row());
     layout.close();
-    let mut small = |_: Id, _: Fixed| Extent::new(Fixed::from_units(3), Fixed::ONE);
-    layout.solve(units(0, 0, 80, 24), &mut small);
+    let small = |_: Id, _: Fixed| Extent::new(Fixed::from_units(3), Fixed::ONE);
+    layout.solve(units(0, 0, 80, 24), &mut Measure(small));
     assert_eq!(at(&layout, ROOT).2, 10, "no smaller than its least");
 
     layout.clear();
     layout.open(Some(ROOT), Spec::row().size(wide, Size::FIT));
     layout.leaf(FIRST, Spec::row());
     layout.close();
-    let mut big = |_: Id, _: Fixed| Extent::new(Fixed::from_units(30), Fixed::ONE);
-    layout.solve(units(0, 0, 80, 24), &mut big);
+    let big = |_: Id, _: Fixed| Extent::new(Fixed::from_units(30), Fixed::ONE);
+    layout.solve(units(0, 0, 80, 24), &mut Measure(big));
     assert_eq!(at(&layout, ROOT).2, 12, "and no bigger than its most");
 }
 
 #[test]
 fn text_that_wraps_is_taller_when_it_is_narrower() {
     // Forty units of text: one row in forty or more, and as many rows as it takes in less
-    let mut measure = |_: Id, width: Fixed| {
+    let measure = |_: Id, width: Fixed| {
         let rows =
             40 / width.floor().clamp(1, 40) + i32::from(40 % width.floor().clamp(1, 40) != 0);
         Extent::new(Fixed::from_units(40), Fixed::from_units(rows))
@@ -184,7 +183,7 @@ fn text_that_wraps_is_taller_when_it_is_narrower() {
     layout.leaf(FIRST, Spec::row().size(Size::GROW, Size::FIT));
     layout.close();
 
-    layout.solve(units(0, 0, 80, 24), &mut measure);
+    layout.solve(units(0, 0, 80, 24), &mut Measure(measure));
 
     assert_eq!(at(&layout, FIRST), (0, 0, 10, 4), "40 in 10 is 4 rows");
     assert_eq!(at(&layout, ROOT).3, 4, "and what it is in is as tall");
@@ -203,7 +202,7 @@ fn children_sit_where_the_box_says_when_there_is_room_left() {
     layout.leaf(FIRST, Spec::row().size(Size::units(10), Size::units(4)));
     layout.close();
 
-    layout.solve(units(0, 0, 80, 24), &mut nothing);
+    layout.solve(units(0, 0, 80, 24), &mut ());
 
     assert_eq!(
         at(&layout, FIRST),
@@ -223,7 +222,7 @@ fn more_than_fits_overflows_and_every_box_keeps_its_size() {
     layout.leaf(SECOND, Spec::row().size(Size::units(8), Size::units(1)));
     layout.close();
 
-    layout.solve(units(0, 0, 80, 24), &mut nothing);
+    layout.solve(units(0, 0, 80, 24), &mut ());
 
     assert_eq!(at(&layout, FIRST), (0, 0, 8, 1));
     assert_eq!(
@@ -248,7 +247,7 @@ fn an_editor_shaped_layout_follows_the_size_of_its_area() {
     let mut layout = Layout::new();
 
     build(&mut layout);
-    layout.solve(units(0, 0, 80, 24), &mut nothing);
+    layout.solve(units(0, 0, 80, 24), &mut ());
     assert_eq!(at(&layout, FIRST), (0, 0, 5, 23), "the gutter");
     assert_eq!(at(&layout, SECOND), (5, 0, 75, 23), "the text");
     assert_eq!(
@@ -258,7 +257,7 @@ fn an_editor_shaped_layout_follows_the_size_of_its_area() {
     );
 
     build(&mut layout);
-    layout.solve(units(0, 0, 120, 40), &mut nothing);
+    layout.solve(units(0, 0, 120, 40), &mut ());
     assert_eq!(at(&layout, SECOND), (5, 0, 115, 39));
     assert_eq!(at(&layout, THIRD), (0, 39, 120, 1));
 }
@@ -270,7 +269,7 @@ fn the_area_is_where_the_root_begins() {
     layout.leaf(FIRST, Spec::row().size(Size::GROW, Size::GROW));
     layout.close();
 
-    layout.solve(units(7, 3, 30, 10), &mut nothing);
+    layout.solve(units(7, 3, 30, 10), &mut ());
 
     assert_eq!(at(&layout, FIRST), (7, 3, 30, 10));
 }
@@ -288,7 +287,7 @@ fn building_again_does_not_allocate_once_it_has_been_as_big_as_it_gets() {
             );
         }
         layout.close();
-        layout.solve(units(0, 0, 80, 24), &mut nothing);
+        layout.solve(units(0, 0, 80, 24), &mut ());
     };
     build(&mut layout);
     let (nodes, placed) = (layout.nodes.capacity(), layout.placed.capacity());
@@ -309,7 +308,7 @@ fn a_box_with_no_id_is_not_listed_and_an_unknown_id_has_no_rect() {
     layout.leaf(FIRST, Spec::row().size(Size::GROW, Size::GROW));
     layout.close();
 
-    layout.solve(units(0, 0, 10, 10), &mut nothing);
+    layout.solve(units(0, 0, 10, 10), &mut ());
 
     assert_eq!(layout.placed().len(), 1);
     assert_eq!(layout.rect(SECOND), None);
@@ -319,7 +318,239 @@ fn a_box_with_no_id_is_not_listed_and_an_unknown_id_has_no_rect() {
 fn an_empty_layout_solves_to_nothing() {
     let mut layout = Layout::new();
 
-    layout.solve(units(0, 0, 10, 10), &mut nothing);
+    layout.solve(units(0, 0, 10, 10), &mut ());
 
     assert!(layout.is_empty() && layout.placed().is_empty());
+}
+
+/// A text that fills the screen, with a cursor in it, where `cursor` says.
+struct Text {
+    cursor: Option<Rect>,
+    /// Where the text was when its cursor was asked for.
+    asked_at: Option<Rect>,
+}
+
+impl Source for Text {
+    fn width(&mut self, _id: Id) -> Fixed {
+        Fixed::ZERO
+    }
+
+    fn height(&mut self, _id: Id, _width: Fixed) -> Fixed {
+        Fixed::ZERO
+    }
+
+    fn anchor(&mut self, _id: Id, owner: Rect) -> Option<Rect> {
+        self.asked_at = Some(owner);
+        self.cursor
+    }
+}
+
+const TEXT: Id = Id::new(1);
+const CURSOR: Id = Id::new(2);
+const HOVER: Id = Id::new(3);
+const FIND: Id = Id::new(4);
+
+/// A hover box under the cursor of a text, and a search inside the bottom of the hover box.
+fn hover_with_a_search(cursor: Option<Rect>) -> (Layout, Text) {
+    let mut layout = Layout::new();
+    let text = layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    let cursor_in_it = layout.anchor(CURSOR, text);
+    let size = Spec::row().size(Size::units(40), Size::units(15));
+    let hover = layout.float(HOVER, cursor_in_it, Float::below(), size);
+    let inside = Float::inside(Align::Start, Align::End, Insets::all(Fixed::ONE));
+    let size = Spec::row().size(Size::GROW, Size::units(1));
+    layout.float(FIND, hover, inside, size);
+    let mut source = Text {
+        cursor,
+        asked_at: None,
+    };
+    layout.solve(units(0, 0, 80, 24), &mut source);
+    (layout, source)
+}
+
+#[test]
+fn an_anchor_is_asked_for_once_what_it_is_part_of_is_solved() {
+    let (_, source) = hover_with_a_search(None);
+
+    assert_eq!(source.asked_at, Some(units(0, 0, 80, 24)));
+}
+
+#[test]
+fn a_float_is_placed_against_the_anchor_it_depends_on() {
+    let (layout, _) = hover_with_a_search(Some(units(12, 10, 1, 1)));
+
+    assert_eq!(at(&layout, HOVER), (12, 11, 40, 13));
+}
+
+#[test]
+fn a_float_is_placed_against_the_float_it_depends_on() {
+    let (layout, _) = hover_with_a_search(Some(units(12, 10, 1, 1)));
+
+    assert_eq!(at(&layout, FIND), (13, 22, 38, 1));
+}
+
+#[test]
+fn an_anchor_that_is_nowhere_leaves_everything_that_depends_on_it_unplaced() {
+    let (layout, _) = hover_with_a_search(None);
+
+    assert_eq!(layout.rect(HOVER), None);
+    assert_eq!(
+        layout.rect(FIND),
+        None,
+        "it depends on it through the hover box"
+    );
+}
+
+#[test]
+fn an_anchor_is_not_listed_with_the_boxes() {
+    let (layout, _) = hover_with_a_search(Some(units(12, 10, 1, 1)));
+
+    let listed: Vec<Id> = layout.placed().iter().map(|placed| placed.id).collect();
+    assert_eq!(listed, [TEXT, HOVER, FIND]);
+}
+
+#[test]
+fn a_float_built_inside_an_open_box_takes_no_room_in_it() {
+    let mut layout = Layout::new();
+    let row = layout.open(None, Spec::row().size(Size::units(10), Size::units(1)));
+    layout.float(
+        HOVER,
+        row,
+        Float::below(),
+        Spec::row().size(Size::units(5), Size::units(3)),
+    );
+    layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    layout.close();
+
+    layout.solve(units(0, 0, 80, 24), &mut ());
+
+    assert_eq!(at(&layout, TEXT), (0, 0, 10, 1));
+}
+
+#[test]
+fn a_float_is_kept_within_the_box_it_names() {
+    let mut layout = Layout::new();
+    let text = layout.leaf(TEXT, Spec::row().size(Size::units(30), Size::units(8)));
+    let size = Spec::row().size(Size::units(50), Size::units(20));
+    let inside = Float::inside(Align::Start, Align::Start, Insets::NONE);
+    layout.float_within(HOVER, text, text, inside, size);
+
+    layout.solve(units(0, 0, 80, 24), &mut ());
+
+    assert_eq!(at(&layout, HOVER), (0, 0, 30, 8));
+}
+
+#[test]
+fn a_float_that_fits_what_is_in_it_is_measured_at_the_width_it_got() {
+    let mut layout = Layout::new();
+    let screen = layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    let narrow = Spec::row().size(
+        Size::Fit {
+            min: Fixed::ZERO,
+            max: Fixed::from_units(10),
+        },
+        Size::FIT,
+    );
+    layout.float(
+        HOVER,
+        screen,
+        Float::inside(Align::Start, Align::Start, Insets::NONE),
+        narrow,
+    );
+
+    let measure = |_id, width: Fixed| {
+        let rows = if width > Fixed::from_units(10) { 1 } else { 4 };
+        Extent::new(Fixed::from_units(40), Fixed::from_units(rows))
+    };
+    layout.solve(units(0, 0, 80, 24), &mut Measure(measure));
+
+    assert_eq!(at(&layout, HOVER), (0, 0, 10, 4));
+}
+
+#[test]
+fn a_target_from_before_a_clear_places_nothing() {
+    let mut layout = Layout::new();
+    let stale = layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    layout.clear();
+    layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    layout.float(
+        HOVER,
+        stale,
+        Float::below(),
+        Spec::row().size(Size::units(5), Size::units(3)),
+    );
+
+    layout.solve(units(0, 0, 80, 24), &mut ());
+
+    assert_eq!(layout.rect(HOVER), None);
+}
+
+#[test]
+fn a_float_kept_within_a_backwards_anchor_has_no_size() {
+    let mut layout = Layout::new();
+    let text = layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    let cursor = layout.anchor(CURSOR, text);
+    let size = Spec::row().size(Size::units(5), Size::units(3));
+    layout.float_within(HOVER, cursor, cursor, Float::below(), size);
+    let mut source = Text {
+        cursor: Some(units(10, 10, -4, 1)),
+        asked_at: None,
+    };
+
+    layout.solve(units(0, 0, 80, 24), &mut source);
+
+    assert_eq!(at(&layout, HOVER).2, 0);
+}
+
+#[test]
+fn a_float_is_listed_after_a_box_that_was_built_after_it() {
+    let mut layout = Layout::new();
+    let row = layout.open(None, Spec::row().size(Size::units(10), Size::units(1)));
+    let size = Spec::row().size(Size::units(5), Size::units(3));
+    layout.float(HOVER, row, Float::below(), size);
+    layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+    layout.close();
+
+    layout.solve(units(0, 0, 80, 24), &mut ());
+
+    let listed: Vec<Id> = layout.placed().iter().map(|placed| placed.id).collect();
+    assert_eq!(listed, [TEXT, HOVER], "what floats is drawn over the boxes");
+}
+
+#[test]
+fn an_anchor_can_be_asked_where_it_is() {
+    let (layout, _) = hover_with_a_search(Some(units(12, 10, 1, 1)));
+
+    assert_eq!(layout.rect(CURSOR), Some(units(12, 10, 1, 1)));
+}
+
+/// Writes down what it is asked.
+#[derive(Default)]
+struct Asked(Vec<String>);
+
+impl Source for Asked {
+    fn width(&mut self, _id: Id) -> Fixed {
+        self.0.push("width".into());
+        Fixed::from_units(30)
+    }
+
+    fn height(&mut self, _id: Id, width: Fixed) -> Fixed {
+        self.0.push(format!("height at {width}"));
+        Fixed::ONE
+    }
+}
+
+#[test]
+fn how_tall_is_only_asked_at_the_width_a_float_got() {
+    let mut asked = Asked::default();
+
+    let _ = Float::below().place(
+        HOVER,
+        units(0, 5, 1, 1),
+        units(0, 0, 20, 24),
+        &Spec::row(),
+        &mut asked,
+    );
+
+    assert_eq!(asked.0, ["width", "height at 20.00"]);
 }
