@@ -216,6 +216,8 @@ assert_eq!(animator.value(SLIDE), Fixed::from_units(20));
 animator.remove(SLIDE);
 assert_eq!(animator.value(SLIDE), Fixed::ZERO);
 assert_eq!(animator.step(ms(300), Fixed::ONE), None);
+// The same answer without stepping, for after something was started
+assert_eq!(animator.next_wake(), None);
 ```
 
 A value can also spin, such as the frame of a spinner. It counts through its frames until it is stopped, and frames are counted from the start of the run, so everything that spins at one speed changes in the same step.

@@ -86,6 +86,8 @@ pub struct Animator {
     now: Duration,
     /// The least time between a step and the wake that is asked for after it.
     min_gap: Duration,
+    /// The time and the grid of the last step, none before the first.
+    stepped: Option<(Duration, Fixed)>,
 }
 
 impl Default for Animator {
@@ -102,6 +104,7 @@ impl Animator {
             bereft: Vec::new(),
             now: Duration::ZERO,
             min_gap: MIN_GAP,
+            stepped: None,
         }
     }
 
@@ -274,7 +277,31 @@ impl Animator {
         self.slots.iter().any(|slot| slot.motion.is_some())
     }
 
-    /// Takes the time to `now`, and returns when the next step is wanted: the first time that
+    /// When the next step is wanted, none when nothing is moving and nothing spins through more
+    /// than one frame. It is up to date after every call, so whoever starts a motion doesn't have
+    /// to step to learn when to wake for it.
+    ///
+    /// It counts in the grid of the last step. When time has gone on since that step, or there
+    /// hasn't been one, what shows may be old already, so the wake is as soon as the gap allows.
+    #[must_use]
+    pub fn next_wake(&self) -> Option<Duration> {
+        let now = self.now;
+        let current = self.stepped.filter(|&(at, _)| at == now);
+        let soonest = self
+            .slots
+            .iter()
+            .filter_map(|slot| slot.motion)
+            .filter_map(|motion| match current {
+                Some((_, step)) if !motion.is_finished(now) => motion.next_step(now, step),
+                Some(_) => Some(now),
+                None => motion.next_step(now, Fixed::ONE).map(|_| now),
+            })
+            .min()?;
+        Some(soonest.max(now.saturating_add(self.min_gap)))
+    }
+
+    /// Takes the time to `now`, and returns when the next step is wanted, which is what
+    /// [`Animator::next_wake`] says until something else is done: the first time that
     /// something moving, counted in steps of `step` units, shows as another number of them, the
     /// end of a motion that shows no more, or the next frame of something that spins. None when
     /// nothing is moving and nothing spins through more than one frame.
@@ -283,7 +310,6 @@ impl Animator {
     pub fn step(&mut self, now: Duration, step: Fixed) -> Option<Duration> {
         self.now = self.now.max(now);
         let now = self.now;
-        let mut next: Option<Duration> = None;
         for slot in &mut self.slots {
             let Some(motion) = slot.motion else {
                 continue;
@@ -293,12 +319,11 @@ impl Animator {
             slot.value = value;
             if motion.is_finished(now) {
                 slot.motion = None;
-            } else if let Some(change) = motion.next_step(now, step) {
-                next = Some(next.map_or(change, |soonest| soonest.min(change)));
             }
         }
+        self.stepped = Some((now, step));
         self.check_invariants();
-        next.map(|change| change.max(now.saturating_add(self.min_gap)))
+        self.next_wake()
     }
 }
 
@@ -643,6 +668,49 @@ mod tests {
         );
         animator.clear_dirty();
         assert!(!animator.is_dirty(OWNER));
+    }
+
+    #[test]
+    fn a_motion_that_starts_is_asked_for_without_a_step() {
+        let mut animator = waiting();
+        animator.step(ms(0), Fixed::ONE);
+        animator.animate_after(ms(0), ms(200), SLOT, Fixed::ONE, ms(1000), Easing::Linear);
+
+        let wake = animator.next_wake().unwrap();
+
+        assert!(wake > ms(200), "not before its delay is over: {wake:?}");
+        assert_eq!(animator.step(ms(0), Fixed::ONE), Some(wake));
+    }
+
+    #[test]
+    fn a_motion_that_starts_after_the_last_step_is_asked_for_at_once() {
+        let mut animator = sliding();
+        animator.step(ms(0), Fixed::ONE);
+        let other = Id::new(2);
+        animator.set(other, Fixed::ZERO);
+
+        animator.animate_after(
+            ms(500),
+            ms(5000),
+            other,
+            Fixed::ONE,
+            ms(100),
+            Easing::Linear,
+        );
+
+        assert_eq!(
+            animator.next_wake(),
+            Some(ms(500) + MIN_GAP),
+            "the first one is stale"
+        );
+    }
+
+    #[test]
+    fn nothing_is_asked_for_while_nothing_moves() {
+        let mut animator = sliding();
+        animator.step(ms(1000), Fixed::ONE);
+
+        assert_eq!(animator.next_wake(), None);
     }
 
     fn spinning(frames: u16, each: Duration) -> Animator {

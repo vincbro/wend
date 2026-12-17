@@ -318,7 +318,14 @@ proptest! {
                 prop_assert_eq!(animator.is_dirty(owner), model.is_dirty(owner), "{:?}", owner);
             }
             prop_assert_eq!(animator.is_moving(), model.is_moving());
+            if model.wants_wake() {
+                prop_assert!(animator.next_wake().is_some(), "what will change is asked for");
+            }
+            if !model.is_moving() {
+                prop_assert_eq!(animator.next_wake(), None);
+            }
             if stepped {
+                prop_assert_eq!(animator.next_wake(), wake, "a step returns the next wake");
                 prop_assert_eq!(wake.is_some(), model.wants_wake(), "a wake exactly while something will change");
                 if let Some(wake) = wake {
                     prop_assert!(wake >= model.now + MIN_GAP, "a wake is no sooner than the gap");
