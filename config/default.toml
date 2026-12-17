@@ -230,6 +230,9 @@ history = 100
 info_seconds = 3
 warning_seconds = 5
 error_seconds = 8
+# How the messages on screen move for one that comes or goes: "together", where they move while
+# it slides, or "in-turn", where they move before it slides in and after it has slid out.
+motion = "together"
 
 # Which language a file is, by the ending of its name. A language is any name, and its
 # table can hold more than the endings (the frontend reads the rest). An ending that starts with a

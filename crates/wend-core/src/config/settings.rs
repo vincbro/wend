@@ -24,6 +24,18 @@ pub struct Messages {
     pub info_seconds: u64,
     pub warning_seconds: u64,
     pub error_seconds: u64,
+    pub motion: Motion,
+}
+
+/// When the messages on screen move for one that comes or goes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Motion {
+    /// At the same time as it slides.
+    #[default]
+    Together,
+    /// Before it slides in, and after it has slid out.
+    InTurn,
 }
 
 /// How the lines around a floating box are drawn, and the lines inside one.

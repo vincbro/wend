@@ -113,6 +113,7 @@ impl Editor {
             sent: None,
         };
         editor.fit_scratch();
+        editor.overlays.notifications_mut().fit(area.cols);
         editor.check_invariants();
         Ok(editor)
     }
@@ -637,6 +638,7 @@ impl Editor {
     fn fit_to(&mut self, area: Area) {
         self.area = area;
         self.fit_scratch();
+        self.overlays.notifications_mut().fit(area.cols);
         self.frame_pool.resize(area);
     }
 

@@ -51,6 +51,12 @@ fn last_frame(outputs: Vec<Output>) -> Frame {
         .expect("every input is answered with a frame, because they are all handed back")
 }
 
+/// What the screen shows at `at`, by when a message that was told a second before has slid into
+/// place, or out.
+fn frame_at(editor: &mut Editor, at: Duration) -> Frame {
+    last_frame(exchange(editor, Input::Tick(at)))
+}
+
 /// The key press `c` stands for, `\u{1b}` being escape and `\n` enter.
 fn key_input(c: char) -> Input {
     let code = match c {
@@ -1207,7 +1213,8 @@ mod tests {
     fn a_message_pops_up_at_the_top_and_stays_until_its_time_is_up() {
         let mut editor = editor("abc", 100, 20);
 
-        let frame = press(&mut editor, ":xyz\n");
+        press(&mut editor, ":xyz\n");
+        let frame = frame_at(&mut editor, Duration::from_secs(1));
         assert_eq!(popup_row(&frame, "unknown action `xyz`"), Some(1));
         assert!(
             bottom_row(&frame).starts_with(" NOR "),
@@ -1220,8 +1227,8 @@ mod tests {
             "a key doesn't hide it"
         );
 
-        let tick = Input::Tick(Duration::from_secs(8));
-        let frame = last_frame(exchange(&mut editor, tick));
+        frame_at(&mut editor, Duration::from_secs(8));
+        let frame = frame_at(&mut editor, Duration::from_secs(9));
         assert_eq!(popup_row(&frame, "unknown action `xyz`"), None);
         assert_eq!(editor.messages().count(), 1, "it stays in the history");
     }
@@ -1255,8 +1262,8 @@ mod tests {
         let failure = Failure::Config {
             reason: "x".repeat(40).into(),
         };
-        let input = Input::Message(Message::Failed(failure));
-        let frame = last_frame(exchange(&mut editor, input));
+        exchange(&mut editor, Input::Message(Message::Failed(failure)));
+        let frame = frame_at(&mut editor, Duration::from_secs(1));
 
         assert_eq!(
             popup_row(&frame, &"x".repeat(16)),
@@ -1269,6 +1276,7 @@ mod tests {
     fn an_overlay_opened_later_goes_under_a_message_and_still_gets_the_keys() {
         let mut editor = editor("abc", 100, 20);
         press(&mut editor, ":xyz\n");
+        frame_at(&mut editor, Duration::from_secs(1));
 
         let frame = press(&mut editor, ":a");
         assert_eq!(
@@ -1332,7 +1340,8 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 4), &Config::default()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
-        let frame = press(&mut editor, ":w\n");
+        press(&mut editor, ":w\n");
+        let frame = frame_at(&mut editor, Duration::from_secs(1));
 
         let said = "the file shown has no path to save to";
         let row = popup_row(&frame, said).expect("it pops up");
@@ -1374,11 +1383,9 @@ mod tests {
             ),
         ];
 
-        for (failure, said) in failures {
-            let frame = last_frame(exchange(
-                &mut editor,
-                Input::Message(Message::Failed(failure)),
-            ));
+        for ((failure, said), second) in failures.into_iter().zip(1..) {
+            exchange(&mut editor, Input::Message(Message::Failed(failure)));
+            let frame = frame_at(&mut editor, Duration::from_secs(second));
 
             assert!(popup_row(&frame, said).is_some(), "{said}");
             assert_eq!(editor.message(), Some(said));
@@ -1674,13 +1681,14 @@ mod search {
         let mut editor = opened();
         keys(&mut editor, "x");
 
-        let frame = last_frame(exchange(
+        exchange(
             &mut editor,
             Input::Message(Message::Failed(Failure::Search {
                 id: 2,
                 reason: "fzf: not found".into(),
             })),
-        ));
+        );
+        let frame = frame_at(&mut editor, Duration::from_secs(1));
 
         assert!(text(&frame).contains("fzf: not found"), "the reason");
         assert!(text(&frame).contains("src/main.rs"), "the results stay");

@@ -26,7 +26,8 @@ pub use languages::Languages;
 pub use resolvable::Resolvable;
 pub use servers::{Server, Servers, Value};
 pub use settings::{
-    Border, Diagnostics, LanguageSettings, Level, LineNumbers, Messages, Scroll, Search, Text,
+    Border, Diagnostics, LanguageSettings, Level, LineNumbers, Messages, Motion, Scroll, Search,
+    Text,
 };
 
 /// The default config as a file, with a comment on every setting. A config file only needs to

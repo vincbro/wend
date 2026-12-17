@@ -83,17 +83,28 @@ mod tests {
                 reason: "wrong".into(),
             })))
             .unwrap();
+        // Each frame is handed back once it is read, as the screen does, or the editor runs out
         let frame = || loop {
             if let Output::Frame(frame) = outputs.recv_timeout(Duration::from_secs(10)).unwrap() {
+                input.send(Input::Drawn(frame.clone())).unwrap();
                 return frame;
             }
         };
 
-        assert!(says(&frame(), "wrong"), "told");
-        assert!(
-            !says(&frame(), "wrong"),
-            "and gone, though nothing was sent"
-        );
+        // It slides in and out, so it takes some frames each way, and nothing is sent for any
+        // of them
+        let wait_until = |is_said: bool| {
+            let start = Instant::now();
+            while says(&frame(), "wrong") != is_said {
+                assert!(
+                    start.elapsed() < Duration::from_secs(10),
+                    "said: {}",
+                    !is_said
+                );
+            }
+        };
+        wait_until(true);
+        wait_until(false);
 
         drop(input);
         running.join().unwrap().unwrap();
