@@ -1,5 +1,7 @@
-//! Drives a status bar with random facts and sizes and checks its invariants after each
+//! Drives a status bar with random facts, sizes and times and checks its invariants after each
 //! (S-INVARIANTS).
+
+use std::time::Duration;
 
 use proptest::{collection, prelude::*};
 
@@ -18,7 +20,7 @@ proptest! {
     fn no_sequence_of_facts_breaks_the_invariants(
         calls in collection::vec(
             (
-                text_box_fuzz::area(),
+                (text_box_fuzz::area(), 0..2000u64),
                 text_box_fuzz::text(),
                 any::<bool>(),
                 prop::option::of(text_box_fuzz::text()),
@@ -29,7 +31,7 @@ proptest! {
         ),
     ) {
         let mut status_bar = StatusBar::new();
-        for (area, name, is_unsaved, language, (line, column, lines), (server, errors, warnings)) in calls {
+        for ((area, millis), name, is_unsaved, language, (line, column, lines), (server, errors, warnings)) in calls {
             let server = server.map(|(task, is_busy)| {
                 let state = if is_busy {
                     ServerState::Busy {
@@ -54,10 +56,13 @@ proptest! {
                 warnings,
             });
             status_bar.check_invariants();
+            status_bar.tick(Duration::from_millis(millis));
+            status_bar.check_invariants();
             let area = Area::new(area.cols, area.rows.min(1));
             let mut frame = Frame::new(area, None);
             let all = Rect::new(0, 0, area);
             status_bar.render(all, &mut Canvas::root(&mut frame, &Theme::PLAIN));
+            status_bar.check_invariants();
             prop_assert!(!status_bar.is_dirty(), "a draw leaves it clean");
         }
     }

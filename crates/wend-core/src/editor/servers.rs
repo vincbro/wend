@@ -32,6 +32,14 @@ pub(super) fn mark(state: &ServerState) -> &'static str {
     }
 }
 
+/// Whether a server in `state` is at work, so there is something to wait for.
+pub(super) fn is_working(state: &ServerState) -> bool {
+    match state {
+        ServerState::Starting | ServerState::Busy { .. } => true,
+        ServerState::Ready | ServerState::Failed { .. } | ServerState::Untrusted => false,
+    }
+}
+
 impl Editor {
     pub(super) fn open_servers(&mut self) {
         self.overlays.open_servers(&mut self.outputs);

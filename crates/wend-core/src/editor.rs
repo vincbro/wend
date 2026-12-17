@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, path::Path, vec::Drain};
+use std::{collections::BTreeMap, path::Path, time::Duration, vec::Drain};
 
 use wend_ui::{Id, Size, Spec};
 
@@ -112,6 +112,8 @@ pub struct Editor {
     /// editor says is shown by.
     places: Places,
     outputs: Vec<Output>,
+    /// The time the frontend was last asked to wake the editor at, that hasn't come yet.
+    asked: Option<Duration>,
     /// What the scratch asked of the editor, kept so that its memory is reused.
     requests: Vec<Action>,
     frame_pool: FramePool,
@@ -153,6 +155,7 @@ impl Editor {
             theme: Theme::default(),
             places: Places::default(),
             outputs: vec![],
+            asked: None,
             requests: vec![],
             frame_pool: FramePool::new(FRAME_COUNT, area),
             is_stale: true,
@@ -192,9 +195,31 @@ impl Editor {
         self.list_servers_if_stale();
         self.draw_if_stale();
         // Last, since drawing can fail and so tell something
-        if let Some(wake) = self.overlays.take_wake() {
+        if let Some(wake) = self.take_wake() {
             self.outputs.push(Output::Wake(wake));
         }
+    }
+
+    /// The time the editor next has to be told of with `Input::Tick`, when that isn't what was
+    /// already asked for. None while nothing on screen is waiting for time. The frontend keeps
+    /// only the last time it was asked for, so this is the first of what everything waits for.
+    fn take_wake(&mut self) -> Option<Duration> {
+        let next = [self.overlays.next_wake(), self.status_bar.next_wake()]
+            .into_iter()
+            .flatten()
+            .min();
+        if next == self.asked {
+            return None;
+        }
+        self.asked = next;
+        next
+    }
+
+    /// Says it is `now` since the editor started, to what moves or waits for time.
+    fn tick(&mut self, now: Duration) {
+        self.overlays.tick(now);
+        self.status_bar.tick(now);
+        self.asked = self.asked.filter(|&asked| asked > now);
     }
 
     /// Applies `input` and leaves the drawing to the caller.
@@ -400,7 +425,7 @@ impl Editor {
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Theme(theme) => self.theme = *theme,
             Input::Message(Message::Failed(failure)) => self.fail(&Error::Frontend(failure)),
-            Input::Tick(now) => self.overlays.tick(now),
+            Input::Tick(now) => self.tick(now),
             Input::SearchResults { id, text } => self.search_results(id, &text),
             Input::Preview { id, file } => self.take_preview(id, file)?,
             Input::Shell { id, event } => match event {
@@ -794,6 +819,73 @@ mod tests {
 
     fn text(editor: &Editor) -> String {
         editor.scratch().buffer().rope().to_string()
+    }
+
+    /// Applies `input` and returns the wakes it asked for.
+    fn wakes(editor: &mut Editor, input: Input) -> Vec<Duration> {
+        editor.apply(input);
+        editor
+            .drain_outputs()
+            .filter_map(|output| match output {
+                Output::Wake(at) => Some(at),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_wake_is_asked_for_once_and_again_when_it_has_come() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        assert_eq!(wakes(&mut editor, Input::Tick(Duration::ZERO)), []);
+        let failed = Input::Message(Message::Failed(Failure::Config {
+            reason: "wrong".into(),
+        }));
+        let first = wakes(&mut editor, failed);
+        assert_eq!(first.len(), 1, "the message slides in");
+        assert_eq!(
+            wakes(&mut editor, Input::Resize(Area::new(80, 24))),
+            [],
+            "asked for already"
+        );
+
+        let next = wakes(&mut editor, Input::Tick(first[0]));
+
+        assert!(next.first().is_some_and(|&next| next > first[0]));
+    }
+
+    #[test]
+    fn a_busy_server_of_the_file_shown_wakes_the_editor_until_it_is_ready() {
+        let config =
+            Config::parse("[servers.ra]\ncommand = \"ra\"\n[languages.rust]\nservers = [\"ra\"]\n")
+                .unwrap();
+        let mut editor = Editor::new(Area::new(80, 24), &config).unwrap();
+        let path = FilePath::new(Path::new("/p/a.rs")).unwrap();
+        let server = |state| Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new("/p").into(),
+            },
+            state,
+        };
+        editor.apply(Input::File {
+            path: path.clone(),
+            name: path.as_path().into(),
+            bytes: Box::default(),
+            line: None,
+        });
+        assert_eq!(wakes(&mut editor, Input::Tick(Duration::ZERO)), []);
+
+        let busy = ServerState::Busy {
+            task: "indexing".into(),
+            percent: None,
+        };
+        let first = wakes(&mut editor, server(busy));
+        assert_eq!(first.len(), 1, "the spinner has a next frame");
+        let next = wakes(&mut editor, Input::Tick(first[0]));
+        assert!(next.first().is_some_and(|&next| next > first[0]));
+
+        assert_eq!(wakes(&mut editor, server(ServerState::Ready)), []);
+        assert_eq!(wakes(&mut editor, Input::Tick(Duration::from_secs(60))), []);
     }
 
     #[test]

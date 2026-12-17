@@ -1,8 +1,8 @@
-use std::{fmt::Write, mem};
+use std::{fmt::Write, mem, num::NonZeroU16, time::Duration};
 
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
-use wend_ui::{Fixed, Id, Layout, Size, Source, Spec};
+use wend_ui::{Animator, Fixed, Id, Layout, Size, Source, Spec};
 
 use super::servers;
 use crate::{
@@ -45,6 +45,31 @@ const SERVER_TASK: Id = Id::new(8);
 const LANGUAGE: Id = Id::new(9);
 const POSITION: Id = Id::new(10);
 const TOTAL: Id = Id::new(11);
+
+/// The frame of the spinner, which is the mark of a server while it starts or works.
+const SPINNER: Id = Id::new(12);
+const OWNER: Id = Id::new(13);
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+/// How long each frame of the spinner shows.
+const SPINNER_EACH: Duration = Duration::from_millis(80);
+
+/// What stands for the state of a server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    /// The server starts or works, so there is something to wait for.
+    Spinner,
+    Still(&'static str),
+}
+
+impl Mark {
+    fn of(state: &ServerState) -> Self {
+        if servers::is_working(state) {
+            Self::Spinner
+        } else {
+            Self::Still(servers::mark(state))
+        }
+    }
+}
 
 /// The pieces of the right side, in the order a row too narrow drops them. The position is
 /// never dropped, and the mode and the name outlast all of these.
@@ -91,9 +116,13 @@ struct Piece<'a> {
 /// A row too narrow for all of it leaves out whole pieces and never cuts one, in the order of
 /// `Segment`, then the name.
 ///
+/// The mark of a server that starts or works is a spinner. It knows the time only from `tick`,
+/// and says when it next has to be told with `next_wake`.
+///
 /// After every public call `position` and `total` say what `line`, `column` and `lines` hold,
 /// or are empty before the first facts, a count of zero is not written, and there is a name of a
-/// server exactly when there is a mark. `check_invariants` checks them.
+/// server exactly when there is a mark, and only the mark of a server that starts or works spins.
+/// `check_invariants` checks them.
 #[derive(Debug)]
 pub(super) struct StatusBar {
     mode: Mode,
@@ -108,8 +137,8 @@ pub(super) struct StatusBar {
     position: String,
     /// The number of lines as it is drawn, written when it changes.
     total: String,
-    /// The mark of the server's state, empty when the file has no server.
-    server_mark: &'static str,
+    /// None when the file has no server.
+    server_mark: Option<Mark>,
     server_name: String,
     /// What the server is at work on, empty when it isn't.
     server_task: String,
@@ -122,13 +151,18 @@ pub(super) struct StatusBar {
     warning_count: String,
     /// Described and solved again by every draw, its memory reused.
     layout: Layout,
+    /// Holds the frame of the spinner, and spins it while the server starts or works.
+    animator: Animator,
     is_dirty: bool,
 }
 
 impl StatusBar {
     pub(super) fn new() -> Self {
+        let mut animator = Animator::new();
+        animator.own(SPINNER, OWNER);
         Self {
             layout: Layout::new(),
+            animator,
             mode: Mode::Normal,
             name: String::new(),
             is_unsaved: false,
@@ -139,7 +173,7 @@ impl StatusBar {
             lines: 0,
             position: String::new(),
             total: String::new(),
-            server_mark: "",
+            server_mark: None,
             server_name: String::new(),
             server_task: String::new(),
             next_task: String::new(),
@@ -153,7 +187,17 @@ impl StatusBar {
 
     /// Whether what it shows changed since it was last drawn.
     pub(super) fn is_dirty(&self) -> bool {
-        self.is_dirty
+        self.is_dirty || self.animator.is_dirty(OWNER)
+    }
+
+    /// Says it is `now` since the editor started.
+    pub(super) fn tick(&mut self, now: Duration) {
+        self.animator.step(now, Fixed::ONE);
+    }
+
+    /// When it next looks different by itself, none while nothing spins.
+    pub(super) fn next_wake(&self) -> Option<Duration> {
+        self.animator.next_wake()
     }
 
     /// Makes `facts` what the row says.
@@ -202,7 +246,11 @@ impl StatusBar {
     fn update_server(&mut self, server: Option<(&str, &ServerState)>) {
         // An empty name can't be shown with a mark, since the invariant pairs them
         let server = server.filter(|(name, _)| !name.is_empty());
-        let mark = server.map_or("", |(_, state)| servers::mark(state));
+        let mark = server.map(|(_, state)| Mark::of(state));
+        // It is started by the draw, which knows whether there is room for it
+        if mark != Some(Mark::Spinner) {
+            self.animator.stop(SPINNER);
+        }
         let name = server.map_or("", |(name, _)| name);
         self.next_task.clear();
         if let Some((_, ServerState::Busy { task, percent })) = server {
@@ -223,6 +271,20 @@ impl StatusBar {
         self.server_name.push_str(name);
         mem::swap(&mut self.server_task, &mut self.next_task);
         self.is_dirty = true;
+    }
+
+    /// The mark of the server as it is drawn, empty when the file has no server.
+    fn mark(&self) -> &'static str {
+        match self.server_mark {
+            None => "",
+            Some(Mark::Still(mark)) => mark,
+            Some(Mark::Spinner) => self.spinner_frame(),
+        }
+    }
+
+    fn spinner_frame(&self) -> &'static str {
+        let frame: usize = self.animator.value(SPINNER).floor().saturating_as();
+        SPINNER_FRAMES.get(frame).copied().unwrap_or_default()
     }
 
     /// The pieces on the right when `least` is the least one shown, in the order they are drawn.
@@ -250,7 +312,7 @@ impl StatusBar {
                 &self.warning_count,
                 Content::StatusWarning,
             ),
-            piece(SERVER_MARK, Segment::ServerMark, 2, self.server_mark, plain),
+            piece(SERVER_MARK, Segment::ServerMark, 2, self.mark(), plain),
             piece(
                 SERVER_NAME,
                 Segment::ServerName,
@@ -349,9 +411,30 @@ impl StatusBar {
         least
     }
 
+    /// Spins while `is_shown` and the server starts or works, so nothing wakes the editor for a
+    /// mark that the row has no room for.
+    fn spin_while(&mut self, is_shown: bool) {
+        let should_spin = is_shown && self.server_mark == Some(Mark::Spinner);
+        if should_spin == self.animator.is_moving() {
+            return;
+        }
+        if !should_spin {
+            self.animator.stop(SPINNER);
+            return;
+        }
+        let frames = NonZeroU16::new(SPINNER_FRAMES.len().saturating_as());
+        let frames = frames.unwrap_or(NonZeroU16::MIN);
+        let now = self.animator.now();
+        self.animator.spin(now, SPINNER, frames, SPINNER_EACH);
+    }
+
     /// Draws the row into `rect` of `canvas`.
     pub(super) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         self.is_dirty = false;
+        if rect.area.rows == 0 || rect.area.width() < MODE_COLS {
+            self.spin_while(false);
+        }
+        self.animator.clear_dirty();
         if rect.area.rows == 0 {
             return;
         }
@@ -364,6 +447,9 @@ impl StatusBar {
             return;
         }
         let least = self.lay_out(rect);
+        self.spin_while(least.is_some_and(|least| least <= Segment::ServerMark));
+        // Again, since a spin that starts sets the frame of now, which is drawn below
+        self.animator.clear_dirty();
         let mut write = |id, text: &str, content| {
             let Some(at) = self.layout.rect(id).map(units::to_cells) else {
                 return;
@@ -438,8 +524,12 @@ impl StatusBar {
             "a count of zero is not written"
         );
         assert!(
-            self.server_mark.is_empty() == self.server_name.is_empty(),
+            self.server_mark.is_none() == self.server_name.is_empty(),
             "update writes the mark and the name together"
+        );
+        assert!(
+            !self.animator.is_moving() || self.server_mark == Some(Mark::Spinner),
+            "only the mark of a server that starts or works spins"
         );
     }
 }
@@ -499,15 +589,15 @@ mod tests {
                 .to_owned()
         };
 
-        assert_eq!(right(80), "E2 W5  ◌ ra indexing 40%  rust  3:7  40 lines");
+        assert_eq!(right(80), "E2 W5  ⠋ ra indexing 40%  rust  3:7  40 lines");
         assert_eq!(
             right(54),
-            "E2 W5  ◌ ra indexing 40%  3:7  40 lines",
+            "E2 W5  ⠋ ra indexing 40%  3:7  40 lines",
             "language"
         );
-        assert_eq!(right(45), "E2 W5  ◌ ra  3:7  40 lines", "the task");
-        assert_eq!(right(35), "E2 W5  ◌  3:7  40 lines", "the server's name");
-        assert_eq!(right(26), "E2 W5  ◌  3:7", "the total");
+        assert_eq!(right(45), "E2 W5  ⠋ ra  3:7  40 lines", "the task");
+        assert_eq!(right(35), "E2 W5  ⠋  3:7  40 lines", "the server's name");
+        assert_eq!(right(26), "E2 W5  ⠋  3:7", "the total");
         assert_eq!(right(22), "E2 W5  3:7", "the mark");
         assert_eq!(right(16), "3:7", "the counts");
     }
@@ -544,6 +634,65 @@ mod tests {
             .filter(|cell| !cell.covered)
             .map(|cell| cell.grapheme.as_str_sanitize())
             .collect()
+    }
+
+    #[test]
+    fn a_server_that_starts_or_works_spins_and_one_that_is_done_does_not() {
+        let states = [
+            ServerState::Starting,
+            ServerState::Busy {
+                task: "indexing".into(),
+                percent: None,
+            },
+        ];
+        for state in &states {
+            let mut status_bar = StatusBar::new();
+            let with = |state| Facts {
+                server: Some(("ra", state)),
+                ..facts("a.rs")
+            };
+            status_bar.update(&with(state));
+            assert!(shown(&mut status_bar, 80).contains("⠋ ra"));
+
+            status_bar.tick(SPINNER_EACH);
+            assert!(status_bar.is_dirty(), "another frame shows");
+            assert!(shown(&mut status_bar, 80).contains("⠙ ra"));
+            assert_eq!(status_bar.next_wake(), Some(2 * SPINNER_EACH));
+
+            status_bar.update(&with(&ServerState::Ready));
+            assert!(shown(&mut status_bar, 80).contains("● ra"));
+            assert_eq!(status_bar.next_wake(), None);
+        }
+    }
+
+    #[test]
+    fn a_mark_there_is_no_room_for_does_not_spin() {
+        let starting = ServerState::Starting;
+        let mut status_bar = StatusBar::new();
+        status_bar.update(&Facts {
+            server: Some(("ra", &starting)),
+            ..facts("a.rs")
+        });
+        drawn(&mut status_bar, 80, 1);
+        assert!(status_bar.next_wake().is_some(), "there is room");
+
+        drawn(&mut status_bar, 12, 1);
+        assert_eq!(status_bar.next_wake(), None, "the mark was dropped");
+
+        drawn(&mut status_bar, 80, 1);
+        assert!(status_bar.next_wake().is_some(), "the room is back");
+    }
+
+    #[test]
+    fn a_tick_with_nothing_spinning_leaves_the_row_clean() {
+        let mut status_bar = StatusBar::new();
+        status_bar.update(&facts("a.rs"));
+        drawn(&mut status_bar, 20, 1);
+
+        status_bar.tick(Duration::from_secs(5));
+
+        assert!(!status_bar.is_dirty());
+        assert_eq!(status_bar.next_wake(), None);
     }
 
     #[test]

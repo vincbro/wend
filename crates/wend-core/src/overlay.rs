@@ -103,8 +103,6 @@ pub(crate) struct Overlays {
     open: Stack<Shown>,
     /// Whether an overlay was opened or closed since the last draw.
     is_dirty: bool,
-    /// The time `take_wake` last asked for that hasn't come yet.
-    asked: Option<Duration>,
     windows: Windows,
 }
 
@@ -210,7 +208,6 @@ impl Overlays {
         Ok(Self {
             open,
             is_dirty: false,
-            asked: None,
             windows: Windows::new(config)?,
         })
     }
@@ -227,26 +224,19 @@ impl Overlays {
     pub(crate) fn tick(&mut self, now: Duration) {
         self.windows.notifications.tick(now);
         self.windows.search.tick(now);
-        self.asked = self.asked.filter(|&asked| asked > now);
     }
 
-    /// The time the overlays next have to be told of with `tick`, when that isn't what was
-    /// already asked for. None while nothing on screen is waiting for time. The frontend keeps
-    /// only the last time it was asked for, so this is the first of what every overlay waits for.
-    pub(crate) fn take_wake(&mut self) -> Option<Duration> {
+    /// The time the overlays next have to be told of with `tick`. None while nothing on screen
+    /// is waiting for time.
+    pub(crate) fn next_wake(&self) -> Option<Duration> {
         let search = self
             .contains(Shown::Search)
             .then(|| self.windows.search.next_wake())
             .flatten();
-        let next = [self.windows.notifications.next_wake(), search]
+        [self.windows.notifications.next_wake(), search]
             .into_iter()
             .flatten()
-            .min();
-        if next == self.asked {
-            return None;
-        }
-        self.asked = next;
-        next
+            .min()
     }
 
     /// Whether a window is open, which then gets every key.
@@ -664,24 +654,5 @@ impl Element for Filling<'_> {
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         self.0.render(rect, canvas);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_wake_is_asked_for_once_and_again_when_it_has_come() {
-        let mut overlays = Overlays::new(&Config::default()).unwrap();
-        overlays.notifications_mut().fit(80);
-        assert_eq!(overlays.take_wake(), None, "nothing is waiting");
-        overlays.notifications_mut().push(MessageKind::Info, "i");
-        let first = overlays.take_wake().expect("the message slides in");
-        assert_eq!(overlays.take_wake(), None, "asked for already");
-
-        overlays.tick(first);
-
-        assert!(overlays.take_wake().is_some_and(|next| next > first));
     }
 }
