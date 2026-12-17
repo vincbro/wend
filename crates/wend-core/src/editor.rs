@@ -56,6 +56,9 @@ pub struct Editor {
     servers: BTreeMap<ServerKey, ServerState>,
     /// What the language servers wrote to their logs.
     server_logs: ServerLogs,
+    /// Whether the list of the servers may say less than is known. Making it counts over every
+    /// file, so it is made once for a run of inputs and not for each.
+    is_server_list_stale: bool,
     /// The annotations being made for the scratch, kept so that their memory is reused.
     annotations: AnnotationList,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
@@ -99,6 +102,7 @@ impl Editor {
             marked: None,
             servers: BTreeMap::new(),
             server_logs: ServerLogs::default(),
+            is_server_list_stale: false,
             annotations: AnnotationList::default(),
             status_bar: StatusBar::new(),
             shown_name: String::new(),
@@ -143,6 +147,7 @@ impl Editor {
     /// What follows the inputs of a call, once for all of them.
     fn finish_apply(&mut self) {
         self.sync_documents();
+        self.list_servers_if_stale();
         self.draw_if_stale();
         // Last, since drawing can fail and so tell something
         if let Some(wake) = self.overlays.take_wake() {
@@ -161,6 +166,10 @@ impl Editor {
                 | Input::Language { .. }
                 | Input::Grammar { .. }
         );
+        // A key or an action may pick from the list, by the line a server is on
+        if matches!(input, Input::Key(_) | Input::Action(_)) {
+            self.list_servers_if_stale();
+        }
         if let Err(error) = self.try_apply(input) {
             self.fail(&error);
         }
@@ -360,7 +369,7 @@ impl Editor {
             },
             Input::Server { key, state } => {
                 let result = self.take_server(&key, state);
-                self.list_servers();
+                self.is_server_list_stale = true;
                 // A server that ended takes what it found with it
                 self.refresh_diagnostics();
                 result?;
@@ -374,7 +383,7 @@ impl Editor {
                 items,
             } => {
                 self.take_diagnostics(&path, server, version, unit, items);
-                self.list_servers();
+                self.is_server_list_stale = true;
                 self.refresh_diagnostics();
             }
         }
@@ -709,6 +718,7 @@ fn was_of(servers: &BTreeMap<ServerKey, ServerState>, key: &ServerKey, path: &Fi
     let path = path.as_path();
     let is_deeper = |(other, state): (&ServerKey, &ServerState)| {
         state.is_running()
+            && other != key
             && other.name == key.name
             && other.root.starts_with(&key.root)
             && path.starts_with(&other.root)

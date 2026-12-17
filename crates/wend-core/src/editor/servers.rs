@@ -38,8 +38,15 @@ impl Editor {
         self.list_servers();
     }
 
+    pub(super) fn list_servers_if_stale(&mut self) {
+        if self.is_server_list_stale {
+            self.list_servers();
+        }
+    }
+
     /// Makes the list say what the servers are doing now, if it is open.
-    pub(super) fn list_servers(&mut self) {
+    fn list_servers(&mut self) {
+        self.is_server_list_stale = false;
         let Some(window) = self.overlays.servers_mut() else {
             return;
         };
@@ -121,4 +128,116 @@ fn write_state(out: &mut String, state: &ServerState) {
 
 fn one_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{
+        config::Config,
+        diagnostics::{Diagnostic, Position, Severity, Unit},
+        frame::Area,
+        input::{
+            Input,
+            action::{Action, EditorAction},
+            key::{Key, KeyCode},
+        },
+    };
+
+    fn server(root: &str) -> Input {
+        Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new(root).into(),
+            },
+            state: ServerState::Ready,
+        }
+    }
+
+    fn log(root: &str, text: &str) -> Input {
+        Input::ServerLog {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new(root).into(),
+            },
+            text: text.into(),
+        }
+    }
+
+    /// An editor with the list open on one server, of `/b`.
+    fn listing() -> Editor {
+        let mut editor = Editor::new(Area::new(100, 30), &Config::default()).unwrap();
+        editor.apply(server("/b"));
+        editor.apply(Input::Action(Action::Editor(EditorAction::OpenServers)));
+        editor
+    }
+
+    fn screen(editor: &mut Editor) -> String {
+        let frame = editor.frame();
+        let mut text = String::new();
+        for row in 0..frame.area().rows {
+            for cell in frame.row(row) {
+                text.push_str(cell.grapheme.as_str_sanitize());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// One error in the file at `file`.
+    fn found(file: &str) -> Input {
+        Input::Diagnostics {
+            path: FilePath::new(Path::new(file)).unwrap(),
+            server: "ra".into(),
+            version: None,
+            unit: Unit::Utf8,
+            items: Box::new([Diagnostic {
+                start: Position { line: 0, column: 0 },
+                end: Position { line: 0, column: 1 },
+                severity: Severity::Error,
+                message: "m".into(),
+                source: None,
+                code: None,
+            }]),
+        }
+    }
+
+    #[test]
+    fn the_list_counts_what_a_running_server_found() {
+        let mut editor = listing();
+
+        editor.apply(found("/b/one.rs"));
+
+        assert!(screen(&mut editor).contains("E1 W0"));
+    }
+
+    #[test]
+    fn the_list_counts_what_arrived_in_a_batch() {
+        let mut editor = listing();
+        assert!(
+            screen(&mut editor).contains("E0 W0"),
+            "nothing is wrong yet"
+        );
+
+        editor.apply_batch(&mut vec![found("/b/one.rs"), found("/b/two.rs")]);
+
+        assert!(screen(&mut editor).contains("E2 W0"), "one in each file");
+    }
+
+    #[test]
+    fn a_pick_is_of_the_list_as_it_is_after_the_inputs_before_it() {
+        let mut editor = listing();
+        editor.apply(log("/a", "the log of a\n"));
+        editor.apply(log("/b", "the log of b\n"));
+
+        // `/a` sorts ahead of `/b`, so it takes the line the cursor is on
+        editor.apply_batch(&mut vec![
+            server("/a"),
+            Input::Key(Key::new(KeyCode::Enter)),
+        ]);
+
+        assert!(screen(&mut editor).contains("the log of a"));
+    }
 }
