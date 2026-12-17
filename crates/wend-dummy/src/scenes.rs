@@ -7,6 +7,7 @@ mod floats;
 mod layers;
 mod layout;
 mod motion;
+mod notifications;
 mod overview;
 mod spinner;
 mod styles;
@@ -20,6 +21,7 @@ pub(crate) fn all() -> Vec<Box<dyn Scene>> {
         Box::new(changes::Changes::new()),
         Box::new(motion::Motion::new()),
         Box::new(spinner::SpinnerScene::new()),
+        Box::new(notifications::Notifications::new()),
         Box::new(styles::Styles),
     ]
 }
