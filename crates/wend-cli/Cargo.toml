@@ -31,3 +31,8 @@ workspace = true
 [[bench]]
 name = "latency"
 harness = false
+
+# How long a key waits behind a burst of diagnostics: `just bench-diagnostics`.
+[[bench]]
+name = "diagnostics"
+harness = false

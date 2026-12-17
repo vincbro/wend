@@ -63,6 +63,8 @@ To check a change against the rules tools can't enforce, ask your coding agent t
 
 `just bench-latency` times what the frontend adds, with no terminal attached: a key press through `Editor::apply`, the frame it sends, `Screen::present` and one write of the escape sequences to `/dev/null`. `input_delay` is the time from a key to its written frame (typing, a line down and a page down, on 100 KB and 1 MB files, with Rust highlighting on). `fps` redraws an unchanged frame, and the throughput criterion prints is frames per second, the ceiling for the rest. It lives in `crates/wend-cli/benches/latency.rs`.
 
+`just bench-diagnostics` times a key press that arrives just behind what a language server says is wrong with 100, 1000 and 4000 files, since the editor applies all of it before it draws. It runs with nothing open and with the window of `:lsp` open. It lives in `crates/wend-cli/benches/diagnostics.rs`.
+
 `just bench-e2e` runs the real release binary on a pseudo terminal with `scripts/e2e_latency.py` (Python 3, no packages): it types keys at wend and times each one until the frame that answers it has been written back, so threads, channels and the real terminal write are included. It leaves out the terminal emulator painting those bytes.
 
 criterion compares each run with the previous one on the same machine. To compare against a fixed point, save a baseline and run against it later:

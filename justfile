@@ -121,6 +121,10 @@ bench *args: grammars
 bench-latency *args: grammars
     cargo bench -p wend --bench latency -- {{ args }}
 
+# Time a key press that waits behind a burst of diagnostics: just bench-diagnostics [args]
+bench-diagnostics *args:
+    cargo bench -p wend --bench diagnostics -- {{ args }}
+
 # Time key presses on the real release binary, through a pseudo terminal: just bench-e2e [--size 100000]
 bench-e2e *args:
     cargo build --release -p wend
