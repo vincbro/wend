@@ -82,7 +82,6 @@ impl TextBox {
 
     /// Selects the first match of `query` at or after the start of `origin`, wrapping around the
     /// end of the text. With none, or with an empty query, the selection goes back to `origin`.
-    /// It is what a prompt does as the query is typed.
     pub fn find_from(&mut self, query: &str, origin: Selection) {
         let found = find_forward(
             self.buffer.rope(),
@@ -90,6 +89,25 @@ impl TextBox {
             query,
             origin.start(),
         );
+        self.show_found(found, origin);
+    }
+
+    /// Like `find_from`, for what is typed in the box's own prompt. Does nothing while the prompt
+    /// is closed.
+    pub(super) fn find_prompted(&mut self, origin: Selection) {
+        let Some(find) = &self.find else {
+            return;
+        };
+        let found = find_forward(
+            self.buffer.rope(),
+            &mut self.searching.scratch,
+            find.query(),
+            origin.start(),
+        );
+        self.show_found(found, origin);
+    }
+
+    fn show_found(&mut self, found: Option<Range<usize>>, origin: Selection) {
         match found {
             Some(range) => {
                 let selection = self.match_selection(&range, Direction::Forward);

@@ -1,9 +1,10 @@
-use std::mem;
-
 use wend_ui::{Align, Float, Id, Insets, Size, Spec};
 
 use super::{
-    ColumnPolicy, Direction, Result, Selection, TextBox, input_box::InputBox, units,
+    ColumnPolicy, Direction, Result, Selection, TextBox,
+    input_box::InputBox,
+    search_box::{Event, SearchBox},
+    units,
     wrap::ScrollOffset,
 };
 use crate::{
@@ -26,26 +27,27 @@ const PROMPT: &str = "/ ";
 ///
 /// The selection and the scroll the box had when the prompt opened are kept: closing without
 /// confirming goes back to them. The prompt is one line of text, which `check_invariants` checks
-/// through its input box.
+/// through its search box.
 #[derive(Debug, Clone)]
 pub(super) struct FindPrompt {
-    input: Pane<InputBox>,
+    search: Pane<SearchBox>,
     origin: Selection,
     /// Where the text was scrolled to, to go back to with the selection.
     scroll: ScrollOffset,
-    /// What the text was last searched for, to see when it changed.
-    searched: String,
-    confirmed: bool,
     /// The rows of the prompt, which grows with its query: its line and the border around it.
     height: u16,
 }
 
 impl FindPrompt {
     /// The most rows the prompt grows to.
-    const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Pane::<InputBox>::BORDER;
+    const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Pane::<SearchBox>::BORDER;
 
     pub(super) fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.input.inner_mut().set_config(config)
+        self.search.inner_mut().set_config(config)
+    }
+
+    pub(super) fn query(&self) -> &str {
+        self.search.inner().query()
     }
 }
 
@@ -57,84 +59,62 @@ impl TextBox {
         }
         self.is_dirty = true;
         // The config was checked when it was set, and that built the keys of this target too
-        let Ok(input) = InputBox::new(&self.config, Target::Overlay(OverlayKind::Find), PROMPT)
-        else {
+        let find = |action| Action::Overlay(OverlayAction::Find(action));
+        let Ok(search) = SearchBox::new(
+            &self.config,
+            Target::Overlay(OverlayKind::Find),
+            PROMPT,
+            find(FindAction::Confirm),
+            Some(find(FindAction::Close)),
+        ) else {
             return;
         };
         self.find = Some(Box::new(FindPrompt {
-            input: Pane::new(Layout::FILL, input),
+            search: Pane::new(Layout::FILL, search),
             origin: self.selection,
             scroll: self.viewport.wrap().scroll_offset(),
-            searched: String::new(),
-            confirmed: false,
             height: 0,
         }));
         self.fit_find();
     }
 
     /// Feeds `key` to the prompt, and searches again when the query changed. The actions the
-    /// prompt doesn't own are added to `requests`, which this clears first.
+    /// prompt doesn't own are left in `requests`, which this clears first.
     pub(super) fn find_key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
         let Some(find) = self.find.as_deref_mut() else {
             return;
         };
-        find.input.inner_mut().key_press(key, requests);
-        let mut close = false;
-        requests.retain(|action| match action {
-            Action::Overlay(OverlayAction::Find(FindAction::Confirm)) => {
-                find.confirmed = true;
-                close = true;
-                false
-            }
-            Action::Overlay(OverlayAction::Find(FindAction::Close)) => {
-                close = true;
-                false
-            }
-            Action::TextBox(_)
-            | Action::Editor(_)
-            | Action::Scratch(_)
-            | Action::Overlay(
-                OverlayAction::Test(_)
-                | OverlayAction::Command(_)
-                | OverlayAction::Search(_)
-                | OverlayAction::Diagnostics(_)
-                | OverlayAction::Servers(_)
-                | OverlayAction::Trust(_),
-            ) => true,
-        });
-        let changed = find.input.inner().write_text(&mut find.searched);
+        let pressed = find.search.inner_mut().key_press(key, requests);
         let origin = find.origin;
         // Before the search, which keeps its match clear of the prompt
         self.fit_find();
-        if close {
-            self.close_find();
-        } else if changed {
-            let searched = self
-                .find
-                .as_deref_mut()
-                .map(|find| mem::take(&mut find.searched))
-                .unwrap_or_default();
-            self.find_from(&searched, origin);
-            if let Some(find) = self.find.as_deref_mut() {
-                find.searched = searched;
-            }
+        match pressed.event {
+            Some(Event::Changed) => self.find_prompted(origin),
+            Some(Event::Confirmed) => self.confirm_find(),
+            Some(Event::Cancelled) => self.close_find(),
+            None => {}
         }
     }
 
-    /// Closes the prompt. A confirmed one keeps the match selected and the query for `n` and
-    /// `p`, and any other puts the selection back.
+    /// Closes the prompt and keeps the match selected, and the query for `n` and `p`.
+    fn confirm_find(&mut self) {
+        let Some(find) = self.find.take() else {
+            return;
+        };
+        self.is_dirty = true;
+        self.set_query(find.query());
+        self.check_invariants();
+    }
+
+    /// Closes the prompt, if it is open, and puts the selection back to where it was.
     pub(crate) fn close_find(&mut self) {
         let Some(find) = self.find.take() else {
             return;
         };
         self.is_dirty = true;
-        if find.confirmed {
-            self.set_query(&find.searched);
-        } else {
-            // The view is put back too, which the search scrolled to show its matches
-            self.rebuild_at(find.scroll);
-            self.set_selection(find.origin, ColumnPolicy::Sync);
-        }
+        // The view is put back too, which the search scrolled to show its matches
+        self.rebuild_at(find.scroll);
+        self.set_selection(find.origin, ColumnPolicy::Sync);
         self.check_invariants();
     }
 
@@ -199,7 +179,7 @@ impl TextBox {
     fn fit_find(&mut self) {
         let area = self.rect.area;
         if let Some(find) = self.find.as_deref_mut() {
-            find.height = find.input.rows(area.cols, FindPrompt::MAX_HEIGHT);
+            find.height = find.search.rows(area.cols, FindPrompt::MAX_HEIGHT);
         }
     }
 
@@ -211,15 +191,15 @@ impl TextBox {
             return;
         };
         if let Some(find) = self.find.as_deref_mut() {
-            canvas.child(&mut find.input, rect);
+            canvas.child(&mut find.search, rect);
         }
     }
 }
 
 impl FindPrompt {
-    /// Checks the rules of the prompt's text box. Debug builds only.
+    /// Checks the rules of the prompt's search box. Debug builds only.
     pub(super) fn check_invariants(&self) {
-        self.input.inner().check_invariants();
+        self.search.inner().check_invariants();
     }
 }
 

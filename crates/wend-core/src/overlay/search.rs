@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use crop::Rope;
 use wend_ui::Handled;
 
 use super::{Overlay, Result};
@@ -15,7 +14,11 @@ use crate::{
     },
     layout::{Canvas, Element, Fit, Layout, Pane, Size, divider},
     output::Output,
-    text_box::{TextBox, input_box::InputBox},
+    text_box::{
+        TextBox,
+        input_box::InputBox,
+        search_box::{Event, SearchBox},
+    },
 };
 
 #[cfg(test)]
@@ -53,10 +56,8 @@ enum Answer {
 pub(crate) struct SearchOverlay {
     /// What the search looks for.
     kind: SearchKind,
-    query: InputBox,
+    query: SearchBox,
     results: TextBox,
-    /// The query the newest search was asked for, to see when the text changed.
-    asked: Rope,
     /// The number of the newest search, which the answer to it carries.
     latest: u64,
     /// Whether `results` holds the answer to `latest` or a pick is waiting on it.
@@ -69,7 +70,8 @@ impl SearchOverlay {
     /// Builds a search that is closed, with an empty query. `open` is what asks for results.
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let target = Target::Overlay(OverlayKind::Search);
-        let query = InputBox::new(config, target, PROMPT)?;
+        // Nothing cancels it: it is closed around, by the escape neither box has a use for
+        let query = SearchBox::new(config, target, PROMPT, pick_action(), None)?;
         let mut results = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
         results.set_read_only(true);
         results.set_searchable(true);
@@ -78,7 +80,6 @@ impl SearchOverlay {
             kind: SearchKind::Files,
             query,
             results,
-            asked: Rope::new(),
             latest: 0,
             answer: Answer::Waiting,
             ask: None,
@@ -107,7 +108,6 @@ impl SearchOverlay {
         self.query.clear();
         drop(self.results.open_buffer(Buffer::new()));
         self.latest += 1;
-        self.asked = Rope::new();
         self.answer = Answer::Waiting;
     }
 
@@ -115,11 +115,10 @@ impl SearchOverlay {
     fn ask(&mut self) {
         self.latest += 1;
         self.answer = Answer::Waiting;
-        self.asked = self.query.text_box().buffer().rope().clone();
         self.ask = Some(Output::Search {
             id: self.latest,
             kind: self.kind,
-            query: self.asked.to_string().into(),
+            query: self.query.query().into(),
         });
     }
 
@@ -176,6 +175,10 @@ impl SearchOverlay {
     }
 }
 
+fn pick_action() -> Action {
+    Action::Overlay(OverlayAction::Search(SearchAction::Pick))
+}
+
 /// The action for a line of a text search, `path:line:text`: the file opened at the line. A line
 /// that isn't in that form is taken as a path.
 fn text_result(line: &str) -> EditorAction {
@@ -196,23 +199,27 @@ impl Overlay for SearchOverlay {
     /// Feeds `key` to the box that has the focus and runs what it asked for: picking is dealt
     /// with here, and the editor's requests are left in `requests`, which this clears first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
-        let mut handled = if self.query.has_focus() {
-            self.query.key_press(key, requests)
+        let (event, mut handled) = if self.query.has_focus() {
+            let pressed = self.query.key_press(key, requests);
+            (pressed.event, pressed.handled)
         } else {
-            self.results.key_press(key, requests)
+            let handled = self.results.key_press(key, requests);
+            // The results answer to the same keys as the query, so they can pick too
+            let pick = pick_action();
+            let picked = requests.contains(&pick).then_some(Event::Confirmed);
+            requests.retain(|action| *action != pick);
+            (picked, handled)
         };
         // `i` in the results moves the focus to the query, and the results are never typed in
         if self.results.mode() == Mode::Insert {
             self.results.set_mode(Mode::Normal);
             self.query.set_mode(Mode::Insert);
         }
-        let pick = Action::Overlay(OverlayAction::Search(SearchAction::Pick));
-        if requests.contains(&pick) {
-            requests.retain(|action| *action != pick);
-            handled = self.pick(requests);
-        }
-        if self.query.text_box().buffer().rope() != &self.asked {
-            self.ask();
+        match event {
+            Some(Event::Changed) => self.ask(),
+            Some(Event::Confirmed) => handled = self.pick(requests),
+            // It has no action that cancels it
+            Some(Event::Cancelled) | None => {}
         }
         self.check_invariants();
         Ok(handled)
@@ -257,7 +264,7 @@ impl Overlay for SearchOverlay {
 const RESULT_ROWS: u16 = 10;
 
 /// The tallest the search gets: its query, the line under it, the results and the border.
-const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 1 + RESULT_ROWS + 2 * Pane::<InputBox>::BORDER;
+const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 1 + RESULT_ROWS + 2 * Pane::<SearchBox>::BORDER;
 
 impl SearchOverlay {
     /// The rows of the query, and of the results under their line, which are none when there

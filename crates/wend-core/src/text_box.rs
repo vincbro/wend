@@ -22,6 +22,7 @@ mod edit;
 mod error;
 mod find;
 pub(crate) mod hover_box;
+pub(crate) mod search_box;
 mod units;
 pub use error::{Error, Result};
 use find::FindPrompt;
