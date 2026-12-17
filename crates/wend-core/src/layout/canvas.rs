@@ -74,6 +74,20 @@ impl<'frame> Canvas<'frame> {
         left_over
     }
 
+    /// The same canvas cut down to what of it is inside `to`, for an element that is laid out
+    /// larger than what there is to see of it yet.
+    pub(crate) fn clipped(&mut self, to: Rect) -> Canvas<'_> {
+        Canvas {
+            frame: &mut *self.frame,
+            theme: self.theme,
+            clip: self.clip.intersection(to),
+            layer: self.layer,
+            border: self.border,
+            last_look: self.last_look,
+            last_style: self.last_style,
+        }
+    }
+
     /// The same canvas let `cols` further to the right, for what an element may draw past the
     /// room it was given when its owner has that room to spare.
     pub(crate) fn widen(&mut self, cols: u16) -> Canvas<'_> {

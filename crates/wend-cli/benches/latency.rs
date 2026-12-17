@@ -330,6 +330,7 @@ impl Session {
                 | Output::Document { .. }
                 | Output::Read { .. }
                 | Output::Search { .. }
+                | Output::Preview { .. }
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }
                 | Output::Trust { .. }

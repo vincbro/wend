@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     iter,
+    num::NonZeroUsize,
     path::Path,
     sync::Arc,
 };
@@ -17,6 +18,7 @@ use crate::{
     output::Output,
     scratch::Scratch,
     syntax::{Grammar, LanguageTag, Loader, OverlaySource},
+    text_box::TextBox,
 };
 
 mod document;
@@ -421,6 +423,36 @@ impl Workspace {
         };
         self.apply_settings(scratch);
         asked
+    }
+
+    /// Gives `text_box`, which shows a file outside the scratch, the highlights and the tab width
+    /// of `language`, and `tab_width` while the language has none. When the frontend was never
+    /// asked about the language, returns it to be asked about, once. A text that fails to parse
+    /// goes back to plain text.
+    pub(super) fn dress(
+        &mut self,
+        text_box: &mut TextBox,
+        language: Option<LanguageTag>,
+        tab_width: NonZeroUsize,
+    ) -> Result<Option<LanguageTag>> {
+        text_box.set_language(language.clone());
+        let settings = language.as_ref().and_then(|tag| self.settings.get(tag));
+        let of_language = settings.and_then(|settings| settings.tab_width);
+        text_box.set_tab_width(of_language.unwrap_or(tab_width));
+        let Some(tag) = language else {
+            return Ok(None);
+        };
+        if !self.settings.contains_key(&tag) {
+            return Ok(self.requested_languages.insert(tag.clone()).then_some(tag));
+        }
+        let Some(grammar) = self.loader.grammar(&tag) else {
+            return Ok(None);
+        };
+        text_box.attach(grammar);
+        text_box
+            .reparse(&mut self.loader)
+            .inspect_err(|_| text_box.set_language(None))?;
+        Ok(None)
     }
 
     /// Records what the frontend said of the language `tag`, gives the grammar to every buffer

@@ -104,6 +104,8 @@ pub struct TextBox {
     searching: Searching,
 
     mode: Mode,
+    /// The line a frozen box draws as the current one, since it shows no cursor to have one.
+    marked_line: Option<usize>,
     /// Whether anything that is drawn may have changed since it was.
     is_dirty: bool,
     /// The keys of who the box is for and the combo being typed, so each text box answers to
@@ -136,6 +138,7 @@ impl TextBox {
             searching: Searching::default(),
 
             mode: Mode::Normal,
+            marked_line: None,
             is_dirty: true,
             keymap: Keymap::new(&config.keys, target)?,
         };
@@ -164,6 +167,13 @@ impl TextBox {
         self.limits.set_frozen(is_frozen);
         self.is_dirty = true;
         self.check_invariants();
+    }
+
+    /// Makes the box draw `line`, counted from 0, as the current one while it is frozen, for an
+    /// owner that points at a line of it.
+    pub(crate) fn set_marked_line(&mut self, line: Option<usize>) {
+        self.is_dirty |= self.marked_line != line;
+        self.marked_line = line;
     }
 
     /// Says the box is sized by its text, see `Element::rows`, so it stays at the top while all

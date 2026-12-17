@@ -47,6 +47,15 @@ pub struct OverlayFiles {
     pub on: Box<[Box<str>]>,
 }
 
+/// What the frontend found when it was asked for a file to preview.
+#[derive(Debug, Clone)]
+pub enum PreviewFile {
+    /// The file at `path` holds `text`, or starts with it for a file too long to preview whole.
+    Text { path: FilePath, text: Box<str> },
+    /// The file can't be previewed, for `reason`.
+    Unavailable { reason: Box<str> },
+}
+
 /// What a running command did.
 #[derive(Debug, Clone)]
 pub enum ShellEvent {
@@ -135,6 +144,11 @@ pub enum Input {
     SearchResults {
         id: u64,
         text: Box<str>,
+    },
+    /// What the frontend found for the preview `id`, from `Output::Preview`.
+    Preview {
+        id: u64,
+        file: PreviewFile,
     },
     /// What happened to command `id`, from `Output::Shell`.
     Shell {

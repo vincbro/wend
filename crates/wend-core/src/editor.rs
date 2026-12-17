@@ -5,7 +5,7 @@ use crate::{
     config::Config,
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
-    input::{Failure, Input, Message, Mode, ShellEvent, action::Action},
+    input::{Failure, Input, Message, Mode, PreviewFile, ShellEvent, action::Action},
     layout::{Canvas, Element},
     output::Output,
     overlay::Overlays,
@@ -24,6 +24,7 @@ pub use crate::overlay::MessageKind;
 mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod error;
+mod preview;
 mod problems;
 mod route;
 mod server_logs;
@@ -144,7 +145,7 @@ impl Editor {
         self.sync_documents();
         self.draw_if_stale();
         // Last, since drawing can fail and so tell something
-        if let Some(wake) = self.overlays.notifications_mut().take_wake() {
+        if let Some(wake) = self.overlays.take_wake() {
             self.outputs.push(Output::Wake(wake));
         }
     }
@@ -163,6 +164,7 @@ impl Editor {
         if let Err(error) = self.try_apply(input) {
             self.fail(&error);
         }
+        self.ask_for_preview();
         self.is_stale |= changed;
     }
 
@@ -331,6 +333,7 @@ impl Editor {
                 {
                     self.fail(&error);
                 }
+                self.highlight_preview()?;
             }
             Input::Grammar { tag, grammar } => {
                 if let Err(error) = self.workspace.load_grammar(tag, grammar) {
@@ -346,8 +349,9 @@ impl Editor {
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Theme(theme) => self.theme = *theme,
             Input::Message(Message::Failed(failure)) => self.fail(&Error::Frontend(failure)),
-            Input::Tick(now) => self.overlays.notifications_mut().tick(now),
+            Input::Tick(now) => self.overlays.tick(now),
             Input::SearchResults { id, text } => self.search_results(id, &text),
+            Input::Preview { id, file } => self.take_preview(id, file)?,
             Input::Shell { id, event } => match event {
                 ShellEvent::Output(text) => {
                     self.outputs.extend(self.overlays.shell_print(id, &text));
@@ -557,6 +561,8 @@ impl Editor {
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
         self.config.clone_from(config);
+        // The config has one tab width, and the file in the preview may have its language's
+        self.highlight_preview()?;
         // What is shown of them is the config's to say, so they are marked again
         self.marked = None;
         // The border is read at the draw, so no element knows it changed

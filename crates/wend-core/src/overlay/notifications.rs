@@ -80,7 +80,7 @@ fn room(cols: u16) -> usize {
 /// takes no keys, so every key it is given goes on to what is under it. What was said is in the
 /// history, and the boxes that slide in and out with it are `Slots`.
 ///
-/// It knows the time only from `tick`, and says when it next has to be told with `take_wake`.
+/// It knows the time only from `tick`, and says when it next has to be told with `next_wake`.
 ///
 /// After every public call it holds no more messages than the config says. `check_invariants`
 /// checks it.
@@ -94,8 +94,6 @@ pub(crate) struct Notifications {
     config: Messages,
     /// The time since the editor started, as last told.
     now: Duration,
-    /// The time `take_wake` last asked for that hasn't come yet.
-    asked: Option<Duration>,
     is_dirty: bool,
 }
 
@@ -107,7 +105,6 @@ impl Notifications {
             told: 0,
             config,
             now: Duration::ZERO,
-            asked: None,
             is_dirty: false,
         }
     }
@@ -165,19 +162,13 @@ impl Notifications {
         }
         self.now = now;
         self.slots.step(now);
-        self.asked = self.asked.filter(|&asked| asked > now);
         self.check_invariants();
     }
 
-    /// The time it next has to be told of with `tick`, when that isn't what it already asked
-    /// for. None while nothing on screen is waiting for time.
-    pub(crate) fn take_wake(&mut self) -> Option<Duration> {
-        let next = self.slots.next_wake();
-        if next == self.asked {
-            return None;
-        }
-        self.asked = next;
-        next
+    /// The time it next has to be told of with `tick`. None while nothing on screen is waiting
+    /// for time.
+    pub(crate) fn next_wake(&self) -> Option<Duration> {
+        self.slots.next_wake()
     }
 
     /// The newest message that is on screen.
@@ -383,18 +374,17 @@ mod tests {
         notifications.push(MessageKind::Error, "e");
         notifications.push(MessageKind::Info, "i");
         notifications.tick(seconds(1));
-        assert_eq!(notifications.take_wake(), Some(seconds(3)));
-        assert_eq!(notifications.take_wake(), None, "asked for already");
+        assert_eq!(notifications.next_wake(), Some(seconds(3)));
 
         notifications.tick(seconds(3));
         notifications.tick(seconds(4));
 
         assert_eq!(notifications.newest(), Some((MessageKind::Error, "e")));
-        assert_eq!(notifications.take_wake(), Some(seconds(8)));
+        assert_eq!(notifications.next_wake(), Some(seconds(8)));
         notifications.tick(seconds(8));
         notifications.tick(seconds(9));
         assert_eq!(notifications.newest(), None);
-        assert_eq!(notifications.take_wake(), None, "nothing is waiting");
+        assert_eq!(notifications.next_wake(), None, "nothing is waiting");
         assert_eq!(notifications.history().count(), 2);
     }
 

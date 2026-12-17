@@ -11,7 +11,7 @@ use wend_core::{
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
     input::{
-        Failure, GrammarFiles, Input, Message, Mode, OverlayFiles, ShellEvent,
+        Failure, GrammarFiles, Input, Message, Mode, OverlayFiles, PreviewFile, ShellEvent,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -1520,11 +1520,522 @@ mod search {
         editor
     }
 
+    /// What the screen shows once the search has grown or shrunk to what was found.
+    fn settled(editor: &mut Editor) -> Frame {
+        frame_at(editor, Duration::from_secs(1))
+    }
+
+    #[test]
+    fn the_search_grows_to_what_was_found_over_time() {
+        let mut editor = editor("abc", 100, 20);
+        keys(&mut editor, " f");
+        let at_once = last_frame(answer(&mut editor, 1, ""));
+        assert!(!text(&at_once).contains("src/main.rs"), "not at once");
+
+        let shown = settled(&mut editor);
+
+        assert!(text(&shown).contains("README.md"));
+    }
+
+    #[test]
+    fn the_search_closes_over_the_results_there_were() {
+        let mut editor = opened();
+        settled(&mut editor);
+        let outputs = keys(&mut editor, "z");
+        let (id, query) = asked(&outputs).pop().unwrap();
+
+        let at_once = last_frame(answer(&mut editor, id, &query));
+        assert!(text(&at_once).contains("src/main.rs"), "still there");
+
+        let closed = frame_at(&mut editor, Duration::from_secs(2));
+        assert!(!text(&closed).contains("src/main.rs"));
+    }
+
+    #[test]
+    fn enter_opens_nothing_while_the_search_closes_over_old_results() {
+        let mut editor = opened();
+        settled(&mut editor);
+        let outputs = keys(&mut editor, "z");
+        let (id, query) = asked(&outputs).pop().unwrap();
+        answer(&mut editor, id, &query);
+
+        let outputs = keys(&mut editor, "\n");
+
+        assert_eq!(read(&outputs), Vec::<String>::new());
+    }
+
+    /// The files `outputs` asked to preview, as the number asked with and the path.
+    fn previews(outputs: &[Output]) -> Vec<(u64, String)> {
+        outputs
+            .iter()
+            .filter_map(|output| match output {
+                Output::Preview { id, path } => Some((*id, path.display().to_string())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn read_as(editor: &mut Editor, id: u64, name: &str, text: &str) -> Vec<Output> {
+        let file = PreviewFile::Text {
+            path: file_path(name),
+            text: text.into(),
+        };
+        exchange(editor, Input::Preview { id, file })
+    }
+
+    /// A search of `kind` on a screen with room for a preview, with `found` as its results, and
+    /// the number the preview of the first result was asked for with.
+    fn with_results(kind: SearchKind, found: &str) -> (Editor, u64) {
+        let mut editor = editor("abc", 160, 30);
+        let open = Action::Editor(EditorAction::OpenSearch(kind));
+        exchange(&mut editor, Input::Action(open));
+        let outputs = exchange(
+            &mut editor,
+            Input::SearchResults {
+                id: 1,
+                text: found.into(),
+            },
+        );
+        let id = previews(&outputs).pop().expect("a preview is asked for").0;
+        settled(&mut editor);
+        (editor, id)
+    }
+
+    #[test]
+    fn the_first_result_is_asked_for_as_a_preview() {
+        let mut editor = editor("abc", 160, 30);
+        keys(&mut editor, " f");
+
+        let outputs = answer(&mut editor, 1, "");
+
+        assert_eq!(previews(&outputs), [(2, "/src/main.rs".to_owned())]);
+    }
+
+    #[test]
+    fn moving_down_the_results_asks_for_the_next_file() {
+        let (mut editor, _) = with_results(SearchKind::Files, "one.txt\ntwo.txt");
+
+        let outputs = keys(&mut editor, "\u{1b}j");
+
+        let paths: Vec<_> = previews(&outputs)
+            .into_iter()
+            .map(|asked| asked.1)
+            .collect();
+        assert_eq!(paths, ["/two.txt"]);
+    }
+
+    #[test]
+    fn another_line_of_the_same_file_is_not_asked_for_again() {
+        let (mut editor, _) = with_results(SearchKind::Text, "one.txt:1:a\none.txt:2:b");
+
+        let outputs = keys(&mut editor, "\u{1b}j");
+
+        assert_eq!(previews(&outputs), []);
+    }
+
+    #[test]
+    fn a_preview_slides_in_beside_the_search() {
+        let (mut editor, id) = with_results(SearchKind::Files, "one.txt");
+
+        let at_once = last_frame(read_as(&mut editor, id, "one.txt", "inside the file"));
+        assert!(!text(&at_once).contains("inside the file"), "not at once");
+
+        let shown = frame_at(&mut editor, Duration::from_secs(2));
+
+        assert!(text(&shown).contains("inside the file"));
+    }
+
+    #[test]
+    fn a_preview_slides_out_when_nothing_is_found() {
+        let (mut editor, id) = with_results(SearchKind::Files, "one.txt");
+        read_as(&mut editor, id, "one.txt", "inside the file");
+        frame_at(&mut editor, Duration::from_secs(2));
+        let outputs = keys(&mut editor, "z");
+        let (search, query) = asked(&outputs).pop().unwrap();
+
+        let at_once = last_frame(answer(&mut editor, search, &query));
+        assert!(text(&at_once).contains("inside the file"), "still there");
+
+        let gone = frame_at(&mut editor, Duration::from_secs(3));
+        assert!(!text(&gone).contains("inside the file"));
+    }
+
+    #[test]
+    fn a_narrow_screen_shows_no_preview() {
+        let mut editor = editor("abc", 100, 20);
+        keys(&mut editor, " f");
+        let outputs = answer(&mut editor, 1, "");
+        let id = previews(&outputs).pop().unwrap().0;
+
+        read_as(&mut editor, id, "src/main.rs", "inside the file");
+
+        let shown = frame_at(&mut editor, Duration::from_secs(2));
+        assert!(!text(&shown).contains("inside the file"));
+    }
+
+    #[test]
+    fn an_answer_to_a_preview_that_was_replaced_is_dropped() {
+        let (mut editor, first) = with_results(SearchKind::Files, "one.txt\ntwo.txt");
+        let outputs = keys(&mut editor, "\u{1b}j");
+        let second = previews(&outputs).pop().unwrap().0;
+        read_as(&mut editor, second, "two.txt", "the second");
+
+        read_as(&mut editor, first, "one.txt", "the first");
+
+        let shown = text(&frame_at(&mut editor, Duration::from_secs(2)));
+        assert!(shown.contains("the second") && !shown.contains("the first"));
+    }
+
+    #[test]
+    fn a_text_result_is_previewed_at_its_line() {
+        let (mut editor, id) = with_results(SearchKind::Text, "long.txt:150:row 150");
+        let lines: Vec<String> = (1..=300).map(|line| format!("row {line}.")).collect();
+        let long = lines.join("\n");
+
+        read_as(&mut editor, id, "long.txt", &long);
+
+        let shown = text(&frame_at(&mut editor, Duration::from_secs(2)));
+        assert!(shown.contains("row 150."), "the line of the result");
+        assert!(!shown.contains("row 1."), "and so not the start");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_previewed_says_why() {
+        let (mut editor, id) = with_results(SearchKind::Files, "a.bin");
+        let file = PreviewFile::Unavailable {
+            reason: "not a text file".into(),
+        };
+
+        exchange(&mut editor, Input::Preview { id, file });
+
+        let shown = text(&frame_at(&mut editor, Duration::from_secs(2)));
+        assert!(shown.contains("not a text file"));
+    }
+
+    #[test]
+    fn an_open_file_is_previewed_with_its_unsaved_edits() {
+        let mut editor = editor("on disk", 160, 30);
+        keys(&mut editor, "iunsaved \u{1b} f");
+        let outputs = exchange(
+            &mut editor,
+            Input::SearchResults {
+                id: 1,
+                text: "a.txt".into(),
+            },
+        );
+        let id = previews(&outputs).pop().unwrap().0;
+        settled(&mut editor);
+
+        read_as(&mut editor, id, "a.txt", "stale text");
+
+        let shown = text(&frame_at(&mut editor, Duration::from_secs(2)));
+        assert!(
+            shown.contains("unsaved on disk"),
+            "the text as it is edited"
+        );
+        assert!(!shown.contains("stale text"), "not what the disk has");
+    }
+
+    #[test]
+    fn a_preview_asks_for_the_language_of_its_file() {
+        let (mut editor, id) = with_results(SearchKind::Files, "main.rs");
+
+        let outputs = read_as(&mut editor, id, "main.rs", "fn main() {}");
+
+        assert!(outputs.iter().any(|output| matches!(
+            output,
+            Output::Language { tag, .. } if tag.as_str() == "rust"
+        )));
+    }
+
+    #[test]
+    fn a_preview_that_is_never_drawn_leaves_the_editor_idle() {
+        let mut editor = editor("abc", 100, 20);
+        let open = Action::Editor(EditorAction::OpenSearch(SearchKind::Text));
+        exchange(&mut editor, Input::Action(open));
+        let found = Input::SearchResults {
+            id: 1,
+            text: "a.txt:1:x".into(),
+        };
+        let id = previews(&exchange(&mut editor, found)).pop().unwrap().0;
+        read_as(&mut editor, id, "a.txt", "x");
+        for seconds in 2..5 {
+            exchange(&mut editor, Input::Tick(Duration::from_secs(seconds)));
+        }
+
+        let outputs = exchange(&mut editor, Input::Tick(Duration::from_secs(5)));
+
+        assert!(
+            !outputs
+                .iter()
+                .any(|output| matches!(output, Output::Frame(_))),
+            "nothing on screen changed, so nothing is drawn"
+        );
+    }
+
+    #[test]
+    fn a_preview_is_highlighted_once_the_grammar_of_its_file_arrives() {
+        let (mut editor, id) = with_results(SearchKind::Files, "main.rs");
+        read_as(&mut editor, id, "main.rs", "fn main() {}");
+        let keyword = |frame: &Frame| {
+            let cells = (0..frame.area().rows).flat_map(|row| frame.row(row).windows(7));
+            let mut found = cells.filter(|cells| {
+                let text: String = cells.iter().map(|c| c.grapheme.as_str_sanitize()).collect();
+                text == "fn main"
+            });
+            probe::content(&found.next().expect("the text is shown")[0])
+        };
+        let plain = frame_at(&mut editor, Duration::from_secs(2));
+        assert_eq!(keyword(&plain), Content::Plain, "no grammar yet");
+
+        let (wasm, highlights) =
+            grammar::rust_grammar().expect("the grammar of the tests is built");
+        let language = Input::Language {
+            tag: LanguageTag::new("rust"),
+            grammar: Some(GrammarFiles {
+                wasm: wasm.into(),
+                highlights: highlights.into(),
+                injections: Box::default(),
+                overlays: Box::default(),
+            }),
+            settings: LanguageSettings::default(),
+        };
+        let colored = last_frame(exchange(&mut editor, language));
+
+        assert_eq!(keyword(&colored), Content::Text(Highlight::Keyword));
+    }
+
+    fn tab(editor: &mut Editor) -> Vec<Output> {
+        exchange(editor, Input::Key(Key::new(KeyCode::Tab)))
+    }
+
+    /// Lines that say which file they are of and which line they are.
+    fn numbered(name: &str) -> String {
+        let lines: Vec<String> = (1..=300).map(|line| format!("{name} {line}.")).collect();
+        lines.join("\n")
+    }
+
+    /// A search with two files found and the first, which is long, in the preview.
+    fn with_a_preview() -> Editor {
+        let (mut editor, id) = with_results(SearchKind::Files, "one.txt\ntwo.txt");
+        read_as(&mut editor, id, "one.txt", &numbered("one"));
+        frame_at(&mut editor, Duration::from_secs(2));
+        editor
+    }
+
+    #[test]
+    fn the_search_and_the_preview_are_as_tall_as_each_other_at_most() {
+        let found: Vec<String> = (0..100).map(|file| format!("{file}.txt")).collect();
+        let (mut editor, id) = with_results(SearchKind::Files, &found.join("\n"));
+        read_as(&mut editor, id, "0.txt", "inside");
+
+        let shown = text(&frame_at(&mut editor, Duration::from_secs(3)));
+
+        let rows: Vec<&str> = shown.lines().collect();
+        let tops: Vec<_> = (0..rows.len())
+            .filter(|&row| rows[row].matches('╭').count() == 2)
+            .collect();
+        let bottoms: Vec<_> = (0..rows.len())
+            .filter(|&row| rows[row].matches('╰').count() == 2)
+            .collect();
+        assert_eq!(tops.len(), 1, "the two begin on the same row");
+        assert_eq!(bottoms.len(), 1, "and end on the same row");
+        assert_eq!(bottoms[0] + 1 - tops[0], 31 * 80 / 100, "80% of the screen");
+    }
+
+    #[test]
+    fn tab_moves_to_the_preview_and_enter_opens_it_where_the_cursor_is() {
+        let mut editor = with_a_preview();
+
+        tab(&mut editor);
+        let outputs = keys(&mut editor, "jjj\n");
+
+        assert!(
+            outputs.iter().any(|output| matches!(
+                output,
+                Output::Read { path, line: Some(4) } if &**path == Path::new("/one.txt")
+            )),
+            "the keys moved in the file, and its fourth line was picked"
+        );
+    }
+
+    #[test]
+    fn tab_again_gives_the_keys_back_to_the_query() {
+        let mut editor = with_a_preview();
+
+        tab(&mut editor);
+        tab(&mut editor);
+        let outputs = keys(&mut editor, "o");
+
+        let queries: Vec<_> = asked(&outputs).into_iter().map(|asked| asked.1).collect();
+        assert_eq!(queries, ["o"]);
+    }
+
+    #[test]
+    fn tab_again_gives_the_keys_back_to_the_results() {
+        let mut editor = with_a_preview();
+        keys(&mut editor, "\u{1b}");
+
+        tab(&mut editor);
+        tab(&mut editor);
+        let outputs = keys(&mut editor, "j");
+
+        let paths: Vec<_> = previews(&outputs)
+            .into_iter()
+            .map(|asked| asked.1)
+            .collect();
+        assert_eq!(paths, ["/two.txt"], "j moved in the results");
+    }
+
+    #[test]
+    fn escape_in_the_preview_goes_back_and_leaves_the_search_open() {
+        let mut editor = with_a_preview();
+        keys(&mut editor, "\u{1b}");
+
+        tab(&mut editor);
+        let outputs = keys(&mut editor, "\u{1b}j");
+
+        let paths: Vec<_> = previews(&outputs)
+            .into_iter()
+            .map(|asked| asked.1)
+            .collect();
+        assert_eq!(
+            paths,
+            ["/two.txt"],
+            "the search is open, with the keys in the results"
+        );
+    }
+
+    #[test]
+    fn i_in_the_preview_goes_to_the_query() {
+        let mut editor = with_a_preview();
+
+        tab(&mut editor);
+        let outputs = keys(&mut editor, "io");
+
+        let queries: Vec<_> = asked(&outputs).into_iter().map(|asked| asked.1).collect();
+        assert_eq!(queries, ["o"]);
+    }
+
+    #[test]
+    fn tab_does_nothing_without_a_preview() {
+        let mut editor = opened();
+
+        tab(&mut editor);
+        let outputs = keys(&mut editor, "o");
+
+        let queries: Vec<_> = asked(&outputs).into_iter().map(|asked| asked.1).collect();
+        assert_eq!(queries, ["o"], "the query kept the keys");
+    }
+
+    #[test]
+    fn a_preview_there_is_no_longer_room_for_gives_the_keys_back() {
+        let mut editor = with_a_preview();
+
+        tab(&mut editor);
+        exchange(&mut editor, Input::Resize(Area::new(100, 31)));
+        let outputs = keys(&mut editor, "o");
+
+        let queries: Vec<_> = asked(&outputs).into_iter().map(|asked| asked.1).collect();
+        assert_eq!(queries, ["o"]);
+    }
+
+    #[test]
+    fn a_preview_keeps_its_scroll_until_the_file_changes() {
+        let mut editor = with_a_preview();
+        keys(&mut editor, "\u{1b}");
+        tab(&mut editor);
+        keys(&mut editor, &"j".repeat(150));
+
+        let same = text(&last_frame(tab(&mut editor)));
+        assert!(same.contains("one 150."), "leaving it keeps the place");
+
+        let outputs = keys(&mut editor, "j");
+        let id = previews(&outputs).pop().unwrap().0;
+        let shown = read_as(&mut editor, id, "two.txt", &numbered("two"));
+
+        let other = text(&last_frame(shown));
+        assert!(other.contains("two 1."), "another file starts at the top");
+    }
+
+    #[test]
+    fn a_preview_has_the_tab_width_of_its_language() {
+        let (mut editor, id) = with_results(SearchKind::Files, "main.rs");
+        read_as(&mut editor, id, "main.rs", "a\n\tb");
+        let language = Input::Language {
+            tag: LanguageTag::new("rust"),
+            grammar: None,
+            settings: LanguageSettings {
+                tab_width: NonZeroUsize::new(9),
+                ..LanguageSettings::default()
+            },
+        };
+        exchange(&mut editor, language);
+
+        let shown = text(&frame_at(&mut editor, Duration::from_secs(2)));
+
+        assert!(shown.contains("│a "), "the first line is at the left edge");
+        assert!(shown.contains("│         b "), "the tab is nine columns");
+    }
+
+    #[test]
+    fn a_preview_keeps_the_tab_width_of_its_language_through_a_config_reload() {
+        let (mut editor, id) = with_results(SearchKind::Files, "main.rs");
+        read_as(&mut editor, id, "main.rs", "a\n\tb");
+        let language = Input::Language {
+            tag: LanguageTag::new("rust"),
+            grammar: None,
+            settings: LanguageSettings {
+                tab_width: NonZeroUsize::new(9),
+                ..LanguageSettings::default()
+            },
+        };
+        exchange(&mut editor, language);
+        frame_at(&mut editor, Duration::from_secs(2));
+
+        let reload = Input::Config(Config::default().into());
+        let shown = text(&last_frame(exchange(&mut editor, reload)));
+
+        assert!(
+            shown.contains("│         b "),
+            "the tab is still nine columns"
+        );
+    }
+
+    #[test]
+    fn a_file_that_arrives_closes_the_search_typed_in_the_one_before() {
+        let mut editor = with_a_preview();
+        keys(&mut editor, "\u{1b}");
+        let outputs = keys(&mut editor, "j");
+        let id = previews(&outputs).pop().unwrap().0;
+        tab(&mut editor);
+        let typing = text(&last_frame(keys(&mut editor, "/")));
+        assert!(
+            typing.contains("│/ "),
+            "the prompt is open over the first file"
+        );
+
+        let shown = text(&last_frame(read_as(&mut editor, id, "two.txt", "short")));
+
+        assert!(shown.contains("│short "), "the other file is shown");
+        assert!(!shown.contains("│/ "), "without the prompt");
+    }
+
+    #[test]
+    fn a_short_screen_still_has_room_for_the_results() {
+        let (mut editor, _) = with_results(SearchKind::Files, "aaa.txt\nbbb.txt\nccc.txt");
+
+        let resized = exchange(&mut editor, Input::Resize(Area::new(100, 8)));
+
+        let shown = text(&last_frame(resized));
+        assert!(shown.contains("ccc.txt"), "all three fit in eight rows");
+    }
+
     #[test]
     fn the_results_are_shown_under_the_query() {
         let mut editor = opened();
 
-        let frame = last_frame(answer(&mut editor, 1, ""));
+        let frame = settled(&mut editor);
 
         let shown = text(&frame);
         assert!(shown.contains("src/main.rs"), "the first result");
@@ -2164,21 +2675,25 @@ mod growable {
             &mut editor,
             Input::Action(Action::Editor(EditorAction::OpenSearch(SearchKind::Files))),
         ));
+        let mut seconds = 0;
         let mut found = |lines: usize| {
             let text = "a.txt\n".repeat(lines);
-            float(&last_frame(exchange(
+            exchange(
                 &mut editor,
                 Input::SearchResults {
                     id: 1,
                     text: text.into(),
                 },
-            )))
+            );
+            // By then it has grown or shrunk to them
+            seconds += 1;
+            float(&frame_at(&mut editor, Duration::from_secs(seconds)))
         };
         let top = float(&empty).0;
 
         assert_eq!(float(&empty), (top, 3), "only the query");
         assert_eq!(found(2), (top, 6), "the line and two results");
-        assert_eq!(found(40), (top, 14), "at most ten results");
+        assert_eq!(found(100), (top, 32), "at most 80% of the screen");
         assert_eq!(found(0), (top, 3));
     }
 

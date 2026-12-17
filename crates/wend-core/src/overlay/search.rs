@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
 use wend_ui::Handled;
 
@@ -6,23 +6,26 @@ use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
+    frame::{Area, Content, Rect},
     input::{
         Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
-        key::Key,
+        key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, Fit, Layout, Pane, Size, divider},
+    layout::{Canvas, Element, Fit, Layout, divider, draw_outline},
     output::Output,
     text_box::{
         TextBox,
-        input_box::InputBox,
         search_box::{Event, SearchBox},
     },
 };
 
 #[cfg(test)]
 mod fuzz;
+mod preview;
+use preview::{Named, Preview};
+mod window;
+use window::{Parts, Window};
 
 /// What stands before the query.
 const PROMPT: &str = "> ";
@@ -38,6 +41,17 @@ enum Answer {
     Ready,
 }
 
+/// Who the keys go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Focus {
+    /// The query while it is in insert mode, and the results otherwise.
+    Search,
+    Preview {
+        /// Whether the query had the keys before, which then get them back.
+        was_typing: bool,
+    },
+}
+
 /// An input box to type a query in, with a read-only box of what the frontend found for it under
 /// it, over the middle of the editor.
 ///
@@ -45,19 +59,27 @@ enum Answer {
 /// `Output::Search` and shows what `results` is given, as long as it answers the newest query.
 /// Picking closes the search and opens the file on the line the results' cursor is on.
 ///
-/// Focus has no state of its own: the query has it while it is in insert mode and the results
-/// have it otherwise. So `i` in the results and `Esc` in the query are what move between them.
+/// Between the query and the results the focus has no state of its own: the query has it while it
+/// is in insert mode and the results have it otherwise. So `i` in the results and `Esc` in the
+/// query are what move between them. `switch_focus` moves to the preview and back.
 ///
-/// Both boxes answer to `[keys.search.<mode>]`.
+/// Every box answers to `[keys.search.<mode>]`.
 ///
 /// After every public call the results are read-only and not in insert mode, since the focus goes
-/// to the query when they are. `check_invariants` checks them.
+/// to the query when they are, and the query is not in insert mode while the preview has the keys.
+/// `check_invariants` checks them.
 #[derive(Debug)]
 pub(crate) struct SearchOverlay {
     /// What the search looks for.
     kind: SearchKind,
     query: SearchBox,
     results: TextBox,
+    /// The results there were before a search found nothing, which are drawn while the search
+    /// closes over where they were.
+    leaving: TextBox,
+    preview: Preview,
+    focus: Focus,
+    window: Window,
     /// The number of the newest search, which the answer to it carries.
     latest: u64,
     /// Whether `results` holds the answer to `latest` or a pick is waiting on it.
@@ -76,10 +98,16 @@ impl SearchOverlay {
         results.set_read_only(true);
         results.set_searchable(true);
         results.set_growable();
+        let mut leaving = results.clone();
+        leaving.set_frozen(true);
         Ok(Self {
             kind: SearchKind::Files,
             query,
             results,
+            leaving,
+            preview: Preview::new(config)?,
+            focus: Focus::Search,
+            window: Window::new(),
             latest: 0,
             answer: Answer::Waiting,
             ask: None,
@@ -96,6 +124,9 @@ impl SearchOverlay {
             self.reset();
         }
         self.kind = kind;
+        self.leave_preview();
+        self.window.open();
+        self.preview.refresh();
         self.results.set_mode(Mode::Normal);
         self.query.set_mode(Mode::Insert);
         self.ask();
@@ -105,10 +136,89 @@ impl SearchOverlay {
     /// Forgets the query and the results, once a search has been picked from or is of another
     /// kind. An answer still on its way is dropped, as it is for a search nobody waits for.
     fn reset(&mut self) {
+        self.leave_preview();
         self.query.clear();
         drop(self.results.open_buffer(Buffer::new()));
+        drop(self.leaving.open_buffer(Buffer::new()));
+        self.preview.follow(None);
         self.latest += 1;
         self.answer = Answer::Waiting;
+    }
+
+    /// Gives the keys to the preview, if there is one on the screen.
+    fn enter_preview(&mut self) {
+        if !self.preview.is_shown() || !self.window.is_beside() {
+            return;
+        }
+        self.focus = Focus::Preview {
+            was_typing: self.query.has_focus(),
+        };
+        self.query.set_mode(Mode::Normal);
+        self.preview.set_focused(true);
+    }
+
+    /// Gives the keys back to who had them before the preview, if it has them.
+    fn leave_preview(&mut self) {
+        let Focus::Preview { was_typing } = self.focus else {
+            return;
+        };
+        self.focus = Focus::Search;
+        self.preview.set_focused(false);
+        if was_typing {
+            self.query.set_mode(Mode::Insert);
+        }
+    }
+
+    /// Feeds `key` to the preview, which has the keys.
+    fn preview_key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
+        let handled = self.preview.key_press(key, requests);
+        let is_picked = take(requests, &pick_action());
+        let is_switched = take(requests, &switch_action());
+        if self.preview.mode() == Mode::Insert {
+            // It is never typed in, so `i` means the query, as it does in the results
+            self.leave_preview();
+            self.query.set_mode(Mode::Insert);
+            return Handled::Consumed;
+        }
+        if is_picked && let Some(Named { path, line }) = self.preview.cursor() {
+            requests.extend(line.map(|line| Action::Editor(EditorAction::OpenAt { path, line })));
+            self.reset();
+            return Handled::Close;
+        }
+        let is_escaped = handled == Handled::Ignored && key == Key::new(KeyCode::Esc);
+        if is_switched || is_escaped {
+            self.leave_preview();
+            return Handled::Consumed;
+        }
+        handled
+    }
+
+    /// Has the preview follow the result under the cursor. Results that aren't the answer to the
+    /// newest query are about to be replaced, so they change nothing.
+    fn follow_result(&mut self) {
+        if self.answer != Answer::Ready {
+            return;
+        }
+        let line = self.results.head_line_text();
+        let line = line.trim();
+        self.preview
+            .follow((!line.is_empty()).then(|| named(self.kind, line)));
+    }
+
+    /// The file to ask the frontend to read for the preview, and the number to ask with, once.
+    pub(crate) fn take_preview_request(&mut self) -> Option<(u64, Box<Path>)> {
+        self.preview.take_request()
+    }
+
+    /// Shows `buffer` as the answer to preview request `id`, unless a newer one has been made.
+    /// Returns whether it does.
+    pub(crate) fn show_preview(&mut self, id: u64, buffer: Buffer) -> bool {
+        self.preview.show(id, buffer)
+    }
+
+    /// The text box of the preview and the file it is of, none while it shows nothing.
+    pub(crate) fn preview_text_mut(&mut self) -> Option<(&mut TextBox, &Path)> {
+        self.preview.text_mut()
     }
 
     /// Asks the frontend to search for what the query says now.
@@ -131,10 +241,15 @@ impl SearchOverlay {
         }
         // What was shown before is only ever the owner's to replace
         // The line break that ends the last result is no row of its own
-        drop(
-            self.results
-                .open_buffer(Buffer::from(text.trim_end_matches('\n'))),
-        );
+        let before = self
+            .results
+            .open_buffer(Buffer::from(text.trim_end_matches('\n')));
+        let has_none = self.results.buffer().rope().byte_len() == 0;
+        if !has_none {
+            drop(self.leaving.open_buffer(Buffer::new()));
+        } else if before.rope().byte_len() > 0 {
+            drop(self.leaving.open_buffer(before));
+        }
         let was_picking = self.answer == Answer::Picking;
         self.answer = Answer::Ready;
         let handled = if was_picking {
@@ -142,8 +257,21 @@ impl SearchOverlay {
         } else {
             Handled::Consumed
         };
+        if handled != Handled::Close {
+            self.follow_result();
+        }
         self.check_invariants();
         handled
+    }
+
+    /// Says it is `now` since the editor started.
+    pub(crate) fn tick(&mut self, now: Duration) {
+        self.window.tick(now);
+    }
+
+    /// When it next looks different with no input, none while nothing moves.
+    pub(crate) fn next_wake(&self) -> Option<Duration> {
+        self.window.next_wake()
     }
 
     /// The search `id` failed, so nothing it was asked for is waited for.
@@ -166,50 +294,67 @@ impl SearchOverlay {
         if line.is_empty() {
             return Handled::Consumed;
         }
-        requests.push(Action::Editor(match self.kind {
-            SearchKind::Files => EditorAction::Open(Path::new(line).into()),
-            SearchKind::Text => text_result(line),
+        let Named { path, line } = named(self.kind, line);
+        requests.push(Action::Editor(match line {
+            Some(line) => EditorAction::OpenAt { path, line },
+            None => EditorAction::Open(path),
         }));
         self.reset();
         Handled::Close
     }
 }
 
-fn pick_action() -> Action {
-    Action::Overlay(OverlayAction::Search(SearchAction::Pick))
+/// The file the line `line` of a search of `kind` names. A line of a text search is
+/// `path:line:text`, and one that isn't in that form is taken as a path.
+fn named(kind: SearchKind, line: &str) -> Named {
+    let at = match kind {
+        SearchKind::Files => None,
+        SearchKind::Text => line.split_once(':').and_then(|(path, rest)| {
+            let (number, _) = rest.split_once(':')?;
+            Some((path, number.parse().ok()?))
+        }),
+    };
+    let (path, line) = at.map_or((line, None), |(path, number)| (path, Some(number)));
+    Named {
+        path: Path::new(path).into(),
+        line,
+    }
 }
 
-/// The action for a line of a text search, `path:line:text`: the file opened at the line. A line
-/// that isn't in that form is taken as a path.
-fn text_result(line: &str) -> EditorAction {
-    let at = line.split_once(':').and_then(|(path, rest)| {
-        let (number, _) = rest.split_once(':')?;
-        Some((path, number.parse().ok()?))
-    });
-    match at {
-        Some((path, line)) => EditorAction::OpenAt {
-            path: Path::new(path).into(),
-            line,
-        },
-        None => EditorAction::Open(Path::new(line).into()),
-    }
+fn switch_action() -> Action {
+    Action::Overlay(OverlayAction::Search(SearchAction::SwitchFocus))
+}
+
+/// Takes every `action` out of `requests`, and returns whether there was one.
+fn take(requests: &mut Vec<Action>, action: &Action) -> bool {
+    let before = requests.len();
+    requests.retain(|request| request != action);
+    requests.len() < before
+}
+
+fn pick_action() -> Action {
+    Action::Overlay(OverlayAction::Search(SearchAction::Pick))
 }
 
 impl Overlay for SearchOverlay {
     /// Feeds `key` to the box that has the focus and runs what it asked for: picking is dealt
     /// with here, and the editor's requests are left in `requests`, which this clears first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        if let Focus::Preview { .. } = self.focus {
+            let handled = self.preview_key_press(key, requests);
+            self.check_invariants();
+            return Ok(handled);
+        }
         let (event, mut handled) = if self.query.has_focus() {
             let pressed = self.query.key_press(key, requests);
             (pressed.event, pressed.handled)
         } else {
             let handled = self.results.key_press(key, requests);
             // The results answer to the same keys as the query, so they can pick too
-            let pick = pick_action();
-            let picked = requests.contains(&pick).then_some(Event::Confirmed);
-            requests.retain(|action| *action != pick);
+            let picked = take(requests, &pick_action()).then_some(Event::Confirmed);
             (picked, handled)
         };
+        let is_switched = take(requests, &switch_action());
         // `i` in the results moves the focus to the query, and the results are never typed in
         if self.results.mode() == Mode::Insert {
             self.results.set_mode(Mode::Normal);
@@ -221,11 +366,19 @@ impl Overlay for SearchOverlay {
             // It has no action that cancels it
             Some(Event::Cancelled) | None => {}
         }
+        if handled != Handled::Close {
+            self.follow_result();
+        }
+        if is_switched {
+            self.enter_preview();
+            handled = Handled::Consumed;
+        }
         self.check_invariants();
         Ok(handled)
     }
 
     fn close(&mut self) -> Option<Output> {
+        self.leave_preview();
         self.results.close_find();
         None
     }
@@ -233,6 +386,8 @@ impl Overlay for SearchOverlay {
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.query.set_config(config)?;
+        self.leaving.set_config(config)?;
+        self.preview.set_config(config)?;
         Ok(self.results.set_config(config)?)
     }
 
@@ -247,6 +402,8 @@ impl Overlay for SearchOverlay {
             return;
         }
         self.query.check_invariants();
+        self.leaving.check_invariants();
+        self.preview.check_invariants();
         let results = &self.results;
         results.check_invariants();
         assert!(
@@ -257,66 +414,87 @@ impl Overlay for SearchOverlay {
             results.mode() != Mode::Insert,
             "key_press hands the focus to the query when the results go to insert mode"
         );
-    }
-}
-
-/// The most rows of results shown at once.
-const RESULT_ROWS: u16 = 10;
-
-/// The tallest the search gets: its query, the line under it, the results and the border.
-const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 1 + RESULT_ROWS + 2 * Pane::<SearchBox>::BORDER;
-
-impl SearchOverlay {
-    /// The rows of the query, and of the results under their line, which are none when there
-    /// is nothing found to show.
-    fn heights(&mut self, cols: u16, max: u16) -> (u16, u16) {
-        let query = self.query.rows(cols, max);
-        if self.results.buffer().rope().byte_len() == 0 {
-            return (query, 0);
-        }
-        let room = max.saturating_sub(query + 1).min(RESULT_ROWS);
-        (query, self.results.rows(cols, room))
+        assert!(
+            self.focus == Focus::Search || !self.query.has_focus(),
+            "entering the preview takes the keys from the query, and leaving gives them back"
+        );
     }
 }
 
 impl Element for SearchOverlay {
     fn is_dirty(&self) -> bool {
-        self.query.is_dirty() || self.results.is_dirty()
+        self.query.is_dirty()
+            || self.results.is_dirty()
+            || self.preview.is_dirty()
+            || self.window.is_dirty()
     }
 
+    /// It is given the whole screen and places its own window in it, since where that is moves.
     fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(
-            Size::Percent(60),
-            Size::Content { max: MAX_HEIGHT },
-        ))
+        Layout::Float(Fit::FILL)
     }
 
-    fn rows(&mut self, cols: u16, max: u16) -> u16 {
-        match self.heights(cols, max) {
-            (query, 0) => query,
-            (query, results) => query + 1 + results,
+    /// The search and the preview beside it. Whichever box has the focus is drawn last, since
+    /// the cursor is where the last box put it.
+    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        let has_preview = self.preview.is_shown();
+        let parts = self
+            .window
+            .place(rect, &mut self.query, &mut self.results, has_preview);
+        if !self.window.is_beside() {
+            self.leave_preview();
+        }
+        if parts.preview.is_none() {
+            self.preview.mark_drawn();
+        }
+        match self.focus {
+            Focus::Search => {
+                self.render_preview(&parts, canvas);
+                self.render_search(&parts, canvas);
+            }
+            Focus::Preview { .. } => {
+                self.render_search(&parts, canvas);
+                self.render_preview(&parts, canvas);
+            }
         }
     }
+}
 
-    /// The input box is the top, a line under it, and the results are what is left. The box
-    /// without the focus is drawn first, since the cursor is where the last box put it.
-    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let (query_rows, result_rows) = self.heights(rect.area.cols, rect.area.rows);
-        let (query, below) = rect.split_top(query_rows);
-        if result_rows == 0 {
+impl SearchOverlay {
+    fn render_preview(&mut self, parts: &Parts, canvas: &mut Canvas<'_>) {
+        let Some(beside) = parts.preview else {
+            return;
+        };
+        draw_outline(beside, Content::Border, canvas);
+        self.preview.render(beside.inset(1), canvas);
+    }
+
+    /// The window on a blank background, with the input box at the top, a line under it and the
+    /// results in what is left.
+    fn render_search(&mut self, parts: &Parts, canvas: &mut Canvas<'_>) {
+        draw_outline(parts.window, Content::Border, canvas);
+        if let Some(line) = parts.divider {
+            divider::draw(line, canvas);
+        }
+        let nowhere = Rect::new(parts.window.col, parts.window.row, Area::new(0, 0));
+        let shown = parts.shown.unwrap_or(nowhere);
+        if self.results.buffer().rope().byte_len() == 0 {
             // Not drawn, which is how it is up to date
             self.results.mark_drawn();
-            canvas.child(&mut self.query, query);
-            return;
-        }
-        let (divider, results) = below.split_top(1);
-        divider::draw(divider, canvas);
-        if self.query.has_focus() {
-            canvas.child(&mut self.results, results);
-            canvas.child(&mut self.query, query);
+            if let Some(shown) = parts.shown {
+                canvas.clipped(shown).child(&mut self.leaving, shown);
+            }
+            canvas.child(&mut self.query, parts.query);
+        } else if self.query.has_focus() {
+            canvas
+                .clipped(shown)
+                .child(&mut self.results, parts.results);
+            canvas.child(&mut self.query, parts.query);
         } else {
-            canvas.child(&mut self.query, query);
-            canvas.child(&mut self.results, results);
+            canvas.child(&mut self.query, parts.query);
+            canvas
+                .clipped(shown)
+                .child(&mut self.results, parts.results);
         }
     }
 }

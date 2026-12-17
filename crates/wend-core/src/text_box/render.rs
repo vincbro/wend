@@ -28,7 +28,11 @@ impl Element for TextBox {
         let cursor = self.cursor_position();
         self.refresh_wrap();
         let selected = self.selection_range();
-        let head_line = self.buffer.rope().line_of_byte(self.selection.head());
+        let current_line = if self.limits.is_frozen() {
+            self.marked_line
+        } else {
+            Some(self.buffer.rope().line_of_byte(self.selection.head()))
+        };
         // The line of the row being drawn is looked up once for the cells of the row
         let mut row_on_line = (usize::MAX, false);
         let mut open = mem::take(&mut self.open_highlights);
@@ -48,7 +52,7 @@ impl Element for TextBox {
                     .viewport
                     .wrap()
                     .row_metadata(pos.row)
-                    .is_some_and(|metadata| metadata.line == head_line);
+                    .is_some_and(|metadata| Some(metadata.line) == current_line);
                 row_on_line = (pos.row, on_line);
             }
             let mut cell = Self::cell(
@@ -69,6 +73,7 @@ impl Element for TextBox {
             if self.limits.is_frozen() {
                 cell.look = Look {
                     content: cell.look.content,
+                    line: row_on_line.1,
                     ..Look::default()
                 };
             }

@@ -1,0 +1,109 @@
+//! The file shown beside the search: asking the frontend for it, and highlighting what comes.
+
+use super::{Editor, PreviewFile, Result};
+use crate::{buffer::Buffer, output::Output};
+
+impl Editor {
+    /// Asks the frontend for the file the search wants to preview, when that changed.
+    pub(super) fn ask_for_preview(&mut self) {
+        if let Some((id, path)) = self.overlays.take_preview_request() {
+            let path = self.places.expand(&path);
+            self.outputs.push(Output::Preview { id, path });
+        }
+    }
+
+    /// Shows what the frontend found for preview `id`. A file that is open is shown with the
+    /// buffer of its document, so it is the text as it is edited, parsed already.
+    pub(super) fn take_preview(&mut self, id: u64, file: PreviewFile) -> Result<()> {
+        let buffer = match file {
+            PreviewFile::Text { path, text } => {
+                match self.workspace.buffer_of(&self.scratch, &path) {
+                    Some(open) => open.clone(),
+                    None => Buffer::from(&*text),
+                }
+            }
+            PreviewFile::Unavailable { reason } => Buffer::from(&*reason),
+        };
+        if self.overlays.show_preview(id, buffer) {
+            self.highlight_preview()?;
+        }
+        Ok(())
+    }
+
+    /// Highlights the preview if the grammar of its file is loaded, and asks for the grammar if
+    /// nobody has yet.
+    pub(super) fn highlight_preview(&mut self) -> Result<()> {
+        let Some((text_box, name)) = self.overlays.preview_text_mut() else {
+            return Ok(());
+        };
+        let language = self.config.languages.detect(name).cloned();
+        let path = self.places.expand(name);
+        let tab_width = self.config.text.tab_width;
+        if let Some(tag) = self.workspace.dress(text_box, language, tab_width)? {
+            self.outputs.push(Output::Language { tag, path });
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::{
+        FilePath,
+        config::Config,
+        frame::Area,
+        input::{
+            Input,
+            action::{Action, EditorAction, SearchKind},
+            key::{Key, KeyCode},
+        },
+    };
+
+    #[test]
+    fn the_preview_of_an_open_file_is_the_buffer_of_its_document() {
+        let mut editor = Editor::new(Area::new(160, 30), &Config::default()).unwrap();
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
+        editor.apply(Input::File {
+            path: path.clone(),
+            name: path.as_path().into(),
+            bytes: b"on disk".as_slice().into(),
+            line: None,
+        });
+        for code in [KeyCode::Char('i'), KeyCode::Char('x'), KeyCode::Esc] {
+            editor.apply(Input::Key(Key::new(code)));
+        }
+        editor.perform(&Action::Editor(EditorAction::OpenSearch(SearchKind::Files)));
+        editor.apply(Input::SearchResults {
+            id: 1,
+            text: "a.txt".into(),
+        });
+        let id = editor
+            .drain_outputs()
+            .find_map(|output| {
+                if let Output::Preview { id, .. } = output {
+                    Some(id)
+                } else {
+                    None
+                }
+            })
+            .expect("a preview is asked for");
+
+        editor.apply(Input::Preview {
+            id,
+            file: PreviewFile::Text {
+                path,
+                text: "on disk".into(),
+            },
+        });
+
+        let document = editor.scratch.buffer();
+        let (text_box, _) = editor.overlays.preview_text_mut().unwrap();
+        let shown = text_box.buffer();
+        assert_eq!(shown.rope(), document.rope(), "the text as it is edited");
+        assert!(shown.is_dirty(), "unsaved like the document");
+        assert_eq!(shown.version(), document.version(), "and not a new buffer");
+    }
+}

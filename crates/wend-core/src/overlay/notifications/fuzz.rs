@@ -75,7 +75,7 @@ proptest! {
                 }
                 Call::Fit(cols) => notifications.fit(cols),
                 Call::TakeWake => {
-                    if let Some(wake) = notifications.take_wake() {
+                    if let Some(wake) = notifications.next_wake() {
                         prop_assert!(wake > notifications.now, "it asks for a time to come");
                     }
                 }

@@ -64,6 +64,13 @@ pub enum Output {
         kind: SearchKind,
         query: Box<str>,
     },
+    /// Asks the frontend for the text of the file at the absolute `path`, to show and not to
+    /// open. It answers with `Input::Preview` carrying the same `id`. A newer one replaces it, so
+    /// one that is replaced before it is read needs no answer.
+    Preview {
+        id: u64,
+        path: Box<Path>,
+    },
     /// Asks the frontend to run `command` with the shell and send what it prints, and
     /// then how it ended, as `Input::Shell` carrying the same `id`. It sends at most
     /// `SHELL_OUTPUT_LIMIT` bytes, and stops the command after them.

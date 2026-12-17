@@ -40,6 +40,7 @@ mod grammar;
 mod input;
 mod language;
 mod lsp;
+mod preview;
 mod process;
 mod real_path;
 mod resolve;

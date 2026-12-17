@@ -7,6 +7,7 @@ use crate::{
     files::Files,
     language::Languages,
     lsp::{Document, Lsp},
+    preview::Previews,
     search::Search,
     shell::Shell,
 };
@@ -28,6 +29,7 @@ pub(crate) enum Routed {
 pub(crate) struct Router {
     files: Files,
     search: Search,
+    previews: Previews,
     shell: Shell,
     lsp: Lsp,
     languages: Languages,
@@ -46,6 +48,7 @@ impl Router {
         Self {
             files,
             search,
+            previews: Previews::new(input.clone()),
             shell,
             lsp,
             languages,
@@ -82,6 +85,7 @@ impl Router {
             Output::Save { to, rope } => self.files.save(to, rope)?,
             Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),
+            Output::Preview { id, path } => self.previews.read(id, path),
             Output::Shell { id, command } => self.shell.start(id, &command),
             Output::ShellStop { id } => self.shell.stop(id),
             Output::Language { tag, path } => self.languages.ask(tag, &path, &self.input),
@@ -179,6 +183,10 @@ mod tests {
                 id: 1,
                 kind: SearchKind::Files,
                 query: "".into(),
+            },
+            Output::Preview {
+                id: 1,
+                path: folder.join("a.txt").into(),
             },
             Output::Shell {
                 id: 2,

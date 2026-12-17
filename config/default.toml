@@ -135,12 +135,15 @@ gP = "first_diagnostic"          # the first diagnostic
 # results are in.
 [keys.search.normal]
 "<enter>" = "pick_result" # open the file on the line picked
+"<tab>" = "switch_focus"  # move in or out of the preview
 
 [keys.search.select]
 "<enter>" = "pick_result" # open the file on the line picked
+"<tab>" = "switch_focus"  # move in or out of the preview
 
 [keys.search.insert]
 "<enter>" = "pick_result" # open the file on the line picked
+"<tab>" = "switch_focus"  # move in or out of the preview
 
 # What the prompt that searches a text binds over the shared keys. It must keep a binding that
 # closes it, which puts the selection back where it was.

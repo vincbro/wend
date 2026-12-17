@@ -1,8 +1,9 @@
-use std::{ops::Range, path::Path};
+use std::{ops::Range, path::Path, time::Duration};
 
 use wend_ui::{Handled, Layer, Press, Stack};
 
 use crate::{
+    buffer::Buffer,
     config::Config,
     frame::Rect,
     input::{
@@ -13,6 +14,7 @@ use crate::{
     output::Output,
     scratch::Scratch,
     server::ServerKey,
+    text_box::TextBox,
 };
 
 mod command_line;
@@ -101,6 +103,8 @@ pub(crate) struct Overlays {
     open: Stack<Shown>,
     /// Whether an overlay was opened or closed since the last draw.
     is_dirty: bool,
+    /// The time `take_wake` last asked for that hasn't come yet.
+    asked: Option<Duration>,
     windows: Windows,
 }
 
@@ -206,6 +210,7 @@ impl Overlays {
         Ok(Self {
             open,
             is_dirty: false,
+            asked: None,
             windows: Windows::new(config)?,
         })
     }
@@ -216,6 +221,32 @@ impl Overlays {
 
     pub(crate) fn notifications_mut(&mut self) -> &mut Notifications {
         &mut self.windows.notifications
+    }
+
+    /// Says it is `now` since the editor started, to what moves or waits for time.
+    pub(crate) fn tick(&mut self, now: Duration) {
+        self.windows.notifications.tick(now);
+        self.windows.search.tick(now);
+        self.asked = self.asked.filter(|&asked| asked > now);
+    }
+
+    /// The time the overlays next have to be told of with `tick`, when that isn't what was
+    /// already asked for. None while nothing on screen is waiting for time. The frontend keeps
+    /// only the last time it was asked for, so this is the first of what every overlay waits for.
+    pub(crate) fn take_wake(&mut self) -> Option<Duration> {
+        let search = self
+            .contains(Shown::Search)
+            .then(|| self.windows.search.next_wake())
+            .flatten();
+        let next = [self.windows.notifications.next_wake(), search]
+            .into_iter()
+            .flatten()
+            .min();
+        if next == self.asked {
+            return None;
+        }
+        self.asked = next;
+        next
     }
 
     /// Whether a window is open, which then gets every key.
@@ -262,6 +293,7 @@ impl Overlays {
             open,
             is_dirty,
             windows,
+            ..
         } = self;
         open.finish_closing(|shown| {
             *is_dirty = true;
@@ -478,6 +510,28 @@ impl Overlays {
         }
     }
 
+    /// The file the open search wants read for its preview, and the number to ask with, once.
+    pub(crate) fn take_preview_request(&mut self) -> Option<(u64, Box<Path>)> {
+        if self.top() != Some(Shown::Search) {
+            return None;
+        }
+        self.windows.search.take_preview_request()
+    }
+
+    /// Shows `buffer` as the answer to preview request `id`, if the search is open and still
+    /// waits for it. Returns whether it does.
+    pub(crate) fn show_preview(&mut self, id: u64, buffer: Buffer) -> bool {
+        self.top() == Some(Shown::Search) && self.windows.search.show_preview(id, buffer)
+    }
+
+    /// The text box of the preview and the file it is of, none while no preview is shown.
+    pub(crate) fn preview_text_mut(&mut self) -> Option<(&mut TextBox, &Path)> {
+        if self.top() != Some(Shown::Search) {
+            return None;
+        }
+        self.windows.search.preview_text_mut()
+    }
+
     /// The search `id` failed, so nothing it was asked for is waited for.
     pub(crate) fn search_failed(&mut self, id: u64) {
         self.windows.search.failed(id);
@@ -525,9 +579,12 @@ impl Overlays {
                         .on_top()
                         .child(&mut *self.windows.notifications, free);
                 }
+                // It draws its own border, since its window moves inside what it is given
+                Shown::Search => {
+                    canvas.child(&mut *self.windows.search, bounds);
+                }
                 Shown::Test
                 | Shown::Command
-                | Shown::Search
                 | Shown::Diagnostics
                 | Shown::Servers
                 | Shown::ServerLog
@@ -607,5 +664,24 @@ impl Element for Filling<'_> {
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         self.0.render(rect, canvas);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wake_is_asked_for_once_and_again_when_it_has_come() {
+        let mut overlays = Overlays::new(&Config::default()).unwrap();
+        overlays.notifications_mut().fit(80);
+        assert_eq!(overlays.take_wake(), None, "nothing is waiting");
+        overlays.notifications_mut().push(MessageKind::Info, "i");
+        let first = overlays.take_wake().expect("the message slides in");
+        assert_eq!(overlays.take_wake(), None, "asked for already");
+
+        overlays.tick(first);
+
+        assert!(overlays.take_wake().is_some_and(|next| next > first));
     }
 }

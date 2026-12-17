@@ -71,8 +71,11 @@ pub enum CommandAction {
 /// What the search overlay does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchAction {
-    /// Closes the search and opens the file on the line the results' cursor is on.
+    /// Closes the search and opens the file on the line the results' cursor is on, or the line
+    /// the preview's is on while that has the keys.
     Pick,
+    /// Gives the keys to the preview, or back from it.
+    SwitchFocus,
 }
 
 /// What the window of diagnostics does.
@@ -113,6 +116,7 @@ impl OverlayAction {
             Self::Test(action) => match action {},
             Self::Command(CommandAction::Run) => "run_command",
             Self::Search(SearchAction::Pick) => "pick_result",
+            Self::Search(SearchAction::SwitchFocus) => "switch_focus",
             Self::Find(FindAction::Confirm) => "confirm_find",
             Self::Find(FindAction::Close) => "close_find",
             Self::Diagnostics(DiagnosticsAction::Pick) => "pick_diagnostic",
@@ -127,6 +131,7 @@ impl OverlayAction {
             Self::Test(action) => match action {},
             Self::Command(CommandAction::Run) => "run the command typed",
             Self::Search(SearchAction::Pick) => "open the file on the line picked",
+            Self::Search(SearchAction::SwitchFocus) => "move in or out of the preview",
             Self::Find(FindAction::Confirm) => "keep the match selected",
             Self::Find(FindAction::Close) => "close the search",
             Self::Diagnostics(DiagnosticsAction::Pick) => "go to the diagnostic picked",
@@ -141,6 +146,7 @@ impl OverlayAction {
         match (kind, name) {
             (OverlayKind::Command, "run_command") => Some(Self::Command(CommandAction::Run)),
             (OverlayKind::Search, "pick_result") => Some(Self::Search(SearchAction::Pick)),
+            (OverlayKind::Search, "switch_focus") => Some(Self::Search(SearchAction::SwitchFocus)),
             (OverlayKind::Find, "confirm_find") => Some(Self::Find(FindAction::Confirm)),
             (OverlayKind::Find, "close_find") => Some(Self::Find(FindAction::Close)),
             (OverlayKind::Diagnostics, "pick_diagnostic") => {
