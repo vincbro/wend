@@ -1,5 +1,5 @@
-//! Drives an animator with random sets, motions, spins, stops, steps and owners, and checks it
-//! against a plain model of what it holds and of what is dirty.
+//! Drives an animator with random sets, motions with and without a delay, spins, stops, removals,
+//! steps and owners, and checks it against a plain model of what it holds and of what is dirty.
 
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ enum Call {
     },
     Animate {
         at: u64,
+        delay: u64,
         id: u32,
         units: i32,
         length: u64,
@@ -28,6 +29,9 @@ enum Call {
         each: u64,
     },
     Stop {
+        id: u32,
+    },
+    Remove {
         id: u32,
     },
     Step {
@@ -56,15 +60,22 @@ const OWNERS: u32 = 3;
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         (0..4u32, -60..60i32).prop_map(|(id, units)| Call::Set { id, units }),
-        (0..2000u64, 0..4u32, -60..60i32, 0..600u64, easing()).prop_map(
-            |(at, id, units, length, easing)| Call::Animate {
+        (
+            0..2000u64,
+            prop_oneof![Just(0), 1..500u64],
+            0..4u32,
+            -60..60i32,
+            0..600u64,
+            easing()
+        )
+            .prop_map(|(at, delay, id, units, length, easing)| Call::Animate {
                 at,
+                delay,
                 id,
                 units,
                 length,
                 easing
-            }
-        ),
+            }),
         (0..2500u64, 0..4u32, 1..12u16, 1..400u64).prop_map(|(at, id, frames, each)| {
             Call::Spin {
                 at,
@@ -74,6 +85,7 @@ fn call() -> impl Strategy<Value = Call> {
             }
         }),
         (0..4u32).prop_map(|id| Call::Stop { id }),
+        (0..4u32).prop_map(|id| Call::Remove { id }),
         (0..2500u64).prop_map(|at| Call::Step { at }),
         (0..4u32, 0..OWNERS).prop_map(|(id, owner)| Call::Own { id, owner }),
         Just(Call::ClearDirty),
@@ -115,6 +127,8 @@ struct Held {
 struct Model {
     now: Duration,
     slots: Vec<Held>,
+    /// The owners of what was removed since the dirt was cleared.
+    bereft: Vec<Id>,
 }
 
 impl Model {
@@ -138,7 +152,15 @@ impl Model {
         slot.motion = None;
     }
 
-    fn animate(&mut self, at: Duration, id: Id, to: Fixed, length: Duration, easing: Easing) {
+    fn animate(
+        &mut self,
+        at: Duration,
+        delay: Duration,
+        id: Id,
+        to: Fixed,
+        length: Duration,
+        easing: Easing,
+    ) {
         self.now = self.now.max(at);
         let now = self.now;
         let Some(slot) = self.slot(id) else {
@@ -146,7 +168,13 @@ impl Model {
             return;
         };
         let from = slot.motion.map_or(slot.value, |motion| motion.value(now));
-        slot.motion = Some(Moving::Tween(Tween::new(from, to, now, length, easing)));
+        slot.motion = Some(Moving::Tween(Tween::new(
+            from,
+            to,
+            now + delay,
+            length,
+            easing,
+        )));
     }
 
     fn spin(&mut self, at: Duration, id: Id, frames: u16, each: u64) {
@@ -162,6 +190,13 @@ impl Model {
         if let Some(slot) = self.slot(id) {
             slot.motion = None;
         }
+    }
+
+    fn remove(&mut self, id: Id) {
+        if let Some(owner) = self.slot(id).and_then(|slot| slot.owner) {
+            self.bereft.push(owner);
+        }
+        self.slots.retain(|slot| slot.id != id);
     }
 
     fn step(&mut self, at: Duration) {
@@ -195,12 +230,15 @@ impl Model {
         for slot in &mut self.slots {
             slot.is_dirty = false;
         }
+        self.bereft.clear();
     }
 
     fn is_dirty(&self, owner: Id) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| slot.owner == Some(owner) && slot.is_dirty)
+        self.bereft.contains(&owner)
+            || self
+                .slots
+                .iter()
+                .any(|slot| slot.owner == Some(owner) && slot.is_dirty)
     }
 
     fn is_moving(&self) -> bool {
@@ -239,10 +277,14 @@ proptest! {
                     animator.set(Id::new(id), Fixed::from_units(units));
                     model.set(Id::new(id), Fixed::from_units(units));
                 }
-                Call::Animate { at, id, units, length, easing } => {
+                Call::Animate { at, delay, id, units, length, easing } => {
                     let to = Fixed::from_units(units);
-                    animator.animate(ms(at), Id::new(id), to, ms(length), easing);
-                    model.animate(ms(at), Id::new(id), to, ms(length), easing);
+                    animator.animate_after(ms(at), ms(delay), Id::new(id), to, ms(length), easing);
+                    model.animate(ms(at), ms(delay), Id::new(id), to, ms(length), easing);
+                }
+                Call::Remove { id } => {
+                    animator.remove(Id::new(id));
+                    model.remove(Id::new(id));
                 }
                 Call::Spin { at, id, frames, each } => {
                     animator.spin(ms(at), Id::new(id), NonZeroU16::new(frames).unwrap(), ms(each));
@@ -268,8 +310,9 @@ proptest! {
             }
 
             prop_assert_eq!(animator.now(), model.now);
-            for slot in &model.slots {
-                prop_assert_eq!(animator.value(slot.id), slot.value, "the value of {:?}", slot.id);
+            for id in (0..4).map(Id::new) {
+                let value = model.slot(id).map_or(Fixed::ZERO, |slot| slot.value);
+                prop_assert_eq!(animator.value(id), value, "the value of {:?}", id);
             }
             for owner in (0..OWNERS).map(Id::new) {
                 prop_assert_eq!(animator.is_dirty(owner), model.is_dirty(owner), "{:?}", owner);

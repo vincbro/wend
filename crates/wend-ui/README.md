@@ -194,6 +194,30 @@ assert!(animator.step(Duration::from_millis(200), cell).is_none());
 assert_eq!(animator.value(WIDTH), Fixed::from_units(40));
 ```
 
+A motion can wait before it starts, such as a box that slides in once the others have moved out of its way. A value is held until it is removed.
+
+```rust
+use std::time::Duration;
+
+use wend_ui::{Animator, Easing, Fixed, Id};
+
+const SLIDE: Id = Id::new(1);
+let ms = Duration::from_millis;
+
+let mut animator = Animator::new();
+animator.set(SLIDE, Fixed::from_units(40));
+animator.animate_after(ms(0), ms(180), SLIDE, Fixed::ZERO, ms(200), Easing::Linear);
+
+animator.step(ms(180), Fixed::ONE);
+assert_eq!(animator.value(SLIDE), Fixed::from_units(40), "it hasn't started");
+animator.step(ms(280), Fixed::ONE);
+assert_eq!(animator.value(SLIDE), Fixed::from_units(20));
+
+animator.remove(SLIDE);
+assert_eq!(animator.value(SLIDE), Fixed::ZERO);
+assert_eq!(animator.step(ms(300), Fixed::ONE), None);
+```
+
 A value can also spin, such as the frame of a spinner. It counts through its frames until it is stopped, and frames are counted from the start of the run, so everything that spins at one speed changes in the same step.
 
 ```rust

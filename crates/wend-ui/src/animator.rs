@@ -76,11 +76,12 @@ struct Slot {
 /// asked jumps to that time, stepping sooner shows that time, and stepping twice at the same time
 /// is the same as once.
 ///
-/// What holds after every call: a value is held once, and no motion began after the time of the
-/// last step. A spin has no beginning, since its frames are counted from the start of the run.
+/// What holds after every call: a value is held once.
 #[derive(Debug, Clone)]
 pub struct Animator {
     slots: Vec<Slot>,
+    /// The elements that owned a value which was removed since the dirt was last cleared.
+    bereft: Vec<Id>,
     /// The time of the last step, which a motion that is started now begins at.
     now: Duration,
     /// The least time between a step and the wake that is asked for after it.
@@ -98,6 +99,7 @@ impl Animator {
     pub fn new() -> Self {
         Self {
             slots: Vec::new(),
+            bereft: Vec::new(),
             now: Duration::ZERO,
             min_gap: MIN_GAP,
         }
@@ -112,7 +114,7 @@ impl Animator {
         }
     }
 
-    /// Panics in a debug build when a value is held twice or a motion begins in the future.
+    /// Panics in a debug build when a value is held twice.
     fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
@@ -121,13 +123,6 @@ impl Animator {
             assert!(
                 self.slots[..at].iter().all(|other| other.id != slot.id),
                 "a value is held once"
-            );
-            assert!(
-                match slot.motion {
-                    Some(Motion::Tween(tween)) => tween.start() <= self.now,
-                    Some(Motion::Spin(_)) | None => true,
-                },
-                "no motion begins after the time of the last step"
             );
         }
     }
@@ -164,6 +159,21 @@ impl Animator {
     /// A `now` before the last step's is taken as that time, since time doesn't go back. What is
     /// shown is still what the last step said, until the next step.
     pub fn animate(&mut self, now: Duration, id: Id, to: Fixed, length: Duration, easing: Easing) {
+        self.animate_after(now, Duration::ZERO, id, to, length, easing);
+    }
+
+    /// Moves `id` to `to` over `length`, as [`Animator::animate`] does, but not until `delay` has
+    /// passed. Until then it holds the value it has at `now`, and a motion it was in ends there.
+    /// A value that isn't held yet is `to` at once, delay or not.
+    pub fn animate_after(
+        &mut self,
+        now: Duration,
+        delay: Duration,
+        id: Id,
+        to: Fixed,
+        length: Duration,
+        easing: Easing,
+    ) {
         self.now = self.now.max(now);
         let now = self.now;
         let Some(slot) = self.slots.iter_mut().find(|slot| slot.id == id) else {
@@ -171,7 +181,24 @@ impl Animator {
             return;
         };
         let from = slot.motion.map_or(slot.value, |motion| motion.value(now));
-        slot.motion = Some(Motion::Tween(Tween::new(from, to, now, length, easing)));
+        let start = now.saturating_add(delay);
+        slot.motion = Some(Motion::Tween(Tween::new(from, to, start, length, easing)));
+        self.check_invariants();
+    }
+
+    /// Stops holding `id`, so it is nothing again, as one that was never held. An element that
+    /// owned it is dirty until the next `clear_dirty`, since it is drawn without the value now.
+    ///
+    /// A value is held until it is removed, so whoever makes values for ids it won't use again
+    /// removes them.
+    pub fn remove(&mut self, id: Id) {
+        let owners = self.slots.iter().filter(|slot| slot.id == id);
+        for owner in owners.filter_map(|slot| slot.owner) {
+            if !self.bereft.contains(&owner) {
+                self.bereft.push(owner);
+            }
+        }
+        self.slots.retain(|slot| slot.id != id);
         self.check_invariants();
     }
 
@@ -225,9 +252,11 @@ impl Animator {
     /// that leaves a value on the same step of the grid doesn't count.
     #[must_use]
     pub fn is_dirty(&self, owner: Id) -> bool {
-        self.slots
-            .iter()
-            .any(|slot| slot.owner == Some(owner) && slot.is_dirty)
+        self.bereft.contains(&owner)
+            || self
+                .slots
+                .iter()
+                .any(|slot| slot.owner == Some(owner) && slot.is_dirty)
     }
 
     /// Forgets what was dirty, for when it has been drawn.
@@ -235,6 +264,7 @@ impl Animator {
         for slot in &mut self.slots {
             slot.is_dirty = false;
         }
+        self.bereft.clear();
         self.check_invariants();
     }
 
@@ -544,6 +574,75 @@ mod tests {
             Fixed::from_units(50),
             "it didn't jump"
         );
+    }
+
+    /// An animator with `SLOT` at nothing, which at time 0 is told to wait half a second and then
+    /// move to 30 units in a second.
+    fn waiting() -> Animator {
+        let mut animator = Animator::new();
+        animator.set(SLOT, Fixed::ZERO);
+        let to = Fixed::from_units(30);
+        animator.animate_after(ms(0), ms(500), SLOT, to, ms(1000), Easing::Linear);
+        animator
+    }
+
+    #[test]
+    fn a_delayed_motion_holds_still_until_its_delay_is_over() {
+        let mut animator = waiting();
+
+        animator.step(ms(499), Fixed::ONE);
+        assert_eq!(animator.value(SLOT), Fixed::ZERO);
+        animator.step(ms(1000), Fixed::ONE);
+        assert_eq!(animator.value(SLOT), Fixed::from_units(15));
+        animator.step(ms(1500), Fixed::ONE);
+        assert_eq!(animator.value(SLOT), Fixed::from_units(30));
+    }
+
+    #[test]
+    fn nothing_is_asked_for_before_a_delayed_motion_shows() {
+        let mut animator = waiting();
+
+        let wake = animator.step(ms(0), Fixed::ONE).unwrap();
+
+        assert!(wake > ms(500), "{wake:?}");
+    }
+
+    #[test]
+    fn a_delay_holds_a_value_that_was_moving_where_it_was() {
+        let mut animator = sliding();
+        animator.animate_after(ms(500), ms(400), SLOT, Fixed::ZERO, ms(100), Easing::Linear);
+
+        animator.step(ms(800), Fixed::ONE);
+
+        assert_eq!(animator.value(SLOT), Fixed::from_units(15));
+    }
+
+    #[test]
+    fn a_removed_value_is_nothing_and_asks_for_nothing() {
+        let mut animator = sliding();
+        animator.step(ms(500), Fixed::ONE);
+
+        animator.remove(SLOT);
+
+        assert_eq!(animator.value(SLOT), Fixed::ZERO);
+        assert!(!animator.is_moving());
+        assert_eq!(animator.step(ms(600), Fixed::ONE), None);
+    }
+
+    #[test]
+    fn removing_a_value_makes_its_owner_dirty_until_it_is_drawn() {
+        let mut animator = sliding();
+        animator.own(SLOT, OWNER);
+        animator.clear_dirty();
+
+        animator.remove(SLOT);
+
+        assert!(
+            animator.is_dirty(OWNER),
+            "it was part of how the owner looks"
+        );
+        animator.clear_dirty();
+        assert!(!animator.is_dirty(OWNER));
     }
 
     fn spinning(frames: u16, each: Duration) -> Animator {
