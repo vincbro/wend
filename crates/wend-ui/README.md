@@ -128,6 +128,14 @@ assert_eq!(press, Press::Closed);
 stack.begin_exits(|_layer| {});
 stack.sweep(|_layer| true);
 assert_eq!(stack.len(), 1);
+
+// A layer on top stays over the ones pushed after it, and closing the rest leaves it
+stack.push(Layer::new("notifications").on_top());
+stack.push(Layer::new("search").modal());
+assert_eq!(stack.layers().last().unwrap().content(), &"notifications");
+stack.close_all();
+stack.finish_closing(|_layer| {});
+assert_eq!(stack.len(), 1);
 ```
 
 ## Drawing only what changed

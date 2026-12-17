@@ -12,6 +12,7 @@ enum Call {
         finishes: u8,
         is_modal: bool,
         closes_on_escape: bool,
+        is_on_top: bool,
     },
     Press {
         key: u8,
@@ -31,12 +32,13 @@ enum Call {
 
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
-        (0..16u8, 0..16u8, any::<bool>(), any::<bool>()).prop_map(
-            |(takes, finishes, is_modal, closes_on_escape)| Call::Push {
+        (0..16u8, 0..16u8, any::<[bool; 3]>()).prop_map(
+            |(takes, finishes, [is_modal, closes_on_escape, is_on_top])| Call::Push {
                 takes,
                 finishes,
                 is_modal,
                 closes_on_escape,
+                is_on_top,
             }
         ),
         (0..4u8, any::<bool>()).prop_map(|(key, is_escape)| Call::Press { key, is_escape }),
@@ -63,6 +65,7 @@ struct ModelLayer {
     finishes: u8,
     is_modal: bool,
     closes_on_escape: bool,
+    is_on_top: bool,
     stage: Stage,
 }
 
@@ -102,7 +105,7 @@ proptest! {
         let mut model: Vec<ModelLayer> = Vec::new();
         for call in calls {
             match call {
-                Call::Push { takes, finishes, is_modal, closes_on_escape } => {
+                Call::Push { takes, finishes, is_modal, closes_on_escape, is_on_top } => {
                     let mut layer = Layer::new((takes, finishes));
                     if is_modal {
                         layer = layer.modal();
@@ -110,8 +113,17 @@ proptest! {
                     if closes_on_escape {
                         layer = layer.closing_on_escape();
                     }
+                    if is_on_top {
+                        layer = layer.on_top();
+                    }
                     stack.push(layer);
-                    model.push(ModelLayer { takes, finishes, is_modal, closes_on_escape, stage: Stage::Open });
+                    let at = if is_on_top {
+                        model.len()
+                    } else {
+                        model.iter().filter(|layer| !layer.is_on_top).count()
+                    };
+                    let stage = Stage::Open;
+                    model.insert(at, ModelLayer { takes, finishes, is_modal, closes_on_escape, is_on_top, stage });
                 }
                 Call::Press { key, is_escape } => {
                     let mut given = Vec::new();
@@ -148,14 +160,14 @@ proptest! {
                 Call::CloseTop => {
                     stack.close_top();
                     if let Some(layer) =
-                        model.iter_mut().rfind(|layer| layer.stage == Stage::Open)
+                        model.iter_mut().rfind(|layer| layer.stage == Stage::Open && !layer.is_on_top)
                     {
                         layer.stage = Stage::Closing;
                     }
                 }
                 Call::CloseAll => {
                     stack.close_all();
-                    for layer in model.iter_mut().filter(|layer| layer.stage == Stage::Open) {
+                    for layer in model.iter_mut().filter(|layer| layer.stage == Stage::Open && !layer.is_on_top) {
                         layer.stage = Stage::Closing;
                     }
                 }
@@ -190,11 +202,17 @@ proptest! {
             }
 
             prop_assert_eq!(stack.len(), model.len());
+            let top = model.iter().rfind(|layer| layer.stage == Stage::Open && !layer.is_on_top);
+            prop_assert_eq!(
+                stack.top().map(|layer| *layer.content()),
+                top.map(|layer| (layer.takes, layer.finishes))
+            );
             for (layer, expected) in stack.layers().iter().zip(&model) {
                 prop_assert_eq!(*layer.content(), (expected.takes, expected.finishes));
                 prop_assert_eq!(layer.is_closing(), expected.stage != Stage::Open);
                 prop_assert_eq!(layer.is_modal(), expected.is_modal);
                 prop_assert_eq!(layer.closes_on_escape(), expected.closes_on_escape);
+                prop_assert_eq!(layer.is_on_top(), expected.is_on_top);
             }
         }
     }

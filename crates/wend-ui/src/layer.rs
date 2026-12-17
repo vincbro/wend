@@ -27,13 +27,23 @@ pub enum Press {
 ///
 /// A layer that is `modal` is the last that gets a key, so what is under it never sees one. The
 /// escape key is given to a layer like any other. A layer that `closes_on_escape` and has no use
-/// for it closes, and no layer under it gets that one.
+/// for it closes, and no layer under it gets that one. A layer that is `on_top` stays over the
+/// ones that aren't, whenever they are pushed.
 #[derive(Debug, Clone)]
 pub struct Layer<Content> {
     content: Content,
+    level: Level,
     is_modal: bool,
     closes_on_escape: bool,
     phase: Phase,
+}
+
+/// How high in the stack a layer belongs. Every layer of a level is over every layer of the ones
+/// before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Level {
+    Normal,
+    Top,
 }
 
 /// Where a layer is in its life. It only goes forward.
@@ -52,6 +62,7 @@ impl<Content> Layer<Content> {
     pub const fn new(content: Content) -> Self {
         Self {
             content,
+            level: Level::Normal,
             is_modal: false,
             closes_on_escape: false,
             phase: Phase::Open,
@@ -70,6 +81,20 @@ impl<Content> Layer<Content> {
     pub const fn closing_on_escape(mut self) -> Self {
         self.closes_on_escape = true;
         self
+    }
+
+    /// Keeps it over every layer that isn't, the ones pushed after it too, and out of what
+    /// [`Stack::close_top`] and [`Stack::close_all`] close. For what is always shown over the
+    /// rest, such as notifications.
+    #[must_use]
+    pub const fn on_top(mut self) -> Self {
+        self.level = Level::Top;
+        self
+    }
+
+    #[must_use]
+    pub const fn is_on_top(&self) -> bool {
+        matches!(self.level, Level::Top)
     }
 
     #[must_use]
@@ -95,15 +120,18 @@ impl<Content> Layer<Content> {
     }
 }
 
-/// Layers one over another, the first at the bottom. A layer begins to close in one of three
-/// ways: it is told to (`close`, `close_top`, `close_all`), it answers [`Handled::Close`], or it
-/// closes on an escape. While it is closing it
+/// Layers one over another, the first at the bottom. The order is both the one they are drawn in,
+/// from the bottom up, and the one they are given keys in, from the top down.
+///
+/// A layer begins to close in one of three ways: it is told to (`close`, `close_top`,
+/// `close_all`), it answers [`Handled::Close`], or it closes on an escape. While it is closing it
 /// gets no keys, and it stays until the consumer takes it away: at once with `finish_closing`, or
 /// with an animation by starting its exit with `begin_exits` and taking it away with `sweep` once
 /// the exit is over.
 ///
-/// What holds after every call: a key is only ever given to a layer that is open, from the top
-/// down, and only a layer that began to close leaves the stack.
+/// What holds after every call: the layers that are on top are over all the others, a key is only
+/// ever given to a layer that is open, from the top down, and only a layer that began to close
+/// leaves the stack.
 #[derive(Debug, Clone)]
 pub struct Stack<Content> {
     layers: Vec<Layer<Content>>,
@@ -121,15 +149,30 @@ impl<Content> Stack<Content> {
         Self::default()
     }
 
-    /// Puts `layer` over the others.
+    /// Puts `layer` over the others, except that one that isn't on top goes under those that are.
     pub fn push(&mut self, layer: Layer<Content>) {
-        self.layers.push(layer);
+        let at = self
+            .layers
+            .partition_point(|below| below.level <= layer.level);
+        self.layers.insert(at, layer);
     }
 
     /// The layers from the bottom up, which is the order they are drawn in.
     #[must_use]
     pub fn layers(&self) -> &[Layer<Content>] {
         &self.layers
+    }
+
+    /// The topmost layer that is open and not on top, none when there is none.
+    #[must_use]
+    pub fn top(&self) -> Option<&Layer<Content>> {
+        self.layers.get(self.top_index()?)
+    }
+
+    fn top_index(&self) -> Option<usize> {
+        self.layers
+            .iter()
+            .rposition(|layer| !layer.is_on_top() && !layer.is_closing())
     }
 
     #[must_use]
@@ -172,16 +215,17 @@ impl<Content> Stack<Content> {
         before - self.layers.len()
     }
 
-    /// Tells the topmost layer that is open to close, if there is one.
+    /// Tells the topmost layer that is open and not on top to close, if there is one.
     pub fn close_top(&mut self) {
-        if let Some(layer) = self.layers.iter_mut().rfind(|layer| !layer.is_closing()) {
-            layer.phase = Phase::Closing;
+        if let Some(index) = self.top_index() {
+            self.close(index);
         }
     }
 
-    /// Tells every layer that is open to close.
+    /// Tells every layer that is open and not on top to close.
     pub fn close_all(&mut self) {
-        for layer in self.layers.iter_mut().filter(|layer| !layer.is_closing()) {
+        let below = self.layers.iter_mut().filter(|layer| !layer.is_on_top());
+        for layer in below.filter(|layer| !layer.is_closing()) {
             layer.phase = Phase::Closing;
         }
     }
@@ -426,6 +470,71 @@ mod tests {
         stack.push(taking("a"));
 
         assert_eq!(stack.sweep(|_| true), 0);
+    }
+
+    #[test]
+    fn a_layer_pushed_later_goes_under_the_ones_that_stay_on_top() {
+        let mut stack = Stack::new();
+        stack.push(taking("a"));
+        stack.push(taking("top").on_top());
+        stack.push(taking("b"));
+
+        assert_eq!(open(&stack), ["a", "b", "top"]);
+    }
+
+    #[test]
+    fn a_layer_on_top_that_has_no_use_for_a_key_passes_it_down() {
+        let mut stack = Stack::new();
+        stack.push(taking("").on_top());
+        stack.push(taking("a").modal());
+
+        assert_eq!(press(&mut stack, 'a', false), Press::Consumed);
+    }
+
+    #[test]
+    fn closing_the_top_layer_passes_over_the_ones_that_stay_on_top() {
+        let mut stack = Stack::new();
+        stack.push(taking("a"));
+        stack.push(taking("top").on_top());
+
+        stack.close_top();
+
+        assert_eq!(open(&stack), ["top"]);
+    }
+
+    #[test]
+    fn the_top_of_a_stack_is_neither_on_top_nor_closing() {
+        let mut stack = Stack::new();
+        stack.push(taking("top").on_top());
+        assert!(stack.top().is_none());
+
+        stack.push(taking("a"));
+        stack.push(taking("b"));
+        stack.close(1);
+
+        assert_eq!(stack.top().map(|layer| *layer.content()), Some("a"));
+    }
+
+    #[test]
+    fn closing_all_leaves_the_layers_that_stay_on_top() {
+        let mut stack = Stack::new();
+        stack.push(taking("a"));
+        stack.push(taking("top").on_top());
+        stack.push(taking("b"));
+
+        stack.close_all();
+
+        assert_eq!(open(&stack), ["top"]);
+    }
+
+    #[test]
+    fn closing_a_layer_on_top_by_its_index_closes_it() {
+        let mut stack = Stack::new();
+        stack.push(taking("top").on_top());
+
+        stack.close(0);
+
+        assert_eq!(open(&stack).len(), 0);
     }
 
     #[test]
