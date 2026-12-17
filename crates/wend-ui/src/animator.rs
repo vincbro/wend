@@ -1,6 +1,54 @@
-use std::time::Duration;
+use std::{num::NonZeroU16, time::Duration};
+
+use cycle::Cycle;
 
 use crate::{easing::Easing, fixed::Fixed, id::Id, tween::Tween};
+
+mod cycle;
+
+/// How a value changes by itself.
+#[derive(Debug, Clone, Copy)]
+enum Motion {
+    Tween(Tween),
+    Spin(Cycle),
+}
+
+impl Motion {
+    fn value(self, now: Duration) -> Fixed {
+        match self {
+            Self::Tween(tween) => tween.value(now),
+            Self::Spin(cycle) => cycle.value(now),
+        }
+    }
+
+    /// Whether `value` looks different from `shown` to someone who can tell apart steps of
+    /// `step`. The frames of a spin are numbers of frames and not places, so every one of them
+    /// does.
+    fn shows_apart(self, value: Fixed, shown: Fixed, step: Fixed) -> bool {
+        match self {
+            Self::Tween(_) => value.in_steps(step) != shown.in_steps(step),
+            Self::Spin(_) => value != shown,
+        }
+    }
+
+    fn is_finished(self, now: Duration) -> bool {
+        match self {
+            Self::Tween(tween) => tween.is_finished(now),
+            Self::Spin(_) => false,
+        }
+    }
+
+    /// When a motion that isn't finished at `now` wants to be stepped next, none when it never
+    /// shows anything else.
+    fn next_step(self, now: Duration, step: Fixed) -> Option<Duration> {
+        match self {
+            // A tween that shows nothing new is still stepped at its end, so the value it ends
+            // at is held and it is over, which a layer waiting for it can see
+            Self::Tween(tween) => Some(tween.next_change(now, step).unwrap_or_else(|| tween.end())),
+            Self::Spin(cycle) => cycle.next_change(now),
+        }
+    }
+}
 
 /// The least time a wake is asked for after the step it follows, so many values that change at
 /// different times aren't asked for more often than a screen can show. It is a sixtieth of a
@@ -18,10 +66,10 @@ struct Slot {
     /// What it is at the time of the last step.
     value: Fixed,
     /// The motion it is in the middle of, if any.
-    motion: Option<Tween>,
+    motion: Option<Motion>,
 }
 
-/// Holds values that move, and says when to look at them again.
+/// Holds values that move or spin, and says when to look at them again.
 ///
 /// Time comes in as the time since the run began, which each [`Animator::step`] is given. What a
 /// value is at that time is worked out from where its motion began, so stepping later than
@@ -29,7 +77,7 @@ struct Slot {
 /// is the same as once.
 ///
 /// What holds after every call: a value is held once, and no motion began after the time of the
-/// last step.
+/// last step. A spin has no beginning, since its frames are counted from the start of the run.
 #[derive(Debug, Clone)]
 pub struct Animator {
     slots: Vec<Slot>,
@@ -75,7 +123,10 @@ impl Animator {
                 "a value is held once"
             );
             assert!(
-                slot.motion.is_none_or(|motion| motion.start() <= self.now),
+                match slot.motion {
+                    Some(Motion::Tween(tween)) => tween.start() <= self.now,
+                    Some(Motion::Spin(_)) | None => true,
+                },
                 "no motion begins after the time of the last step"
             );
         }
@@ -120,7 +171,32 @@ impl Animator {
             return;
         };
         let from = slot.motion.map_or(slot.value, |motion| motion.value(now));
-        slot.motion = Some(Tween::new(from, to, now, length, easing));
+        slot.motion = Some(Motion::Tween(Tween::new(from, to, now, length, easing)));
+        self.check_invariants();
+    }
+
+    /// Makes `id` count through `frames` frames, from 0, showing each for `each`, over and over
+    /// until it is stopped. Its value is the number of the frame, which is at once the one that
+    /// shows at `now`. A `now` before the last step's is taken as that time.
+    ///
+    /// Frames are counted from the start of the run and not from this call, so everything that
+    /// spins at one speed changes at the same moment and is one wake, and a step that comes late
+    /// doesn't put off the ones after it. An `each` of nothing is taken as a nanosecond.
+    pub fn spin(&mut self, now: Duration, id: Id, frames: NonZeroU16, each: Duration) {
+        self.now = self.now.max(now);
+        let cycle = Cycle::new(frames, each);
+        self.set(id, cycle.value(self.now));
+        for slot in self.slots.iter_mut().filter(|slot| slot.id == id) {
+            slot.motion = Some(Motion::Spin(cycle));
+        }
+        self.check_invariants();
+    }
+
+    /// Ends the motion or the spin `id` is in, if any, and leaves it at what the last step showed.
+    pub fn stop(&mut self, id: Id) {
+        for slot in self.slots.iter_mut().filter(|slot| slot.id == id) {
+            slot.motion = None;
+        }
         self.check_invariants();
     }
 
@@ -162,15 +238,16 @@ impl Animator {
         self.check_invariants();
     }
 
-    /// Whether anything is in the middle of a motion.
+    /// Whether anything is in the middle of a motion, or spinning.
     #[must_use]
     pub fn is_moving(&self) -> bool {
         self.slots.iter().any(|slot| slot.motion.is_some())
     }
 
     /// Takes the time to `now`, and returns when the next step is wanted: the first time that
-    /// something moving, counted in steps of `step` units, shows as another number of them, or
-    /// the end of a motion that shows no more. None when nothing is moving.
+    /// something moving, counted in steps of `step` units, shows as another number of them, the
+    /// end of a motion that shows no more, or the next frame of something that spins. None when
+    /// nothing is moving and nothing spins through more than one frame.
     ///
     /// A `now` before the last step's is taken as that time, since time doesn't go back.
     pub fn step(&mut self, now: Duration, step: Fixed) -> Option<Duration> {
@@ -182,16 +259,11 @@ impl Animator {
                 continue;
             };
             let value = motion.value(now);
-            slot.is_dirty |= value.in_steps(step) != slot.value.in_steps(step);
+            slot.is_dirty |= motion.shows_apart(value, slot.value, step);
             slot.value = value;
             if motion.is_finished(now) {
                 slot.motion = None;
-            } else {
-                // A motion that shows nothing new is still stepped at its end, so the value it
-                // ends at is held and it is over, which a layer waiting for it can see
-                let change = motion
-                    .next_change(now, step)
-                    .unwrap_or_else(|| motion.end());
+            } else if let Some(change) = motion.next_step(now, step) {
                 next = Some(next.map_or(change, |soonest| soonest.min(change)));
             }
         }
@@ -472,5 +544,91 @@ mod tests {
             Fixed::from_units(50),
             "it didn't jump"
         );
+    }
+
+    fn spinning(frames: u16, each: Duration) -> Animator {
+        let mut animator = Animator::new();
+        animator.spin(ms(0), SLOT, NonZeroU16::new(frames).unwrap(), each);
+        animator
+    }
+
+    #[test]
+    fn a_spin_shows_each_frame_for_its_time_and_then_the_first_again() {
+        let mut animator = spinning(3, ms(100));
+        let mut frame_at = |now| {
+            animator.step(now, Fixed::ONE);
+            animator.value(SLOT).round()
+        };
+
+        assert_eq!(frame_at(ms(0)), 0);
+        assert_eq!(frame_at(ms(99)), 0, "until its time is up");
+        assert_eq!(frame_at(ms(100)), 1);
+        assert_eq!(frame_at(ms(250)), 2);
+        assert_eq!(frame_at(ms(300)), 0, "round again");
+    }
+
+    #[test]
+    fn a_spin_started_long_after_the_last_step_shows_the_frame_of_now() {
+        let mut animator = Animator::new();
+
+        animator.spin(ms(5250), SLOT, NonZeroU16::new(10).unwrap(), ms(100));
+
+        assert_eq!(animator.value(SLOT), Fixed::from_units(2));
+    }
+
+    #[test]
+    fn a_step_that_comes_late_does_not_put_off_the_next_frame() {
+        let mut animator = spinning(10, ms(80));
+
+        assert_eq!(animator.step(ms(95), Fixed::ONE), Some(ms(160)));
+    }
+
+    #[test]
+    fn spins_at_one_speed_change_together_whenever_they_were_started() {
+        let other = Id::new(2);
+        let mut animator = spinning(10, ms(80));
+        animator.step(ms(130), Fixed::ONE);
+        animator.spin(ms(130), other, NonZeroU16::new(4).unwrap(), ms(80));
+
+        assert_eq!(
+            animator.step(ms(130), Fixed::ONE),
+            Some(ms(160)),
+            "the one started at 130 doesn't wait until 210"
+        );
+    }
+
+    #[test]
+    fn another_frame_makes_the_owner_dirty_however_coarse_the_grid_is() {
+        let mut animator = spinning(10, ms(100));
+        animator.own(SLOT, OWNER);
+        animator.step(ms(200), Fixed::ONE);
+        animator.clear_dirty();
+
+        animator.step(ms(300), Fixed::from_units(100));
+
+        assert!(animator.is_dirty(OWNER));
+    }
+
+    #[test]
+    fn once_the_last_spin_is_stopped_nothing_is_asked_for() {
+        let mut animator = spinning(10, ms(100));
+        animator.step(ms(250), Fixed::ONE);
+
+        animator.stop(SLOT);
+
+        assert_eq!(animator.step(ms(900), Fixed::ONE), None);
+        assert!(!animator.is_moving());
+        assert_eq!(
+            animator.value(SLOT),
+            Fixed::from_units(2),
+            "it stays on the frame it was showing"
+        );
+    }
+
+    #[test]
+    fn a_spin_of_one_frame_asks_for_nothing() {
+        let mut animator = spinning(1, ms(100));
+
+        assert_eq!(animator.step(ms(250), Fixed::ONE), None);
     }
 }

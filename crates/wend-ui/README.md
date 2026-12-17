@@ -185,3 +185,25 @@ assert_eq!(animator.value(WIDTH), Fixed::from_units(20));
 assert!(animator.step(Duration::from_millis(200), cell).is_none());
 assert_eq!(animator.value(WIDTH), Fixed::from_units(40));
 ```
+
+A value can also spin, such as the frame of a spinner. It counts through its frames until it is stopped, and frames are counted from the start of the run, so everything that spins at one speed changes in the same step.
+
+```rust
+use std::{num::NonZeroU16, time::Duration};
+
+use wend_ui::{Animator, Fixed, Id};
+
+const SPINNER: Id = Id::new(1);
+const FRAMES: [char; 4] = ['|', '/', '-', '\\'];
+let ms = Duration::from_millis;
+
+let mut animator = Animator::new();
+animator.spin(ms(0), SPINNER, NonZeroU16::new(4).unwrap(), ms(100));
+
+// Woken late, at 230, and the next frame is still at 300
+assert_eq!(animator.step(ms(230), Fixed::ONE), Some(ms(300)));
+assert_eq!(FRAMES[usize::try_from(animator.value(SPINNER).floor()).unwrap()], '-');
+
+animator.stop(SPINNER);
+assert_eq!(animator.step(ms(900), Fixed::ONE), None);
+```

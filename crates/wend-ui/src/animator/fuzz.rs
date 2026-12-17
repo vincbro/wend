@@ -1,5 +1,5 @@
-//! Drives an animator with random sets, motions, steps and owners, and checks it against a plain
-//! model of what it holds and of what is dirty.
+//! Drives an animator with random sets, motions, spins, stops, steps and owners, and checks it
+//! against a plain model of what it holds and of what is dirty.
 
 use std::time::Duration;
 
@@ -20,6 +20,15 @@ enum Call {
         units: i32,
         length: u64,
         easing: Easing,
+    },
+    Spin {
+        at: u64,
+        id: u32,
+        frames: u16,
+        each: u64,
+    },
+    Stop {
+        id: u32,
     },
     Step {
         at: u64,
@@ -56,10 +65,39 @@ fn call() -> impl Strategy<Value = Call> {
                 easing
             }
         ),
+        (0..2500u64, 0..4u32, 1..12u16, 1..400u64).prop_map(|(at, id, frames, each)| {
+            Call::Spin {
+                at,
+                id,
+                frames,
+                each,
+            }
+        }),
+        (0..4u32).prop_map(|id| Call::Stop { id }),
         (0..2500u64).prop_map(|at| Call::Step { at }),
         (0..4u32, 0..OWNERS).prop_map(|(id, owner)| Call::Own { id, owner }),
         Just(Call::ClearDirty),
     ]
+}
+
+/// What a value is in the middle of. A spin is its frames and the milliseconds of each.
+#[derive(Debug, Clone, Copy)]
+enum Moving {
+    Tween(Tween),
+    Spin { frames: u16, each: u64 },
+}
+
+impl Moving {
+    fn value(self, now: Duration) -> Fixed {
+        match self {
+            Self::Tween(tween) => tween.value(now),
+            Self::Spin { frames, each } => {
+                let millis = u64::try_from(now.as_millis()).unwrap();
+                let frame = millis / each % u64::from(frames);
+                Fixed::from_units(i32::try_from(frame).unwrap())
+            }
+        }
+    }
 }
 
 /// A value the animator holds, done the plain way.
@@ -67,7 +105,7 @@ fn call() -> impl Strategy<Value = Call> {
 struct Held {
     id: Id,
     value: Fixed,
-    motion: Option<Tween>,
+    motion: Option<Moving>,
     owner: Option<Id>,
     is_dirty: bool,
 }
@@ -108,7 +146,22 @@ impl Model {
             return;
         };
         let from = slot.motion.map_or(slot.value, |motion| motion.value(now));
-        slot.motion = Some(Tween::new(from, to, now, length, easing));
+        slot.motion = Some(Moving::Tween(Tween::new(from, to, now, length, easing)));
+    }
+
+    fn spin(&mut self, at: Duration, id: Id, frames: u16, each: u64) {
+        self.now = self.now.max(at);
+        let spin = Moving::Spin { frames, each };
+        self.set(id, spin.value(self.now));
+        if let Some(slot) = self.slot(id) {
+            slot.motion = Some(spin);
+        }
+    }
+
+    fn stop(&mut self, id: Id) {
+        if let Some(slot) = self.slot(id) {
+            slot.motion = None;
+        }
     }
 
     fn step(&mut self, at: Duration) {
@@ -119,9 +172,13 @@ impl Model {
                 continue;
             };
             let value = motion.value(now);
+            // At a step of one unit, a frame number that changed is another step too
             slot.is_dirty |= value.round() != slot.value.round();
             slot.value = value;
-            slot.motion = Some(motion).filter(|motion| !motion.is_finished(now));
+            slot.motion = Some(motion).filter(|motion| match motion {
+                Moving::Tween(tween) => !tween.is_finished(now),
+                Moving::Spin { .. } => true,
+            });
         }
     }
 
@@ -149,6 +206,15 @@ impl Model {
     fn is_moving(&self) -> bool {
         self.slots.iter().any(|slot| slot.motion.is_some())
     }
+
+    /// Whether anything will show as something else later, which a spin of one frame won't.
+    fn wants_wake(&self) -> bool {
+        self.slots.iter().any(|slot| match slot.motion {
+            Some(Moving::Tween(_)) => true,
+            Some(Moving::Spin { frames, .. }) => frames > 1,
+            None => false,
+        })
+    }
 }
 
 fn ms(millis: u64) -> Duration {
@@ -157,8 +223,8 @@ fn ms(millis: u64) -> Duration {
 
 proptest! {
     /// Whatever is done to it, an animator shows what the model does after every call, asks for
-    /// no wake while nothing moves and for one after the step while something does, and keeps its
-    /// own invariants, which every call checks.
+    /// no wake while nothing changes by itself and for one after the step while something does,
+    /// and keeps its own invariants, which every call checks.
     #[test]
     fn an_animator_shows_what_the_model_does_after_any_calls(
         calls in collection::vec(call(), 0..60),
@@ -177,6 +243,14 @@ proptest! {
                     let to = Fixed::from_units(units);
                     animator.animate(ms(at), Id::new(id), to, ms(length), easing);
                     model.animate(ms(at), Id::new(id), to, ms(length), easing);
+                }
+                Call::Spin { at, id, frames, each } => {
+                    animator.spin(ms(at), Id::new(id), NonZeroU16::new(frames).unwrap(), ms(each));
+                    model.spin(ms(at), Id::new(id), frames, each);
+                }
+                Call::Stop { id } => {
+                    animator.stop(Id::new(id));
+                    model.stop(Id::new(id));
                 }
                 Call::Step { at } => {
                     wake = animator.step(ms(at), Fixed::ONE);
@@ -202,7 +276,7 @@ proptest! {
             }
             prop_assert_eq!(animator.is_moving(), model.is_moving());
             if stepped {
-                prop_assert_eq!(wake.is_some(), model.is_moving(), "a wake exactly while it moves");
+                prop_assert_eq!(wake.is_some(), model.wants_wake(), "a wake exactly while something will change");
                 if let Some(wake) = wake {
                     prop_assert!(wake >= model.now + MIN_GAP, "a wake is no sooner than the gap");
                 }
