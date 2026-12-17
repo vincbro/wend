@@ -1,12 +1,14 @@
 use std::{collections::BTreeMap, path::Path, vec::Drain};
 
+use wend_ui::{Id, Size, Spec};
+
 use crate::{
     FilePath,
     config::Config,
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
     input::{Failure, Input, Message, Mode, PreviewFile, ShellEvent, action::Action},
-    layout::{Canvas, Element},
+    layout::{Canvas, units},
     output::Output,
     overlay::Overlays,
     places::Places,
@@ -39,6 +41,37 @@ use workspace::{Named, Workspace};
 /// editor's to draw into.
 const FRAME_COUNT: usize = 3;
 
+const SCRATCH: Id = Id::new(1);
+const STATUS_BAR: Id = Id::new(2);
+
+/// Where the scratch and the status bar are on a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Parts {
+    scratch: Rect,
+    status_bar: Rect,
+}
+
+impl Parts {
+    /// The status bar is the last row of `area`, and the scratch has the rows above it.
+    fn of(layout: &mut wend_ui::Layout, area: Area) -> Self {
+        layout.clear();
+        let bounds = Rect::new(0, 0, area);
+        let screen = units::to_units(bounds);
+        let room = Spec::column().size(Size::Fixed(screen.width), Size::Fixed(screen.height));
+        layout.open(None, room);
+        layout.leaf(SCRATCH, Spec::row().size(Size::GROW, Size::GROW));
+        let row = Size::units(i32::from(area.rows.min(1)));
+        layout.leaf(STATUS_BAR, Spec::row().size(Size::GROW, row));
+        layout.close();
+        layout.solve(screen, &mut ());
+        let cells = |id| layout.rect(id).map_or(bounds, units::to_cells);
+        Self {
+            scratch: cells(SCRATCH),
+            status_bar: cells(STATUS_BAR),
+        }
+    }
+}
+
 /// Holds the whole editor: the terminal's area, the scratch and the overlay over it, with the
 /// workspace of the documents that aren't shown.
 ///
@@ -48,6 +81,9 @@ const FRAME_COUNT: usize = 3;
 #[derive(Debug)]
 pub struct Editor {
     area: Area,
+    /// Solved again when the area changes, its memory reused.
+    layout: wend_ui::Layout,
+    parts: Parts,
     workspace: Workspace,
     scratch: Scratch,
     /// What the language servers find wrong, in the files that are open and the ones that aren't.
@@ -96,6 +132,12 @@ impl Editor {
         let scratch = Scratch::new(Rect::new(0, 0, area), config)?;
         let mut editor = Self {
             area,
+            layout: wend_ui::Layout::new(),
+            // Solved by the `fit_parts` below
+            parts: Parts {
+                scratch: Rect::new(0, 0, area),
+                status_bar: Rect::new(0, 0, area),
+            },
             workspace: Workspace::new(loader),
             scratch,
             diagnostics: diagnostics::Store::default(),
@@ -117,7 +159,7 @@ impl Editor {
             #[cfg(debug_assertions)]
             sent: None,
         };
-        editor.fit_scratch();
+        editor.fit_parts();
         editor.overlays.notifications_mut().fit(area.cols);
         editor.check_invariants();
         Ok(editor)
@@ -632,12 +674,10 @@ impl Editor {
         let bounds = Rect::new(0, 0, self.area);
         let mut canvas = Canvas::root(frame, &self.theme);
         canvas.set_border(self.config.border);
-        // The status bar docks first, so the scratch gets the rows that are left
-        let free = canvas.child(&mut self.status_bar, bounds);
-        canvas.child(&mut self.scratch, free);
-        // A float is placed in the whole frame, so it doesn't matter what is free
+        self.status_bar.render(self.parts.status_bar, &mut canvas);
+        self.scratch.render(&mut canvas);
         self.overlays
-            .render(bounds, free, &mut self.scratch, &mut canvas);
+            .render(bounds, self.parts.scratch, &mut self.scratch, &mut canvas);
         frame.finish_cursor();
         self.check_invariants();
     }
@@ -652,23 +692,16 @@ impl Editor {
     /// of date between the inputs of a batch.
     fn fit_to(&mut self, area: Area) {
         self.area = area;
-        self.fit_scratch();
+        self.fit_parts();
         self.overlays.notifications_mut().fit(area.cols);
         self.frame_pool.resize(area);
     }
 
-    /// Gives the scratch the rect its layout works out to, the same way a draw does, so the keys
-    /// that come before the next draw already act on it.
-    fn fit_scratch(&mut self) {
-        self.scratch.resize(self.scratch_rect());
-    }
-
-    /// Returns the rect the scratch fills, what the status bar leaves of the terminal.
-    fn scratch_rect(&self) -> Rect {
-        let bounds = Rect::new(0, 0, self.area);
-        let (_, free) = self.status_bar.layout().place(bounds, bounds);
-        let (rect, _) = self.scratch.layout().place(free, bounds);
-        rect
+    /// Lays out the screen and gives the scratch its part of it. It is done as soon as the size
+    /// is known and not at the draw, so the keys that come before the next draw already act on it.
+    fn fit_parts(&mut self) {
+        self.parts = Parts::of(&mut self.layout, self.area);
+        self.scratch.resize(self.parts.scratch);
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -702,9 +735,14 @@ impl Editor {
         self.server_logs.check_invariants();
 
         assert_eq!(
+            self.parts,
+            Parts::of(&mut wend_ui::Layout::new(), self.area),
+            "new and resize lay out the screen"
+        );
+        assert_eq!(
             self.scratch.rect(),
-            self.scratch_rect(),
-            "new and resize fit the scratch to what the status bar leaves"
+            self.parts.scratch,
+            "new and resize give the scratch its part of the screen"
         );
     }
 }

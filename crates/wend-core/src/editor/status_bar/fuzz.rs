@@ -7,7 +7,7 @@ use super::{Facts, StatusBar};
 use crate::{
     frame::{Area, Frame, Rect},
     input::Mode,
-    layout::{Canvas, Element},
+    layout::Canvas,
     server::ServerState,
     text_box::fuzz as text_box_fuzz,
     theme::Theme,
@@ -57,7 +57,7 @@ proptest! {
             let area = Area::new(area.cols, area.rows.min(1));
             let mut frame = Frame::new(area, None);
             let all = Rect::new(0, 0, area);
-            Canvas::root(&mut frame, &Theme::PLAIN).child(&mut status_bar, all);
+            status_bar.render(all, &mut Canvas::root(&mut frame, &Theme::PLAIN));
             prop_assert!(!status_bar.is_dirty(), "a draw leaves it clean");
         }
     }

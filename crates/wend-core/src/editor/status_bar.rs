@@ -1,12 +1,14 @@
 use std::{fmt::Write, mem};
 
+use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
+use wend_ui::{Fixed, Id, Layout, Size, Source, Spec};
 
 use super::servers;
 use crate::{
     frame::{Content, Look, Rect},
     input::Mode,
-    layout::{Canvas, Edge, Element, Layout, Size, text},
+    layout::{Canvas, text, units},
     server::ServerState,
 };
 
@@ -30,6 +32,19 @@ pub(super) struct Facts<'a> {
 
 /// The columns the block of the mode takes.
 const MODE_COLS: usize = 5;
+
+const MODE: Id = Id::new(1);
+/// What is between the mode and the name, which is as wide as puts the name in the middle.
+const BEFORE_NAME: Id = Id::new(2);
+const NAME: Id = Id::new(3);
+const ERRORS: Id = Id::new(4);
+const WARNINGS: Id = Id::new(5);
+const SERVER_MARK: Id = Id::new(6);
+const SERVER_NAME: Id = Id::new(7);
+const SERVER_TASK: Id = Id::new(8);
+const LANGUAGE: Id = Id::new(9);
+const POSITION: Id = Id::new(10);
+const TOTAL: Id = Id::new(11);
 
 /// The pieces of the right side, in the order a row too narrow drops them. The position is
 /// never dropped, and the mode and the name outlast all of these.
@@ -60,6 +75,7 @@ impl Segment {
 /// A piece of the right side as it is drawn.
 #[derive(Debug, Clone, Copy)]
 struct Piece<'a> {
+    id: Id,
     segment: Segment,
     /// The columns between it and the piece before it.
     gap: usize,
@@ -104,12 +120,15 @@ pub(super) struct StatusBar {
     /// The count of errors as it is drawn, empty for none, and likewise for warnings.
     error_count: String,
     warning_count: String,
+    /// Described and solved again by every draw, its memory reused.
+    layout: Layout,
     is_dirty: bool,
 }
 
 impl StatusBar {
     pub(super) fn new() -> Self {
         Self {
+            layout: Layout::new(),
             mode: Mode::Normal,
             name: String::new(),
             is_unsaved: false,
@@ -130,6 +149,11 @@ impl StatusBar {
             warning_count: String::new(),
             is_dirty: true,
         }
+    }
+
+    /// Whether what it shows changed since it was last drawn.
+    pub(super) fn is_dirty(&self) -> bool {
+        self.is_dirty
     }
 
     /// Makes `facts` what the row says.
@@ -203,7 +227,8 @@ impl StatusBar {
 
     /// The pieces on the right when `least` is the least one shown, in the order they are drawn.
     fn right_pieces(&self, least: Segment) -> impl Iterator<Item = Piece<'_>> {
-        let piece = |segment, gap, text, content| Piece {
+        let piece = |id, segment, gap, text, content| Piece {
+            id,
             segment,
             gap,
             text,
@@ -211,19 +236,38 @@ impl StatusBar {
         };
         let plain = Content::Status;
         [
-            piece(Segment::Counts, 2, &self.error_count, Content::StatusError),
             piece(
+                ERRORS,
+                Segment::Counts,
+                2,
+                &*self.error_count,
+                Content::StatusError,
+            ),
+            piece(
+                WARNINGS,
                 Segment::Counts,
                 1,
                 &self.warning_count,
                 Content::StatusWarning,
             ),
-            piece(Segment::ServerMark, 2, self.server_mark, plain),
-            piece(Segment::ServerName, 1, &self.server_name, plain),
-            piece(Segment::ServerTask, 1, &self.server_task, plain),
-            piece(Segment::Language, 2, &self.language, plain),
-            piece(Segment::Position, 2, &self.position, plain),
-            piece(Segment::Total, 2, &self.total, plain),
+            piece(SERVER_MARK, Segment::ServerMark, 2, self.server_mark, plain),
+            piece(
+                SERVER_NAME,
+                Segment::ServerName,
+                1,
+                &self.server_name,
+                plain,
+            ),
+            piece(
+                SERVER_TASK,
+                Segment::ServerTask,
+                1,
+                &self.server_task,
+                plain,
+            ),
+            piece(LANGUAGE, Segment::Language, 2, &self.language, plain),
+            piece(POSITION, Segment::Position, 2, &self.position, plain),
+            piece(TOTAL, Segment::Total, 2, &self.total, plain),
         ]
         .into_iter()
         .filter(move |piece| piece.segment >= least && !piece.text.is_empty())
@@ -247,72 +291,130 @@ impl StatusBar {
             .find(|&least| taken + self.right_cols(least) <= cols)
     }
 
-    fn render_facts(&self, rect: Rect, canvas: &mut Canvas<'_>) {
+    /// The columns of the name, with the dot of unsaved changes after it.
+    fn name_cols(&self) -> usize {
+        self.name.width() + if self.is_unsaved { 2 } else { 0 }
+    }
+
+    /// Adds the pieces of the right side to `layout`, each after its gap, and the column after
+    /// the last of them.
+    fn describe_right(&self, layout: &mut Layout, least: Segment) {
+        for (at, piece) in self.right_pieces(least).enumerate() {
+            let gap = if at == 0 { 1 } else { piece.gap };
+            layout.open(None, fixed(gap));
+            layout.close();
+            layout.leaf(piece.id, fixed(piece.text.width()));
+        }
+        layout.open(None, fixed(1));
+        layout.close();
+    }
+
+    /// Lays out the row in `rect`, with what there is no room for left out of it. Returns the
+    /// least piece of the right side that is in it, none when there is no right side.
+    fn lay_out(&mut self, rect: Rect) -> Option<Segment> {
         let cols = rect.area.width();
-        if cols < MODE_COLS {
+        let name_cols = self.name_cols();
+        // A column on the left of the name keeps it off the mode, the right side has its own
+        let with_name = self.right_side(MODE_COLS + 1 + name_cols, cols);
+        let least = with_name.or_else(|| self.right_side(MODE_COLS, cols));
+
+        // Out of the struct while it is filled, since the pieces borrow the rest of it
+        let mut layout = mem::take(&mut self.layout);
+        layout.clear();
+        let grow = Spec::row().size(Size::GROW, Size::GROW);
+        let area = units::to_units(rect);
+        layout.open(
+            None,
+            Spec::row().size(Size::Fixed(area.width), Size::Fixed(area.height)),
+        );
+        layout.leaf(MODE, fixed(MODE_COLS));
+        if with_name.is_some() {
+            // Gives up room when the right side needs it, which moves the name off the middle
+            let shrink = Size::Shrink {
+                min: Fixed::ONE,
+                max: Fixed::MAX,
+            };
+            layout.leaf(BEFORE_NAME, Spec::row().size(shrink, Size::GROW));
+            layout.leaf(NAME, fixed(name_cols));
+        }
+        layout.open(None, grow);
+        layout.close();
+        if let Some(least) = least {
+            self.describe_right(&mut layout, least);
+        }
+        layout.close();
+        let to_middle = (cols.saturating_sub(name_cols) / 2).saturating_sub(MODE_COLS);
+        layout.solve(area, &mut Measure(units::of(to_middle.saturating_as())));
+        self.layout = layout;
+        least
+    }
+
+    /// Draws the row into `rect` of `canvas`.
+    pub(super) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.is_dirty = false;
+        if rect.area.rows == 0 {
             return;
         }
+        let mut canvas = canvas.clipped(rect);
+        // The background reaches the end of the row, past what is said
+        for col in 0..rect.area.width() {
+            text::write(&mut canvas, rect, 0, col, " ", Look::from(Content::Status));
+        }
+        if rect.area.width() < MODE_COLS {
+            return;
+        }
+        let least = self.lay_out(rect);
+        let mut write = |id, text: &str, content| {
+            let Some(at) = self.layout.rect(id).map(units::to_cells) else {
+                return;
+            };
+            text::write(&mut canvas, at, 0, 0, text, Look::from(content));
+        };
         let (mode, content) = match self.mode {
             Mode::Normal => (" NOR ", Content::StatusNormal),
             Mode::Select => (" SEL ", Content::StatusSelect),
             Mode::Insert => (" INS ", Content::StatusInsert),
         };
-        text::write(canvas, rect, 0, 0, mode, Look::from(content));
-
-        let mark_cols = if self.is_unsaved { 2 } else { 0 };
-        let name_cols = self.name.width() + mark_cols;
-        // A column on the left of the name keeps it off the mode, the right side has its own
-        let with_name = self.right_side(MODE_COLS + 1 + name_cols, cols);
-        let Some(least) = with_name.or_else(|| self.right_side(MODE_COLS, cols)) else {
+        write(MODE, mode, content);
+        if let Some(name) = self.layout.rect(NAME).map(units::to_cells) {
+            let style = Look::from(Content::Status);
+            let end = text::write(&mut canvas, name, 0, 0, &self.name, style);
+            if self.is_unsaved {
+                text::write(&mut canvas, name, 0, end, " ●", style);
+            }
+        }
+        let Some(least) = least else {
             return;
         };
-        let right = cols - self.right_cols(least);
-        let mut col = right;
-        for (at, piece) in self.right_pieces(least).enumerate() {
-            col += if at == 0 { 1 } else { piece.gap };
-            col = text::write(canvas, rect, 0, col, piece.text, Look::from(piece.content));
-        }
-        if with_name.is_none() {
-            return;
-        }
-        // In the middle of the whole row, unless one of the sides is there
-        let start = ((cols - name_cols) / 2).clamp(MODE_COLS + 1, right - name_cols);
-        let end = text::write(
-            canvas,
-            rect,
-            0,
-            start,
-            &self.name,
-            Look::from(Content::Status),
-        );
-        if self.is_unsaved {
-            text::write(canvas, rect, 0, end, " ●", Look::from(Content::Status));
+        for piece in self.right_pieces(least) {
+            let Some(at) = self.layout.rect(piece.id).map(units::to_cells) else {
+                continue;
+            };
+            text::write(&mut canvas, at, 0, 0, piece.text, Look::from(piece.content));
         }
     }
 }
 
-impl Element for StatusBar {
-    fn is_dirty(&self) -> bool {
-        self.is_dirty
+/// A box of `cols` columns, as tall as the row.
+fn fixed(cols: usize) -> Spec {
+    Spec::row().size(Size::units(cols.saturating_as()), Size::GROW)
+}
+
+/// How wide the leaves of the row are that aren't a fixed size, which is only what is before the
+/// name.
+struct Measure(Fixed);
+
+impl Source for Measure {
+    fn width(&mut self, id: Id) -> Fixed {
+        if id == BEFORE_NAME {
+            self.0
+        } else {
+            Fixed::ZERO
+        }
     }
 
-    fn layout(&self) -> Layout {
-        Layout::Dock {
-            edge: Edge::Bottom,
-            size: Size::Fixed(1),
-        }
-    }
-
-    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        self.is_dirty = false;
-        if rect.area.rows == 0 {
-            return;
-        }
-        // The background reaches the end of the row, past what is said
-        for col in 0..rect.area.width() {
-            text::write(canvas, rect, 0, col, " ", Look::from(Content::Status));
-        }
-        self.render_facts(rect, canvas);
+    fn height(&mut self, _id: Id, _width: Fixed) -> Fixed {
+        Fixed::ZERO
     }
 }
 
@@ -424,7 +526,7 @@ mod tests {
     fn drawn(status_bar: &mut StatusBar, cols: u16, rows: u16) -> Frame {
         let mut frame = Frame::new(Area::new(cols, rows), None);
         let all = Rect::new(0, 0, Area::new(cols, rows));
-        Canvas::root(&mut frame, &Theme::PLAIN).child(status_bar, all);
+        status_bar.render(all, &mut Canvas::root(&mut frame, &Theme::PLAIN));
         frame
     }
 
@@ -432,7 +534,11 @@ mod tests {
     fn row(facts: &Facts<'_>, cols: u16) -> String {
         let mut status_bar = StatusBar::new();
         status_bar.update(facts);
-        drawn(&mut status_bar, cols, 1)
+        shown(&mut status_bar, cols)
+    }
+
+    fn shown(status_bar: &mut StatusBar, cols: u16) -> String {
+        drawn(status_bar, cols, 1)
             .row(0)
             .iter()
             .filter(|cell| !cell.covered)

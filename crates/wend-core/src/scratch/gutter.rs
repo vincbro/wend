@@ -47,13 +47,7 @@ impl Gutter {
         self.width
     }
 
-    /// Splits the view's `rect` into the gutter and the part left for the text.
-    #[must_use]
-    pub(super) fn split(self, rect: Rect) -> (Rect, Rect) {
-        rect.split_left(self.width)
-    }
-
-    /// Writes the numbers of the first `rows_with_text` rows into the gutter part of `rect`,
+    /// Writes the numbers of the first `rows_with_text` rows into `rect`, which is the gutter's,
     /// and blanks the rest.
     ///
     /// The cursor's row shows its line number, counted from 1. Every other row shows how many
@@ -68,7 +62,6 @@ impl Gutter {
         rows_with_text: usize,
         head: Option<Head>,
     ) {
-        let (rect, _) = self.split(rect);
         let numbers = rect.pad_right(self.padding);
         for row in 0..rect.area.height() {
             blank_row(canvas, rect, row);
@@ -202,15 +195,6 @@ mod tests {
 
     const HEAD: Head = Head { row: 5, line: 41 };
 
-    /// How many columns the gutter takes.
-    fn width(gutter: Gutter) -> u16 {
-        gutter
-            .split(Rect::new(0, 0, Area::new(u16::MAX, 1)))
-            .0
-            .area
-            .cols
-    }
-
     /// A gutter four columns wide, in a view of eight.
     fn gutter() -> Gutter {
         Gutter::new(0, 8, line_numbers())
@@ -230,7 +214,7 @@ mod tests {
         let theme = probe::theme();
         gutter().render(
             &mut Canvas::root(&mut frame, &theme),
-            Rect::new(0, 0, area),
+            Rect::new(0, 0, Area::new(4, rows)),
             rows_with_text,
             head,
         );
@@ -239,7 +223,7 @@ mod tests {
 
     #[test]
     fn the_gutter_grows_with_the_largest_number() {
-        let width = |largest| width(Gutter::new(largest, 100, line_numbers()));
+        let width = |largest| Gutter::new(largest, 100, line_numbers()).width();
 
         assert_eq!(width(0), 4, "three digits and the padding at the least");
         assert_eq!(width(999), 4, "still three digits");
@@ -250,22 +234,10 @@ mod tests {
     #[test]
     fn the_gutter_takes_at_most_half_of_the_view() {
         assert_eq!(
-            width(Gutter::new(1_000, 6, line_numbers())),
+            Gutter::new(1_000, 6, line_numbers()).width(),
             3,
             "half of 6, not the 5 it wants"
         );
-    }
-
-    #[test]
-    fn the_gutter_splits_off_the_left_of_a_rect() {
-        let (gutter, text) = gutter().split(Rect::new(2, 1, Area::new(8, 3)));
-
-        assert_eq!(
-            (gutter.col, gutter.area.cols),
-            (2, 4),
-            "the gutter comes first"
-        );
-        assert_eq!((text.col, text.area.cols), (6, 4), "the text gets the rest");
     }
 
     #[test]
@@ -325,7 +297,7 @@ mod tests {
     fn a_shorter_number_leaves_none_of_the_last_draw_behind() {
         let area = Area::new(8, 1);
         let mut frame = Frame::new(area, None);
-        let rect = Rect::new(0, 0, area);
+        let rect = Rect::new(0, 0, Area::new(4, 1));
 
         // One canvas, so the second draw lands on what the first one wrote
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
@@ -342,7 +314,7 @@ mod tests {
 
         Gutter::new(0, 6, line_numbers()).render(
             &mut Canvas::root(&mut frame, &Theme::PLAIN),
-            Rect::new(0, 0, area),
+            Rect::new(0, 0, Area::new(3, 1)),
             1,
             Some(Head { row: 0, line: 122 }),
         );

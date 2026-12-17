@@ -3,11 +3,11 @@
 use std::time::Duration;
 
 use az::SaturatingAs;
-use wend_ui::{Align, Animator, Easing, Fixed, Id, Insets, Layout, Size, Source, Spec, snap};
+use wend_ui::{Align, Animator, Easing, Fixed, Id, Insets, Layout, Size, Source, Spec};
 
 use crate::{
     frame::{Area, Rect},
-    layout::Element,
+    layout::{Element, units},
     text_box::{TextBox, search_box::SearchBox},
 };
 
@@ -184,7 +184,7 @@ impl Window {
             (1 + rows).min(room)
         };
         let is_beside = has_preview && target > 0 && columns.preview.is_some();
-        let body = units(target);
+        let body = units::of(target);
         let (shift, slide) = match columns.preview {
             Some((beside, _)) if !is_beside => (0, bounds.area.cols - beside),
             _ => (columns.shift, 0),
@@ -197,15 +197,15 @@ impl Window {
             if self.is_beside != is_beside {
                 let now = self.now;
                 self.animator
-                    .animate(now, SHIFT, units(shift), BESIDE, Easing::EaseOut);
+                    .animate(now, SHIFT, units::of(shift), BESIDE, Easing::EaseOut);
                 self.animator
-                    .animate(now, SLIDE, units(slide), BESIDE, Easing::EaseOut);
+                    .animate(now, SLIDE, units::of(slide), BESIDE, Easing::EaseOut);
             }
         } else {
             self.screen = Some(bounds.area);
             self.animator.set(BODY, body);
-            self.animator.set(SHIFT, units(shift));
-            self.animator.set(SLIDE, units(slide));
+            self.animator.set(SHIFT, units::of(shift));
+            self.animator.set(SLIDE, units::of(slide));
         }
         self.target = target;
         self.is_beside = is_beside;
@@ -230,7 +230,7 @@ impl Window {
         // Room on the right of what is centered moves it left by half of it
         let shift = self.animator.value(SHIFT).round().saturating_as::<u16>();
         let off_middle = Insets {
-            right: units(2 * shift),
+            right: units::of(2 * shift),
             ..Insets::all(Fixed::ZERO)
         };
         let width = Size::units(i32::from(Columns::of(bounds.area.cols).width));
@@ -268,8 +268,8 @@ impl Window {
             most: bounds.area.rows.saturating_sub(2 * BORDER),
             results: (body - Fixed::ONE).max(Fixed::ZERO),
         };
-        layout.solve(to_units(bounds), &mut measure);
-        let cells = |id| layout.rect(id).map(to_cells);
+        layout.solve(units::to_units(bounds), &mut measure);
+        let cells = |id| layout.rect(id).map(units::to_cells);
         let none = Rect::new(bounds.col, bounds.row, Area::new(0, 0));
         Parts {
             window: cells(WINDOW).unwrap_or(none),
@@ -306,29 +306,4 @@ impl Source for Measure<'_> {
             _ => Fixed::ZERO,
         }
     }
-}
-
-fn units(cells: u16) -> Fixed {
-    Fixed::from_units(i32::from(cells))
-}
-
-fn to_units(cells: Rect) -> wend_ui::Rect {
-    wend_ui::Rect::new(
-        units(cells.col),
-        units(cells.row),
-        units(cells.area.cols),
-        units(cells.area.rows),
-    )
-}
-
-fn to_cells(rect: wend_ui::Rect) -> Rect {
-    let snapped = snap(rect, Fixed::ONE);
-    Rect::new(
-        snapped.left.saturating_as(),
-        snapped.top.saturating_as(),
-        Area::new(
-            snapped.width.saturating_as(),
-            snapped.height.saturating_as(),
-        ),
-    )
 }

@@ -1,6 +1,7 @@
 use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 
 use crop::Rope;
+use wend_ui::{Align, Id, Layout, Size, Spec};
 
 use crate::{
     buffer::{Buffer, Change, Changes},
@@ -11,7 +12,7 @@ use crate::{
         action::{Action, TextBoxAction},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size},
+    layout::{Canvas, Element, units},
     syntax::{Grammar, LanguageTag, Loader},
     text_box::{TextBox, annotations::AnnotationList, hover_box::HoverBox},
 };
@@ -23,8 +24,45 @@ use gutter::Gutter;
 #[cfg(test)]
 mod fuzz;
 
+const GUTTER: Id = Id::new(1);
+const TEXT: Id = Id::new(2);
+
 /// The columns of text a text box is wide at most, for a language that says nothing else.
 const MAX_TEXT_WIDTH: u16 = 100;
+
+/// Where the parts of a scratch are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Parts {
+    gutter: Rect,
+    text: Rect,
+}
+
+impl Parts {
+    /// Lays out a gutter of `gutter` columns and at most `max_width` columns of text next to it,
+    /// the two centered in `rect`.
+    fn of(layout: &mut Layout, rect: Rect, gutter: u16, max_width: u16) -> Self {
+        layout.clear();
+        let area = units::to_units(rect);
+        let room = Spec::row().size(Size::Fixed(area.width), Size::Fixed(area.height));
+        layout.open(None, room.main(Align::Center));
+        // max_width comes from config and can be u16::MAX
+        let widest = i32::from(gutter) + i32::from(max_width);
+        layout.open(None, Spec::row().size(Size::grow_to(widest), Size::GROW));
+        layout.leaf(
+            GUTTER,
+            Spec::row().size(Size::Fixed(units::of(gutter)), Size::GROW),
+        );
+        layout.leaf(TEXT, Spec::row().size(Size::GROW, Size::GROW));
+        layout.close();
+        layout.close();
+        layout.solve(area, &mut ());
+        let cells = |id| layout.rect(id).map_or(rect, units::to_cells);
+        Self {
+            gutter: cells(GUTTER),
+            text: cells(TEXT),
+        }
+    }
+}
 
 /// Cached 1-based line and grapheme column for a `(buffer_version, head_byte)` pair.
 #[derive(Debug, Clone, Copy)]
@@ -45,6 +83,9 @@ pub struct Scratch {
     text_box: TextBox,
     rect: Rect,
     gutter: Gutter,
+    /// Solved again by every `fit`, its memory reused.
+    layout: Layout,
+    parts: Parts,
     line_numbers: LineNumbers,
     /// The most columns of text a line has, which the text is centered at.
     max_width: u16,
@@ -65,6 +106,12 @@ impl Scratch {
             gutter: Self::gutter_for(&text_box, rect, config.line_numbers),
             text_box,
             rect,
+            layout: Layout::new(),
+            // Solved by the `fit` below
+            parts: Parts {
+                gutter: rect,
+                text: rect,
+            },
             line_numbers: config.line_numbers,
             max_width: MAX_TEXT_WIDTH,
             tab_width: None,
@@ -288,7 +335,13 @@ impl Scratch {
     /// Fits the text box to the part of the scratch the gutter leaves for it.
     fn fit(&mut self) {
         self.gutter = Self::gutter_for(&self.text_box, self.rect, self.line_numbers);
-        self.text_box.resize(self.text_rect());
+        self.parts = Parts::of(
+            &mut self.layout,
+            self.rect,
+            self.gutter.width(),
+            self.max_width,
+        );
+        self.text_box.resize(self.parts.text);
     }
 
     /// Returns the gutter `text_box` needs in a scratch at `rect`.
@@ -301,21 +354,6 @@ impl Scratch {
             rect.area.cols,
             line_numbers,
         )
-    }
-
-    /// Returns the part of the scratch the gutter and the text take: the gutter and a full
-    /// width of text, centered in the scratch, or all of it when that is narrower.
-    fn block(&self) -> Rect {
-        // max_width comes from config and can be u16::MAX
-        let width = self.gutter.width().saturating_add(self.max_width);
-        Layout::Fit(Fit::centered(Size::Fixed(width), Size::Fill))
-            .place(self.rect, self.rect)
-            .0
-    }
-
-    /// Returns the part of the scratch the text is laid out in, to the right of the gutter.
-    fn text_rect(&self) -> Rect {
-        self.gutter.split(self.block()).1
     }
 
     /// Returns where the head is in the frame, none if the area is empty, see
@@ -334,8 +372,18 @@ impl Scratch {
         self.text_box.check_invariants();
         assert_eq!(
             self.text_box.rect(),
-            self.text_rect(),
+            self.parts.text,
             "fit gives the text box what the gutter leaves"
+        );
+        assert_eq!(
+            self.parts,
+            Parts::of(
+                &mut Layout::new(),
+                self.rect,
+                self.gutter.width(),
+                self.max_width
+            ),
+            "fit lays the parts out again after whatever moves them"
         );
         assert_eq!(
             self.gutter.width(),
@@ -345,30 +393,32 @@ impl Scratch {
     }
 }
 
-impl Element for Scratch {
-    fn is_dirty(&self) -> bool {
+impl Scratch {
+    /// Whether what it shows changed since it was last drawn.
+    pub(crate) fn is_dirty(&self) -> bool {
         self.text_box.is_dirty()
     }
 
-    /// Takes all the room it is given, and centers the text in it itself.
-    fn layout(&self) -> Layout {
-        Layout::FILL
-    }
-
-    /// Writes the gutter and the text into `canvas`, and puts the cursor where the head is.
-    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        self.resize(rect);
-        let text_rect = self.text_rect();
+    /// Writes the gutter and the text into its rect of `canvas`, and puts the cursor where the
+    /// head is.
+    pub(crate) fn render(&mut self, canvas: &mut Canvas<'_>) {
+        let rect = self.rect;
+        let text = self.parts.text;
+        let mut canvas = canvas.clipped(rect);
         // A note after a line may use the room the centered text leaves
-        let spill = (rect.col + rect.area.cols).saturating_sub(text_rect.col + text_rect.area.cols);
+        let spill = (rect.col + rect.area.cols).saturating_sub(text.col + text.area.cols);
         self.text_box.set_note_spill(spill);
-        canvas.child(&mut self.text_box, text_rect);
+        canvas.child(&mut self.text_box, text);
         let head = self
             .text_box
             .head_row_and_line()
             .map(|(row, line)| gutter::Head { row, line });
-        self.gutter
-            .render(canvas, self.block(), self.text_box.rows_with_text(), head);
+        self.gutter.render(
+            &mut canvas,
+            self.parts.gutter,
+            self.text_box.rows_with_text(),
+            head,
+        );
     }
 }
 
@@ -402,8 +452,7 @@ mod tests {
     /// Renders the scratch into a frame that is exactly as big as it is.
     fn rendered(scratch: &mut Scratch) -> Frame {
         let mut frame = Frame::new(scratch.rect.area, None);
-        let rect = scratch.rect;
-        scratch.render(rect, &mut Canvas::root(&mut frame, &Theme::PLAIN));
+        scratch.render(&mut Canvas::root(&mut frame, &Theme::PLAIN));
         frame
     }
 
@@ -515,14 +564,13 @@ mod tests {
     fn the_gutter_widens_past_999_lines_and_the_text_gives_up_a_column() {
         let mut scratch = scratch(&"a\n".repeat(998), 20, 5);
         assert_eq!(scratch.gutter.width(), 4, "999 lines fit three digits");
-        assert_eq!(scratch.text_rect().area.cols, 20);
+        assert_eq!(scratch.parts.text.area.cols, 20);
 
         scratch.perform(TextBoxAction::OpenLine);
 
         assert_eq!(scratch.gutter.width(), 5, "1000 lines need a fourth digit");
         assert_eq!(
-            scratch.text_rect().area.cols,
-            19,
+            scratch.parts.text.area.cols, 19,
             "the text gave up a column"
         );
     }
@@ -539,7 +587,7 @@ mod tests {
         assert_eq!(scratch.gutter.width(), 5, "1000 lines need a fourth digit");
         assert_eq!(
             scratch.text_box.rect(),
-            scratch.text_rect(),
+            scratch.parts.text,
             "and the text fits"
         );
     }
@@ -551,7 +599,7 @@ mod tests {
         scratch.open_buffer(Buffer::from("abc"));
 
         assert_eq!(scratch.gutter.width(), 3, "half of 6, not the 4 it wants");
-        assert_eq!(scratch.text_rect().area.cols, 3);
+        assert_eq!(scratch.parts.text.area.cols, 3);
         assert!(scratch.cursor_position().is_some());
     }
 
@@ -560,12 +608,11 @@ mod tests {
         let scratch = scratch("abc", 200, 3);
 
         assert_eq!(
-            scratch.text_rect().area.cols,
-            MAX_TEXT_WIDTH,
+            scratch.parts.text.area.cols, MAX_TEXT_WIDTH,
             "the text stops at the max text width"
         );
         assert_eq!(
-            scratch.block().col,
+            scratch.parts.gutter.col,
             (scratch.rect.area.cols - scratch.gutter.width() - MAX_TEXT_WIDTH) / 2,
             "the gutter and the text share the space around them evenly"
         );
@@ -577,8 +624,8 @@ mod tests {
         scratch.set_layout(Some(u16::MAX), None);
 
         assert_eq!(
-            scratch.block(),
-            scratch.rect,
+            (scratch.parts.gutter.col, scratch.parts.text.area.cols),
+            (0, scratch.rect.area.cols - scratch.gutter.width()),
             "a max width wider than the screen fills the scratch without overflowing"
         );
     }
