@@ -7,6 +7,8 @@ pub enum Handled {
     Consumed,
     /// It was no use to the layer, and goes to the one below.
     Ignored,
+    /// It was used, goes no further, and the layer is done: it begins to close.
+    Close,
 }
 
 /// What came of a key that went down the stack.
@@ -14,7 +16,8 @@ pub enum Handled {
 pub enum Press {
     /// A layer used it.
     Consumed,
-    /// It was the escape key, and a layer that closes on it began to close.
+    /// A layer began to close: it said it was done with the key, or the key was an escape it
+    /// had no use for and it closes on those.
     Closed,
     /// No layer had a use for it, or a modal one stopped it.
     Ignored,
@@ -22,10 +25,9 @@ pub enum Press {
 
 /// One layer: what the consumer keeps for it, and how it takes keys.
 ///
-/// A layer that is `modal` is the last that gets a key, so what is under it never sees one. A layer
-/// that `closes_on_escape` takes the escape key as the end of it, and no other layer gets that
-/// one. A layer that doesn't is given the escape key like any other, and passes it down when it
-/// ignores it.
+/// A layer that is `modal` is the last that gets a key, so what is under it never sees one. The
+/// escape key is given to a layer like any other. A layer that `closes_on_escape` and has no use
+/// for it closes, and no layer under it gets that one.
 #[derive(Debug, Clone)]
 pub struct Layer<Content> {
     content: Content,
@@ -63,7 +65,7 @@ impl<Content> Layer<Content> {
         self
     }
 
-    /// Makes escape close it, and go no further.
+    /// Makes an escape it has no use for close it, and go no further.
     #[must_use]
     pub const fn closing_on_escape(mut self) -> Self {
         self.closes_on_escape = true;
@@ -93,13 +95,15 @@ impl<Content> Layer<Content> {
     }
 }
 
-/// Layers one over another, the first at the bottom. A layer is closed in three steps so that it
-/// can leave with an animation: it is told to close, its exit is started with `begin_exits`, and
-/// it is taken away by `sweep` once the exit is over. While it is closing it is drawn and gets no
-/// keys.
+/// Layers one over another, the first at the bottom. A layer begins to close in one of three
+/// ways: it is told to (`close`, `close_top`, `close_all`), it answers [`Handled::Close`], or it
+/// closes on an escape. While it is closing it
+/// gets no keys, and it stays until the consumer takes it away: at once with `finish_closing`, or
+/// with an animation by starting its exit with `begin_exits` and taking it away with `sweep` once
+/// the exit is over.
 ///
 /// What holds after every call: a key is only ever given to a layer that is open, from the top
-/// down, and a layer leaves the stack only after its exit began and `sweep` was told it was over.
+/// down, and only a layer that began to close leaves the stack.
 #[derive(Debug, Clone)]
 pub struct Stack<Content> {
     layers: Vec<Layer<Content>>,
@@ -168,6 +172,31 @@ impl<Content> Stack<Content> {
         before - self.layers.len()
     }
 
+    /// Tells the topmost layer that is open to close, if there is one.
+    pub fn close_top(&mut self) {
+        if let Some(layer) = self.layers.iter_mut().rfind(|layer| !layer.is_closing()) {
+            layer.phase = Phase::Closing;
+        }
+    }
+
+    /// Tells every layer that is open to close.
+    pub fn close_all(&mut self) {
+        for layer in self.layers.iter_mut().filter(|layer| !layer.is_closing()) {
+            layer.phase = Phase::Closing;
+        }
+    }
+
+    /// Takes away every layer that began to close, however it did and wherever its exit has got
+    /// to, and hands each to `closed`, from the top down. Every way of closing ends here, so what
+    /// has to be done when a layer closes is written once, in `closed`.
+    pub fn finish_closing(&mut self, mut closed: impl FnMut(Content)) {
+        for index in (0..self.layers.len()).rev() {
+            if self.layers[index].is_closing() {
+                closed(self.layers.remove(index).content);
+            }
+        }
+    }
+
     /// Takes a key down the stack from the top, to `handle` for each layer, until one consumes it.
     /// `is_escape` says whether the key is the one that closes layers.
     pub fn press<Key: Copy>(
@@ -181,12 +210,17 @@ impl<Content> Stack<Content> {
             if layer.is_closing() {
                 continue;
             }
+            match handle(&mut layer.content, key) {
+                Handled::Consumed => return Press::Consumed,
+                Handled::Close => {
+                    layer.phase = Phase::Closing;
+                    return Press::Closed;
+                }
+                Handled::Ignored => {}
+            }
             if is_escape && layer.closes_on_escape {
                 layer.phase = Phase::Closing;
                 return Press::Closed;
-            }
-            if handle(&mut layer.content, key) == Handled::Consumed {
-                return Press::Consumed;
             }
             if layer.is_modal {
                 return Press::Ignored;
@@ -275,6 +309,16 @@ mod tests {
     }
 
     #[test]
+    fn escape_a_layer_uses_does_not_close_it() {
+        let mut stack = Stack::new();
+        stack.push(taking("\u{1b}").closing_on_escape());
+
+        assert_eq!(press(&mut stack, '\u{1b}', true), Press::Consumed);
+
+        assert_eq!(open(&stack).len(), 1);
+    }
+
+    #[test]
     fn escape_passes_down_through_a_layer_that_does_not_close_on_it() {
         let mut stack = Stack::new();
         stack.push(taking("").closing_on_escape());
@@ -320,6 +364,45 @@ mod tests {
         stack.begin_exits(|_| {});
         assert_eq!(stack.sweep(|_| false), 0, "its exit hasn't finished");
         assert_eq!(stack.sweep(|_| true), 1);
+        assert_eq!(stack.len(), 1);
+    }
+
+    #[test]
+    fn a_layer_that_says_it_is_done_closes_and_the_key_goes_no_further() {
+        let mut stack = Stack::new();
+        stack.push(taking("under"));
+        stack.push(taking("over"));
+        let mut given = Vec::new();
+
+        let press = stack.press('\n', false, |name, _| {
+            given.push(*name);
+            Handled::Close
+        });
+
+        assert_eq!(press, Press::Closed);
+        assert_eq!(given, ["over"]);
+        assert_eq!(open(&stack), ["under"]);
+    }
+
+    #[test]
+    fn every_closing_layer_is_handed_over_from_the_top_down() {
+        let mut stack = Stack::new();
+        stack.push(taking("a"));
+        stack.push(taking("b"));
+        stack.push(taking("c"));
+        stack.close(0);
+        stack.begin_exits(|_| {});
+        stack.close(2);
+        let mut closed = Vec::new();
+
+        stack.finish_closing(|takes| closed.push(takes));
+
+        assert_eq!(
+            closed,
+            ["c", "a"],
+            "one that was leaving and one that only closed"
+        );
+        assert_eq!(open(&stack), ["b"]);
         assert_eq!(stack.len(), 1);
     }
 
