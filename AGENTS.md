@@ -13,7 +13,7 @@ Use the `review` skill to review a change and the `commit` skill to commit. Run 
 
 - `just check`: the gate. It must pass before a change is done.
 - `just fix`: clippy's fixes, then formatting.
-- `just check-full`: the gate with the long property tests. Run it after touching a stateful type.
+- `just check-full`: the gate with the long property tests. It is slow, so never run it without an OK from the user. `just check` is enough to call a change done.
 - `just bench`: run it to measure a change to a hot path.
 
 ## What to read
@@ -39,6 +39,14 @@ These differ from other editors on purpose. Don't "fix" them or propose the alte
 - Page down puts the cursor on the last visible row and page up on the first, so it can move less than a full page.
 - Benchmarks are plain criterion. No custom result storage or compare tooling.
 - Number conversions use `az`. Where `exact` is needed it panics in debug builds and saturates in release. No `dhat-rs` for allocation tests.
+
+## Working against the grain
+
+`wend-ui` and `wend-term` are ours, and their APIs are still being found by using them. If using one is ugly or messy (a workaround, state taken out and put back, the same glue written twice, logic in the editor that looks like the library's job), don't work around it quietly. Flag it to the user with the code that shows it, and we think about how to improve the API.
+
+## READMEs
+
+The root and every crate have a README with code examples. A change to what one describes or shows updates it in the same change. The Rust examples of the library crates run as doctests, so `just check` fails on a stale one.
 
 ## Working with the user
 
