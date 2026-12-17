@@ -30,6 +30,8 @@ use crate::{
     trust::Trust,
 };
 
+#[cfg(test)]
+mod fake;
 mod framing;
 #[cfg(test)]
 mod fuzz;
@@ -42,12 +44,28 @@ pub(crate) use session::Document;
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
 
 enum Message {
-    Document { path: FilePath, document: Document },
-    Heard { server: usize, heard: Heard },
-    Close { path: FilePath },
-    Saved { path: FilePath },
-    Trust { folder: Box<Path>, trusted: bool },
-    Stop,
+    Document {
+        path: FilePath,
+        document: Document,
+    },
+    Heard {
+        server: usize,
+        heard: Heard,
+    },
+    Close {
+        path: FilePath,
+    },
+    Saved {
+        path: FilePath,
+    },
+    Trust {
+        folder: Box<Path>,
+        trusted: bool,
+    },
+    /// Ends the servers, killing the ones that are still running after `wait`.
+    Stop {
+        wait: Duration,
+    },
 }
 
 /// The handle on the thread of the servers. Dropping it ends them, and waits until they have.
@@ -100,6 +118,12 @@ impl Lsp {
         drop(self.messages.send(Message::Close { path }));
     }
 
+    /// Ends the servers like a drop does, but gives them `wait` to end by themselves.
+    #[cfg(test)]
+    fn stop_within(self, wait: Duration) {
+        drop(self.messages.send(Message::Stop { wait }));
+    }
+
     /// Trusts `folder` or stops trusting it. The servers that may now run are started, and the
     /// ones that may no longer are killed.
     pub(crate) fn trust(&self, folder: Box<Path>, trusted: bool) {
@@ -109,7 +133,8 @@ impl Lsp {
 
 impl Drop for Lsp {
     fn drop(&mut self) {
-        drop(self.messages.send(Message::Stop));
+        let wait = SHUTDOWN_WAIT;
+        drop(self.messages.send(Message::Stop { wait }));
         if let Some(thread) = self.thread.take() {
             drop(thread.join());
         }
@@ -174,6 +199,7 @@ struct Manager {
 
 impl Manager {
     fn serve(mut self, waiting: &mpsc::Receiver<Message>) {
+        let mut wait = SHUTDOWN_WAIT;
         for message in waiting {
             match message {
                 Message::Document { path, document } => self.sync(&path, document),
@@ -181,10 +207,13 @@ impl Manager {
                 Message::Saved { path } => self.saved(path),
                 Message::Trust { folder, trusted } => self.set_trust(&folder, trusted),
                 Message::Heard { server, heard } => self.heard(server, heard),
-                Message::Stop => break,
+                Message::Stop { wait: asked } => {
+                    wait = asked;
+                    break;
+                }
             }
         }
-        self.stop(waiting);
+        self.stop(waiting, wait);
     }
 
     fn sync(&mut self, path: &FilePath, document: Document) {
@@ -399,13 +428,13 @@ impl Manager {
     }
 
     /// Asks every server to end, and kills the ones that haven't after a short wait.
-    fn stop(mut self, waiting: &mpsc::Receiver<Message>) {
+    fn stop(mut self, waiting: &mpsc::Receiver<Message>, wait: Duration) {
         for (process, session) in self.servers.iter_mut().filter_map(Slot::running_mut) {
             let mut out = Vec::new();
             session.shutdown(&mut out);
             send(process, out);
         }
-        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        let deadline = Instant::now() + wait;
         while self.is_any_running() && Instant::now() < deadline {
             // Short, since a server's output may end before its process does
             if let Ok(Message::Heard { server, heard }) =
@@ -514,9 +543,10 @@ fn json(value: &config::Value) -> Value {
 mod tests {
     use std::{fs, os::unix::fs::symlink};
 
-    use wend_core::{Rope, config::Config};
+    use serde_json::json;
+    use wend_core::{Rope, config::Config, diagnostics::Unit};
 
-    use super::*;
+    use super::{fake::Client, *};
     use crate::files::testing::folder;
 
     /// The handle with one server, `script` run by `sh`, for the language `x`.
@@ -766,6 +796,180 @@ mod tests {
         }
         drop(lsp);
         drop(fs::remove_dir_all(folder));
+    }
+
+    fn is(method: &str) -> impl Fn(&Value) -> bool {
+        move |message| message["method"] == method
+    }
+
+    /// A rule for the fake server: when it is opened a document, it publishes one error.
+    fn publishes_on_open(before: &[Value]) -> Value {
+        let range =
+            json!({"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 8}});
+        let published = json!({"method": "textDocument/publishDiagnostics", "params": {
+            "uri": "file:///p/a.x",
+            "version": 3,
+            "diagnostics": [{"range": range, "message": "wrong"}],
+        }});
+        let mut actions = before.to_vec();
+        actions.push(json!({"send": published}));
+        json!({"on": "textDocument/didOpen", "do": actions})
+    }
+
+    #[test]
+    fn a_server_is_initialized_before_it_is_given_a_document() {
+        let mut client = Client::new("lsp-order", &json!({}), vec![]);
+
+        client.document(1, "the text");
+        client.server_got("the document", is("textDocument/didOpen"));
+
+        assert_eq!(
+            client.methods(),
+            ["initialize", "initialized", "textDocument/didOpen"]
+        );
+    }
+
+    #[test]
+    fn a_server_is_given_the_text_and_the_version_of_a_document() {
+        let mut client = Client::new("lsp-opened", &json!({}), vec![]);
+
+        client.document(7, "the text");
+
+        let opened = client.server_got("the document", is("textDocument/didOpen"));
+        assert_eq!(opened["params"]["textDocument"]["text"], "the text");
+        assert_eq!(opened["params"]["textDocument"]["version"], 7);
+    }
+
+    #[test]
+    fn an_edit_reaches_a_running_server_as_the_whole_new_text() {
+        let mut client = Client::new("lsp-edited", &json!({}), vec![]);
+
+        client.document(1, "before");
+        client.server_got("the document", is("textDocument/didOpen"));
+        client.document(2, "after");
+
+        let changed = client.server_got("the edit", is("textDocument/didChange"));
+        assert_eq!(changed["params"]["textDocument"]["version"], 2);
+        assert_eq!(
+            changed["params"]["contentChanges"],
+            json!([{"text": "after"}])
+        );
+    }
+
+    #[test]
+    fn what_a_server_finds_comes_back_in_the_unit_it_picked() {
+        let rule = publishes_on_open(&[]);
+        let capabilities = json!({"positionEncoding": "utf-8"});
+        let mut client = Client::new("lsp-unit", &capabilities, vec![rule]);
+
+        client.document(3, "the text");
+
+        let (version, unit, messages) = client.told("the diagnostics", |input| match input {
+            Input::Diagnostics {
+                version,
+                unit,
+                items,
+                ..
+            } => Some((
+                *version,
+                *unit,
+                items
+                    .iter()
+                    .map(|item| item.message.to_string())
+                    .collect::<Vec<_>>(),
+            )),
+            _ => None,
+        });
+        assert_eq!(
+            (version, unit, messages),
+            (Some(3), Unit::Utf8, vec!["wrong".to_owned()])
+        );
+    }
+
+    #[test]
+    fn a_server_that_prints_between_its_messages_is_still_heard() {
+        let print = json!({"print": "warning: not a message\nno line break"});
+        let rule = publishes_on_open(&[print]);
+        let mut client = Client::new("lsp-stray", &json!({}), vec![rule]);
+
+        client.document(3, "the text");
+
+        client.told("the diagnostics", |input| {
+            matches!(input, Input::Diagnostics { .. }).then_some(())
+        });
+    }
+
+    #[test]
+    fn a_server_that_crashes_while_it_runs_is_said_to_have_failed() {
+        let rule = json!({"on": "textDocument/didChange", "do": [{"exit": 1}]});
+        let mut client = Client::new("lsp-crash", &json!({}), vec![rule]);
+
+        client.document(1, "before");
+        client.server_got("the document", is("textDocument/didOpen"));
+        client.document(2, "after");
+
+        assert_eq!(client.failure(), "it exited");
+    }
+
+    #[test]
+    fn a_registration_the_client_has_no_use_for_is_accepted() {
+        let ask = json!({"id": "r", "method": "client/registerCapability",
+            "params": {"registrations": []}});
+        let rule = json!({"on": "initialized", "do": [{"send": ask}]});
+        let mut client = Client::new("lsp-register", &json!({}), vec![rule]);
+
+        client.document(1, "the text");
+
+        let answer = client.server_got("an answer", |message| message["id"] == "r");
+        assert_eq!(answer, json!({"jsonrpc": "2.0", "id": "r", "result": null}));
+    }
+
+    #[test]
+    fn a_method_the_client_does_not_have_is_answered_with_an_error() {
+        let ask = json!({"id": "e", "method": "workspace/applyEdit", "params": {}});
+        let rule = json!({"on": "initialized", "do": [{"send": ask}]});
+        let mut client = Client::new("lsp-unknown", &json!({}), vec![rule]);
+
+        client.document(1, "the text");
+
+        let answer = client.server_got("an answer", |message| message["id"] == "e");
+        assert_eq!(answer["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn a_request_from_a_server_that_is_shutting_down_is_answered() {
+        let ask = json!({"id": "late", "method": "client/registerCapability",
+            "params": {"registrations": []}});
+        let rules = vec![
+            json!({"on": "shutdown", "do": [{"send": ask}, {"reply": null}]}),
+            json!({"on": "exit", "do": [{"exit": 0}]}),
+        ];
+        let mut client = Client::new("lsp-late", &json!({}), rules);
+
+        client.document(1, "the text");
+        client.server_got("the document", is("textDocument/didOpen"));
+
+        let received = client.stop();
+        assert!(
+            received.contains(&json!({"jsonrpc": "2.0", "id": "late", "result": null})),
+            "answered before it was told to exit: {received:#?}"
+        );
+    }
+
+    #[test]
+    fn a_server_is_told_to_exit_once_it_has_answered_the_shutdown() {
+        let rules = vec![
+            json!({"on": "shutdown", "do": [{"reply": null}]}),
+            json!({"on": "exit", "do": [{"exit": 0}]}),
+        ];
+        let mut client = Client::new("lsp-goodbye", &json!({}), rules);
+
+        client.document(1, "the text");
+        client.server_got("the document", is("textDocument/didOpen"));
+
+        let received = client.stop();
+        let methods: Vec<_> = received.iter().map(|message| &message["method"]).collect();
+        assert_eq!(methods[3..], ["shutdown", "exit"]);
     }
 
     /// The next state said of a server.
