@@ -3,6 +3,10 @@ use std::result;
 /// What reading an action from text can get wrong.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error(
+        "`close_overlay` is no longer an action, `<esc>` closes a window, so take the binding out"
+    )]
+    CloseOverlay,
     #[error("unknown action `{0}`")]
     UnknownAction(Box<str>),
     #[error("`{0}` takes no arguments")]

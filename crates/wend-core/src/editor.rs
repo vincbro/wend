@@ -197,8 +197,6 @@ impl Editor {
     fn draw_if_stale(&mut self) {
         // Before asking what is dirty, since new marks make the scratch so
         self.mark_diagnostics();
-        // An overlay is where the box would be
-        self.scratch.set_hover_off(self.overlays.is_open());
         self.update_status_bar();
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
@@ -519,7 +517,7 @@ impl Editor {
         }
         // The command isn't running, so there is nothing to show
         if let Error::Frontend(Failure::Shell { id, .. }) = error {
-            self.overlays.shell_failed(*id);
+            self.overlays.shell_failed(*id, &mut self.outputs);
         }
         self.notifications
             .push(error.kind(), &error.describe(&self.places));
@@ -528,7 +526,8 @@ impl Editor {
     /// Shows what the frontend found for search `id` in the search, if it is still open, and
     /// does what picking asks for when the user already picked.
     fn search_results(&mut self, id: u64, text: &str) {
-        self.overlays.found(id, text, &mut self.requests);
+        self.overlays
+            .found(id, text, &mut self.requests, &mut self.outputs);
         self.run_requests();
     }
 
@@ -614,6 +613,9 @@ impl Editor {
 
     /// Draws what the editor shows into `frame`, which leaves no element dirty.
     fn draw(&mut self, frame: &mut Frame) {
+        // First, since it decides whether the scratch shows a box
+        self.overlays
+            .sync_hover(&mut self.scratch, &mut self.outputs);
         let bounds = Rect::new(0, 0, self.area);
         let mut canvas = Canvas::root(frame, &self.theme);
         canvas.set_border(self.config.border);
@@ -621,7 +623,7 @@ impl Editor {
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
         // A float is placed in the whole frame, so it doesn't matter what is free
-        self.overlays.render(bounds, &mut canvas);
+        self.overlays.render(bounds, &mut self.scratch, &mut canvas);
         // Last and on the top layer, so nothing is ever over a message
         self.notifications.render(free, &mut canvas.on_top());
         self.check_invariants();

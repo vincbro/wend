@@ -1,6 +1,7 @@
 use std::{mem, num::NonZeroUsize, ops, sync::Arc};
 
 use wend_term::number;
+use wend_ui::Handled;
 
 use crate::{
     buffer::{Buffer, Change, Changes},
@@ -20,7 +21,8 @@ use annotations::Annotations;
 mod edit;
 mod error;
 mod find;
-mod hover_box;
+pub(crate) mod hover_box;
+mod units;
 pub use error::{Error, Result};
 use find::FindPrompt;
 mod grapheme;
@@ -63,9 +65,8 @@ enum ColumnPolicy {
 /// holds the keys, and the selection it goes back to is kept. A frozen box has no prompt open.
 /// A growable box is scrolled to the top while all of its text fits. What is marked as wrong is
 /// kept in the order it starts, none of it empty. It shows the annotations it is given, and
-/// the box next to the cursor has the keys only after it is focused, which takes a box that is
-/// there. Every change to what is
-/// drawn marks the box dirty, which only drawing it, or `mark_drawn`, takes back.
+/// shows no box next to the cursor while what that says is lent to its owner. Every change to
+/// what is drawn marks the box dirty, which only drawing it, or `mark_drawn`, takes back.
 /// `check_invariants` checks them, but for the last, which `Editor` checks on the frames it
 /// skips.
 #[derive(Debug, Clone)]
@@ -174,19 +175,20 @@ impl TextBox {
 
     /// Feeds `key` to the text box's keys and runs the actions of the text box's own group. The
     /// others are added to `requests` for their owners to run, which this clears first.
-    pub fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
+    ///
+    /// The key is ignored when it left the mode and the selection as they were, was no part of a
+    /// combo and asked nothing of the owner, which is how an owner knows that an escape is its
+    /// to use.
+    pub fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
         requests.clear();
         self.is_dirty = true;
-        if self.annotations.is_focused() {
-            self.hover_key_press(key, requests);
-            self.check_invariants();
-            return;
-        }
         if self.find.is_some() {
             self.find_key_press(key, requests);
             self.check_invariants();
-            return;
+            return Handled::Consumed;
         }
+        let before = (self.mode, self.selection);
+        let was_pending = self.keymap.is_pending(self.mode);
         // The keymap stays borrowed while it is read, so the actions are copied out first, so
         // the text box can run them
         let pressed = self.keymap.press_copied(self.mode, key);
@@ -202,6 +204,13 @@ impl TextBox {
         }
         self.keymap.give_back(pressed);
         self.check_invariants();
+        let is_unchanged = before == (self.mode, self.selection);
+        let is_combo = was_pending || self.keymap.is_pending(self.mode);
+        if is_unchanged && !is_combo && requests.is_empty() {
+            Handled::Ignored
+        } else {
+            Handled::Consumed
+        }
     }
 
     /// Inserts the character `key` types, nothing for a key that types none.
@@ -217,8 +226,8 @@ impl TextBox {
             return;
         }
         self.is_dirty = true;
-        // An action from outside is for the text, so the box gives the keys back
-        self.unfocus_hover();
+        // An action from outside is for the text, so a box that reads it is done
+        self.end_hover();
         match action {
             TextBoxAction::Motion(motion) => {
                 self.move_selection(motion, matches!(self.mode, Mode::Select));
@@ -572,7 +581,7 @@ impl TextBox {
 
     /// Shows `new_buffer` from its start and returns the buffer shown until now.
     pub fn open_buffer(&mut self, mut new_buffer: Buffer) -> Buffer {
-        self.unfocus_hover();
+        self.end_hover();
         mem::swap(&mut new_buffer, &mut self.buffer);
         self.tints.clear();
         self.clip_to_line_limit();

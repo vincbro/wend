@@ -74,6 +74,10 @@ impl Action {
         let text = text.trim();
         let (name, arguments) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         let arguments = arguments.trim();
+        // Named, since configs from before escape closed windows by itself bind it
+        if name == "close_overlay" {
+            return Err(input::Error::CloseOverlay);
+        }
         if let Some(action) = EditorAction::with_arguments(name, arguments) {
             return action.map(Self::Editor);
         }
@@ -182,7 +186,6 @@ mod tests {
             Action::Editor(EditorAction::OpenCommandLine),
             Action::Editor(EditorAction::OpenSearch(SearchKind::Files)),
             Action::TextBox(TextBoxAction::Find),
-            Action::Editor(EditorAction::CloseOverlay),
             Action::Editor(EditorAction::Quit),
             Action::Editor(EditorAction::ForceQuit),
         ];
@@ -198,6 +201,15 @@ mod tests {
             }
         }
         actions
+    }
+
+    #[test]
+    fn a_binding_from_before_escape_closed_windows_says_what_to_do() {
+        let error = Action::parse(Scope::Editor, "close_overlay").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "`close_overlay` is no longer an action, `<esc>` closes a window, so take the binding out"
+        );
     }
 
     #[test]

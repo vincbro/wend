@@ -1,3 +1,5 @@
+use wend_ui::Handled;
+
 use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
@@ -9,6 +11,7 @@ use crate::{
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size},
+    output::Output,
     server::ServerKey,
     text_box::TextBox,
 };
@@ -86,8 +89,8 @@ impl ServerLogOverlay {
 impl Overlay for ServerLogOverlay {
     /// Feeds `key` to the log and leaves the editor's requests in `requests`, which this clears
     /// first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        self.log.key_press(key, requests);
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        let handled = self.log.key_press(key, requests);
         // The text is the editor's, so there is nothing to type
         if self.log.mode() == Mode::Insert {
             self.log.set_mode(Mode::Normal);
@@ -100,7 +103,12 @@ impl Overlay for ServerLogOverlay {
             )
         });
         self.check_invariants();
-        Ok(())
+        Ok(handled)
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        self.log.close_find();
+        None
     }
 
     fn set_config(&mut self, config: &Config) -> Result<()> {

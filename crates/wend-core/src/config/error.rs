@@ -25,6 +25,10 @@ pub enum Error {
     )]
     NoWayOut { overlay: &'static str },
     #[error(
+        "`[keys.{table}]` has `<esc>` bound to more than `collapse_selection` and `normal_mode`, so a window would never close on it"
+    )]
+    EscapeHeld { table: Box<str> },
+    #[error(
         "in {mode} mode, `{chord}` is bound to more than a text box action, which belongs in a target's table"
     )]
     NotTextBoxAction { mode: &'static str, chord: Box<str> },

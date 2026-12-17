@@ -11,11 +11,7 @@ use crate::{
     config::{Level, Target},
     diagnostics::Severity,
     frame::{Area, CellPosition, Content, Look, Rect},
-    input::{
-        Mode,
-        action::{Action, EditorAction, OverlayKind},
-        key::Key,
-    },
+    input::{Mode, action::OverlayKind},
     layout::{Canvas, text},
 };
 
@@ -81,7 +77,7 @@ struct Note {
     text: String,
 }
 
-/// Whether the hover box next to the cursor is passive, suppressed, or focused.
+/// Who shows what is said of the text at the cursor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum HoverState {
     /// Shown passively when diagnostics sit under the cursor.
@@ -89,8 +85,19 @@ enum HoverState {
     Passive,
     /// Suppressed because something else (such as an overlay) is where it would be.
     Off,
-    /// Shown and receiving key presses.
-    Focused,
+    /// Lent to a box of the owner's, which has the keys. The box here is not shown.
+    Lent,
+}
+
+/// What came of putting together what the box next to the cursor says.
+#[derive(Debug, Clone, Copy)]
+enum Composed {
+    /// There is nothing to say, so no box is to be shown.
+    Nothing,
+    /// A box filled the last time says it already.
+    Unchanged,
+    /// It is in `said` and `tints`, to go in an outline drawn as this.
+    New(Content),
 }
 
 /// The annotations of a text box and what is made from them.
@@ -108,7 +115,6 @@ pub(super) struct Annotations {
     hover: Option<Box<HoverBox>>,
     /// The head the box was last filled for, none to fill it again.
     filled_for: Option<usize>,
-    /// Whether the hover box is passive, suppressed, or focused.
     hover_state: HoverState,
     /// The columns past the right of the text box that a note may run into.
     spill: u16,
@@ -123,19 +129,14 @@ impl Annotations {
     /// Drops the box, whose keys and settings are of the config it was built with.
     pub(super) fn forget_hover(&mut self) {
         self.hover = None;
-        if self.hover_state == HoverState::Focused {
+        if self.hover_state == HoverState::Lent {
             self.hover_state = HoverState::Passive;
         }
         self.filled_for = None;
     }
 
-    pub(super) fn is_focused(&self) -> bool {
-        self.hover_state == HoverState::Focused
-    }
-
-    /// Whether what the focused box shows changed since it was drawn.
-    pub(super) fn is_dirty(&self) -> bool {
-        self.is_focused() && self.hover.as_ref().is_some_and(|hover| hover.is_dirty())
+    fn is_lent(&self) -> bool {
+        self.hover_state == HoverState::Lent
     }
 
     pub(super) fn check_invariants(&self) {
@@ -151,10 +152,6 @@ impl Annotations {
         assert!(
             self.notes[..self.noted].is_sorted_by(|left, right| left.line < right.line),
             "a line has one note, made in the order of the lines"
-        );
-        assert!(
-            !self.is_focused() || self.hover.is_some(),
-            "only a box that is there is given the keys"
         );
         if let Some(hover) = &self.hover {
             hover.check_invariants();
@@ -178,7 +175,7 @@ impl TextBox {
     /// Takes the box next to the cursor away until it is let back.
     pub(crate) fn set_hover_off(&mut self, is_off: bool) {
         if is_off {
-            self.unfocus_hover();
+            self.end_hover();
             self.is_dirty |= self.annotations.hover_state != HoverState::Off;
             self.annotations.hover_state = HoverState::Off;
         } else if self.annotations.hover_state == HoverState::Off {
@@ -187,48 +184,49 @@ impl TextBox {
         }
     }
 
-    /// Gives the keys to the box next to the cursor, which shows what is under the cursor, or
-    /// with nothing there what is on its line. Returns whether there was anything to show.
-    pub(crate) fn focus_hover(&mut self) -> bool {
-        self.annotations.hover_state = HoverState::Focused;
+    /// Fills `into` with what is under the cursor, or with nothing there what is on its line, for
+    /// the owner to show as a box that has the keys. Returns whether there was anything to show.
+    /// Until `end_hover`, no box is shown here.
+    pub(crate) fn lend_hover(&mut self, into: &mut HoverBox) -> bool {
+        self.annotations.hover_state = HoverState::Lent;
         self.annotations.filled_for = None;
         self.is_dirty = true;
-        let is_shown = self.fill_hover();
-        match &mut self.annotations.hover {
-            Some(hover) if is_shown => hover.set_focused(true),
-            _ => self.annotations.hover_state = HoverState::Passive,
+        let is_lent = self.refresh_hover(into);
+        if is_lent {
+            into.set_focused(true);
         }
         self.check_invariants();
-        self.annotations.is_focused()
+        is_lent
     }
 
-    /// Takes the keys back from the box, if it has them.
-    pub(super) fn unfocus_hover(&mut self) {
-        if !self.annotations.is_focused() {
+    /// Brings `into`, which `lend_hover` filled, up to date. Returns false when it is no longer
+    /// to be shown: there is nothing left to say, or the loan was ended by something that was
+    /// meant for the text.
+    pub(crate) fn refresh_hover(&mut self, into: &mut HoverBox) -> bool {
+        if !self.annotations.is_lent() {
+            return false;
+        }
+        match self.compose_hover() {
+            Composed::Nothing => {
+                self.end_hover();
+                false
+            }
+            Composed::Unchanged => true,
+            Composed::New(outline) => {
+                into.set(&self.annotations.said, &self.annotations.tints, outline);
+                true
+            }
+        }
+    }
+
+    /// Ends the loan of what the box says, if there is one, so the box is shown here again.
+    pub(crate) fn end_hover(&mut self) {
+        if !self.annotations.is_lent() {
             return;
         }
         self.annotations.hover_state = HoverState::Passive;
         self.annotations.filled_for = None;
         self.is_dirty = true;
-        if let Some(hover) = &mut self.annotations.hover {
-            hover.set_focused(false);
-        }
-    }
-
-    /// Feeds `key` to the focused box. Closing it takes the keys back, and what neither does
-    /// is added to `requests`, which this clears first.
-    pub(super) fn hover_key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
-        let Some(hover) = &mut self.annotations.hover else {
-            return;
-        };
-        hover.key_press(key, requests);
-        let close = Action::Editor(EditorAction::CloseOverlay);
-        let is_closed = requests.contains(&close);
-        // The keys are those of the window of diagnostics, whose pick has nothing to pick here
-        requests.retain(|action| *action != close && !matches!(action, Action::Overlay(_)));
-        if is_closed {
-            self.unfocus_hover();
-        }
     }
 
     /// Lets the text written after a line run `cols` past the right of the text box.
@@ -307,17 +305,42 @@ impl TextBox {
 
     /// Fills the box next to the cursor for where the head is. Returns whether it is shown.
     fn fill_hover(&mut self) -> bool {
+        let outline = match self.compose_hover() {
+            Composed::Nothing => return false,
+            Composed::Unchanged => return true,
+            Composed::New(outline) => outline,
+        };
+        if self.annotations.hover.is_none() {
+            // The config was checked when it was set, and that built the keys of this target too
+            let target = Target::Overlay(OverlayKind::Diagnostics);
+            self.annotations.hover = HoverBox::new(&self.config, target).ok().map(Box::new);
+        }
+        let Annotations {
+            hover: Some(hover),
+            said,
+            tints,
+            ..
+        } = &mut self.annotations
+        else {
+            return false;
+        };
+        hover.set(said, tints, outline);
+        true
+    }
+
+    /// Puts together what a box says of where the head is, unless the box filled last says it.
+    fn compose_hover(&mut self) -> Composed {
         let head = self.selection.head();
-        let is_focused = self.annotations.is_focused();
+        let is_lent = self.annotations.is_lent();
         // Asked for, it is shown even when the config has it never come up on its own
         let level = match self.config.diagnostics.hover {
-            Level::Off if is_focused => Level::Hint,
+            Level::Off if is_lent => Level::Hint,
             level => level,
         };
         if self.annotations.hover_state == HoverState::Off
-            || (self.mode == Mode::Insert && !is_focused)
+            || (self.mode == Mode::Insert && !is_lent)
         {
-            return false;
+            return Composed::Nothing;
         }
         let show_source = self.config.diagnostics.show_source;
         let rope = self.buffer.rope();
@@ -332,30 +355,21 @@ impl TextBox {
         let items = self.annotations.list.get();
         let is_under = items.iter().any(|item| under(&item));
         // The line is only looked at for a box that was asked for
-        let is_shown = is_under || (is_focused && items.iter().any(|item| on_line(&item)));
+        let is_shown = is_under || (is_lent && items.iter().any(|item| on_line(&item)));
         if !is_shown {
-            return false;
+            return Composed::Nothing;
         }
         if self.annotations.filled_for == Some(head) {
-            return true;
-        }
-        if self.annotations.hover.is_none() {
-            // The config was checked when it was set, and that built the keys of this target too
-            let target = Target::Overlay(OverlayKind::Diagnostics);
-            self.annotations.hover = HoverBox::new(&self.config, target).ok().map(Box::new);
+            return Composed::Unchanged;
         }
         let Annotations {
             list,
-            hover: Some(hover),
             filled_for,
             found,
             said,
             tints,
             ..
-        } = &mut self.annotations
-        else {
-            return false;
-        };
+        } = &mut self.annotations;
         let items = list.get();
         found.clear();
         found.extend(items.iter().enumerate().filter_map(|(at, item)| {
@@ -384,9 +398,8 @@ impl TextBox {
         let outline = tints
             .first()
             .map_or(Content::Border, |&(_, content)| content);
-        hover.set(said, tints, outline);
         *filled_for = Some(head);
-        true
+        Composed::New(outline)
     }
 
     /// Writes the notes after their lines and the box next to the cursor, which is at `cursor`.
@@ -395,11 +408,8 @@ impl TextBox {
         cursor: Option<CellPosition>,
         canvas: &mut Canvas<'_>,
     ) {
-        let is_hovering = self.fill_hover();
-        // What it had the keys for is gone
-        if !is_hovering {
-            self.unfocus_hover();
-        }
+        let is_lent = self.annotations.is_lent();
+        let is_hovering = !is_lent && self.fill_hover();
         let rect = self.rect;
         let head_line = self.buffer.rope().line_of_byte(self.selection.head());
         let room = Rect::new(
@@ -414,7 +424,8 @@ impl TextBox {
         let gap = usize::from(self.config.diagnostics.gap.max(1));
         let mut wide = canvas.widen(self.annotations.spill);
         for (row, line, cols) in self.line_ends() {
-            if is_hovering && line == head_line {
+            // A box says it, this one or the one it is lent to
+            if (is_hovering || is_lent) && line == head_line {
                 continue;
             }
             let Ok(at) = notes.binary_search_by_key(&line, |note| note.line) else {
@@ -492,36 +503,32 @@ fn hover_content(severity: Severity) -> Content {
 mod tests {
     use super::*;
     use crate::{
+        config::Config,
         frame::Frame,
-        input::{action::TextBoxAction, key::KeyCode},
+        input::action::TextBoxAction,
         layout::Element,
         text_box::{Direction, Motion, tests},
         theme::Theme,
     };
 
     #[test]
-    fn a_focused_box_takes_the_keys_until_it_is_closed() {
+    fn what_is_lent_is_taken_back_by_an_action_on_the_text() {
         let mut text_box = tests::text_box("abc def\nx", 30, 8);
         let mut list = AnnotationList::default();
         list.add(4..7, Severity::Error).message.push_str("bad");
         text_box.set_annotations(&mut list);
-        let mut requests = vec![];
-        let head = text_box.selection().head();
+        let target = Target::Overlay(OverlayKind::Diagnostics);
+        let mut hover = HoverBox::new(&Config::default(), target).unwrap();
 
         assert!(
-            text_box.focus_hover(),
+            text_box.lend_hover(&mut hover),
             "the line has one, away from the cursor"
         );
-        text_box.key_press(Key::new(KeyCode::Char('l')), &mut requests);
-        assert_eq!(text_box.selection().head(), head, "the box has the keys");
-
-        text_box.key_press(Key::new(KeyCode::Esc), &mut requests);
-        assert!(requests.is_empty(), "closing is the box's own");
-        text_box.key_press(Key::new(KeyCode::Char('l')), &mut requests);
-        assert_ne!(text_box.selection().head(), head, "the text has them again");
+        assert!(text_box.refresh_hover(&mut hover));
 
         text_box.perform(TextBoxAction::Motion(Motion::Vertical(Direction::Forward)));
-        assert!(!text_box.focus_hover(), "nothing on this line");
+        assert!(!text_box.refresh_hover(&mut hover));
+        assert!(!text_box.lend_hover(&mut hover), "nothing on this line");
     }
 
     #[test]

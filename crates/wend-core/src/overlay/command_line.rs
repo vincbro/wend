@@ -1,13 +1,16 @@
+use wend_ui::Handled;
+
 use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     frame::Rect,
     input::{
         Mode,
-        action::{Action, CommandAction, EditorAction, OverlayAction, OverlayKind, Scope},
+        action::{Action, CommandAction, OverlayAction, OverlayKind, Scope},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Pane, Size},
+    output::Output,
     text_box::input_box::InputBox,
 };
 
@@ -48,12 +51,12 @@ impl CommandLine {
 
 impl Overlay for CommandLine {
     /// Feeds `key` to the text box and, when it ran the command, replaces what it asked for with
-    /// closing the command line and the action the text names, and clears the text. The others
-    /// are added to `requests`, which this clears first.
+    /// the action the text names, clears the text and is done. The others are added to
+    /// `requests`, which this clears first.
     ///
-    /// Fails when the text names no action, after asking for the command line to close.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        self.input.key_press(key, requests);
+    /// Fails when the text names no action.
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        let handled = self.input.key_press(key, requests);
         let runs = requests.iter().any(|action| {
             matches!(
                 action,
@@ -61,20 +64,24 @@ impl Overlay for CommandLine {
             )
         });
         if !runs {
-            return Ok(());
+            return Ok(handled);
         }
         requests.clear();
-        requests.push(Action::Editor(EditorAction::CloseOverlay));
         let text = self.input.to_text();
         self.input.clear();
         let text = text.trim();
         if text.is_empty() {
             self.check_invariants();
-            return Ok(());
+            return Ok(Handled::Close);
         }
         let result = Action::parse(Scope::Scratch, text).map(|action| requests.push(action));
         self.check_invariants();
-        Ok(result?)
+        result?;
+        Ok(Handled::Close)
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        None
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.

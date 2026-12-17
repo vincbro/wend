@@ -13,7 +13,7 @@ use crate::{
     },
     layout::{Canvas, Element, Fit, Layout, Size},
     syntax::{Grammar, LanguageTag, Loader},
-    text_box::{TextBox, annotations::AnnotationList},
+    text_box::{TextBox, annotations::AnnotationList, hover_box::HoverBox},
 };
 
 mod error;
@@ -106,7 +106,8 @@ impl Scratch {
     /// The gutter is fitted once the whole chain of actions has run, so an action that is
     /// one of several can still run at the width from before the one that grew the gutter.
     pub fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
-        self.text_box.key_press(key, requests);
+        // Nothing is under the scratch to take a key it has no use for
+        let _ = self.text_box.key_press(key, requests);
         self.fit();
         self.check_invariants();
     }
@@ -124,9 +125,26 @@ impl Scratch {
         self.check_invariants();
     }
 
-    /// Gives the keys to the box next to the cursor, see `TextBox::focus_hover`.
-    pub(crate) fn focus_hover(&mut self) -> bool {
-        self.text_box.focus_hover()
+    /// Fills `into` with what is wrong at the cursor, see `TextBox::lend_hover`.
+    pub(crate) fn lend_hover(&mut self, into: &mut HoverBox) -> bool {
+        self.text_box.lend_hover(into)
+    }
+
+    /// Brings a lent box up to date, see `TextBox::refresh_hover`.
+    pub(crate) fn refresh_hover(&mut self, into: &mut HoverBox) -> bool {
+        self.text_box.refresh_hover(into)
+    }
+
+    /// Ends the loan of what is wrong at the cursor, see `TextBox::end_hover`.
+    pub(crate) fn end_hover(&mut self) {
+        self.text_box.end_hover();
+    }
+
+    /// Where the cursor is, and the rect a box next to it stays inside, none when the cursor has
+    /// no place.
+    pub(crate) fn hover_anchor(&mut self) -> Option<(CellPosition, Rect)> {
+        let at = self.text_box.cursor_position()?;
+        Some((at, self.text_box.rect()))
     }
 
     /// Takes the box next to the cursor away, see `TextBox::set_hover_off`.

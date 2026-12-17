@@ -50,7 +50,9 @@ proptest! {
                     overlay.open(kind);
                     drop(overlay.take_output());
                 }
-                Call::Found(id, text) => overlay.found(id, &text, &mut requests),
+                Call::Found(id, text) => {
+                    let _ = overlay.found(id, &text, &mut requests);
+                }
                 Call::Failed(id) => overlay.failed(id),
                 Call::Key(c) => {
                     let code = match c {

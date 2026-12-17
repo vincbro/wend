@@ -2298,7 +2298,10 @@ mod diagnostics {
 
 #[cfg(test)]
 mod servers {
-    use wend_core::server::{ServerKey, ServerState};
+    use wend_core::{
+        input::action::{Action, Scope},
+        server::{ServerKey, ServerState},
+    };
 
     use super::*;
 
@@ -2341,6 +2344,20 @@ mod servers {
     }
 
     #[test]
+    fn the_list_closed_while_searching_opens_again_without_the_search() {
+        let mut editor = started();
+        let state = ServerState::Ready;
+        exchange(&mut editor, Input::Server { key: key(), state });
+        press(&mut editor, ":lsp\n");
+        let shown = screen(&press(&mut editor, "/zq"));
+        assert!(shown.contains("/ zq"), "searching: {shown}");
+        let open = Action::parse(Scope::Scratch, "lsp");
+        let outputs = exchange(&mut editor, Input::Action(open.unwrap()));
+        let shown = screen(&last_frame(outputs));
+        assert!(!shown.contains("/ zq"), "the search is over: {shown}");
+    }
+
+    #[test]
     fn the_list_of_servers_opens_the_log_of_the_one_picked() {
         let mut editor = started();
         let state = ServerState::Ready;
@@ -2376,6 +2393,7 @@ mod servers {
 mod problems {
     use wend_core::{
         diagnostics::{Diagnostic, Position, Severity, Unit},
+        input::action::Scope,
         server::{ServerKey, ServerState},
     };
 
@@ -2577,6 +2595,116 @@ mod problems {
 
         press(&mut editor, "jx");
         assert_eq!(*editor.scratch().buffer().rope(), text, "read-only");
+        let shown = screen(&press(&mut editor, "\u{1b}"));
+        assert!(
+            shown.contains("│ bad thing"),
+            "the selected row used the key: {shown}"
+        );
+        let shown = screen(&press(&mut editor, "\u{1b}"));
+        assert!(!shown.contains("│ bad thing"), "closed: {shown}");
+    }
+
+    /// An editor whose box has the keys, with the cursor before the flagged text, so the box is
+    /// only on screen for as long as it has them.
+    fn reading() -> Editor {
+        let mut editor = with_problems();
+        let shown = screen(&press(&mut editor, "j d"));
+        assert!(shown.contains("│ bad thing"), "{shown}");
+        editor
+    }
+
+    #[track_caller]
+    fn closes_the_box(input: Input) {
+        let mut editor = reading();
+        exchange(&mut editor, input);
+        let shown = rows_of(&mut editor).concat();
+        assert!(!shown.contains("│ bad thing"), "{shown}");
+    }
+
+    #[test]
+    fn a_text_box_action_from_outside_closes_the_box() {
+        let action = Action::parse(Scope::Scratch, "normal_mode").unwrap();
+        closes_the_box(Input::Action(action));
+    }
+
+    #[test]
+    fn a_new_config_closes_the_box() {
+        closes_the_box(Input::Config(Box::default()));
+    }
+
+    #[test]
+    fn a_server_that_ends_closes_the_box() {
+        closes_the_box(Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new("/").into(),
+            },
+            state: ServerState::Untrusted,
+        });
+    }
+
+    #[test]
+    fn another_file_closes_the_box() {
+        closes_the_box(Input::File {
+            path: file_path("b.txt"),
+            name: Path::new("/b.txt").into(),
+            bytes: b"other".as_slice().into(),
+            line: None,
+        });
+    }
+
+    #[test]
+    fn a_window_takes_the_place_of_the_box() {
+        let mut editor = reading();
+        let action = Action::parse(Scope::Scratch, "file_diagnostics").unwrap();
+        exchange(&mut editor, Input::Action(action));
+        let shown = screen(&press(&mut editor, "\u{1b}"));
+        assert!(
+            !shown.contains("│ bad thing"),
+            "it doesn't come back: {shown}"
+        );
+        assert!(
+            !shown.contains("3:5"),
+            "one escape closed the window: {shown}"
+        );
+    }
+
+    #[test]
+    fn a_box_closed_while_searching_opens_again_without_the_search() {
+        let mut editor = reading();
+        press(&mut editor, "/why");
+        let action = Action::parse(Scope::Scratch, "normal_mode").unwrap();
+        exchange(&mut editor, Input::Action(action));
+        let shown = screen(&press(&mut editor, " d"));
+        assert!(shown.contains("bad thing"), "open again: {shown}");
+        let shown = screen(&press(&mut editor, "\u{1b}"));
+        assert!(
+            !shown.contains("│ bad thing"),
+            "one escape closes it: {shown}"
+        );
+    }
+
+    #[test]
+    fn a_window_closed_while_searching_opens_again_without_the_search() {
+        let mut editor = with_problems();
+        let open = || Input::Action(Action::parse(Scope::Scratch, "file_diagnostics").unwrap());
+        exchange(&mut editor, open());
+        let shown = screen(&press(&mut editor, "/zq"));
+        assert!(shown.contains("/ zq"), "searching: {shown}");
+        // Opening it again closes it first, with the search still open
+        let shown = screen(&last_frame(exchange(&mut editor, open())));
+        assert!(!shown.contains("/ zq"), "the search is over: {shown}");
+    }
+
+    #[test]
+    fn escape_closes_the_search_of_the_box_before_the_box() {
+        let mut editor = reading();
+        press(&mut editor, "/why");
+        let shown = screen(&press(&mut editor, "\u{1b}"));
+        assert!(
+            shown.contains("│ bad thing"),
+            "the search used the key: {shown}"
+        );
         let shown = screen(&press(&mut editor, "\u{1b}"));
         assert!(!shown.contains("│ bad thing"), "closed: {shown}");
     }

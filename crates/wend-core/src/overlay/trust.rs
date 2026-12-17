@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use wend_ui::Handled;
+
 use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
@@ -7,7 +9,7 @@ use crate::{
     frame::{Area, Rect},
     input::{
         Mode,
-        action::{Action, EditorAction, OverlayAction, OverlayKind, TrustAction},
+        action::{Action, OverlayAction, OverlayKind, TrustAction},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size, divider},
@@ -91,8 +93,8 @@ impl TrustOverlay {
 impl Overlay for TrustOverlay {
     /// Feeds `key` to the list and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_output` and asks for the overlay to be closed.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        self.choices.key_press(key, requests);
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        let handled = self.choices.key_press(key, requests);
         // There is nothing to type
         if self.choices.mode() == Mode::Insert {
             self.choices.set_mode(Mode::Normal);
@@ -104,10 +106,15 @@ impl Overlay for TrustOverlay {
                 folder: self.folder.clone(),
                 trusted: self.choices.head_line() == 1,
             });
-            requests.push(Action::Editor(EditorAction::CloseOverlay));
+            self.check_invariants();
+            return Ok(Handled::Close);
         }
         self.check_invariants();
-        Ok(())
+        Ok(handled)
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        None
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.

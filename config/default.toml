@@ -116,13 +116,13 @@ gP = "first_diagnostic"          # the first diagnostic
 "<leader>d" = "line_diagnostics" # read the diagnostics at the cursor
 "<leader>D" = "file_diagnostics" # the diagnostics of the file
 
-# What the test overlay binds over the shared keys. It must keep a binding that closes it.
+# What the test overlay binds over the shared keys.
 [keys.test.normal]
-"<esc>" = "close_overlay" # close the overlay
 
-# What the command line binds over the shared keys. It must keep a binding that closes it.
+# What each window that opens over the editor binds over the shared keys. `<esc>` closes a
+# window once it has nothing else to do: no mode to leave, selection to drop or combo to cancel.
+# So `<esc>` can't be bound to more than `collapse_selection` and `normal_mode` in them.
 [keys.command.normal]
-"<esc>" = "close_overlay" # close the command line
 "<enter>" = "run_command" # run the command typed
 
 [keys.command.select]
@@ -132,9 +132,8 @@ gP = "first_diagnostic"          # the first diagnostic
 "<enter>" = "run_command" # run the command typed
 
 # What the search binds over the shared keys, for the box the query is typed in and the one the
-# results are in. It must keep a binding that closes it.
+# results are in.
 [keys.search.normal]
-"<esc>" = "close_overlay" # close the search
 "<enter>" = "pick_result" # open the file on the line picked
 
 [keys.search.select]
@@ -157,33 +156,27 @@ gP = "first_diagnostic"          # the first diagnostic
 "<enter>" = "confirm_find" # keep the match selected
 
 # What the window of diagnostics, and the box under the cursor once it has the keys, bind over
-# the shared keys. It must keep a binding that closes them.
+# the shared keys.
 [keys.diagnostics.normal]
-"<esc>" = "close_overlay"     # close the window
 "<enter>" = "pick_diagnostic" # go to the diagnostic picked
 
 [keys.diagnostics.select]
 "<enter>" = "pick_diagnostic" # go to the diagnostic picked
 
-# What the list of the language servers, opened by `:lsp`, binds over the shared keys. It must
-# keep a binding that closes it.
+# What the list of the language servers, opened by `:lsp`, and the log of one bind over the shared
+# keys.
 [keys.servers.normal]
-"<esc>" = "close_overlay" # close the window
-"<enter>" = "open_log"    # show the log of the server picked
+"<enter>" = "open_log" # show the log of the server picked
 
 [keys.servers.select]
 "<enter>" = "open_log" # show the log of the server picked
 
-# What the window that shows what a command prints binds over the shared keys. It must keep a
-# binding that closes it, which also stops the command.
+# What the window that shows what a command prints binds over the shared keys.
 [keys.shell.normal]
-"<esc>" = "close_overlay" # close the window and stop the command
 
-# What the list that asks whether a folder is trusted binds over the shared keys. It must keep a
-# binding that closes it, which leaves things as they were.
+# What the list that asks whether a folder is trusted binds over the shared keys.
 [keys.trust.normal]
-"<esc>" = "close_overlay" # close without choosing
-"<enter>" = "pick_trust"  # choose the line the cursor is on
+"<enter>" = "pick_trust" # choose the line the cursor is on
 
 [keys.trust.select]
 "<enter>" = "pick_trust" # choose the line the cursor is on

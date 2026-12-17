@@ -109,6 +109,8 @@ fn merge_section(base: &mut Table, key: &str, section: Table) {
 
 #[cfg(test)]
 mod tests {
+    use std::error;
+
     use super::*;
     use crate::input::key::{Key, KeyCode};
 
@@ -275,22 +277,67 @@ mod tests {
     }
 
     #[test]
-    fn an_overlay_table_must_keep_a_way_out() {
-        assert!(
-            matches!(
-                Config::parse("[keys.test.normal]\n\"<esc>\" = []\n"),
-                Err(Error::Invalid(_))
-            ),
-            "nothing is left to close it"
-        );
+    fn escape_cannot_be_bound_to_something_that_never_runs_out() {
+        for config in [
+            "[keys.normal]\n\"<esc>\" = \"insert_mode\"\n",
+            "[keys.select]\n\"<esc>\" = \"insert_mode\"\n",
+            "[keys.insert]\n\"<esc>\" = \"select_mode\"\n",
+            "[keys.servers.normal]\n\"<esc>\" = \"quit\"\n",
+            "[keys.normal]\n\"<esc>\" = []\n\"<esc>x\" = \"left\"\n",
+        ] {
+            assert!(
+                Config::parse(config).is_err(),
+                "an overlay would never see an escape it could close on: {config}"
+            );
+        }
     }
 
     #[test]
-    fn the_command_line_keeps_a_way_out_in_some_mode() {
-        assert!(
-            Config::parse("[keys.command.normal]\n\"<esc>\" = []\n").is_err(),
-            "no mode closes it"
-        );
+    fn an_escape_that_is_held_is_blamed_on_the_table_that_binds_it() {
+        let cases = [
+            (
+                "[keys.normal]\n\"<esc>\" = \"insert_mode\"\n",
+                "[keys.normal]",
+            ),
+            (
+                "[keys.insert]\n\"<esc>\" = \"select_mode\"\n",
+                "[keys.insert]",
+            ),
+            (
+                "[keys.servers.select]\n\"<esc>\" = \"quit\"\n",
+                "[keys.servers.select]",
+            ),
+        ];
+        for (config, table) in cases {
+            let error = Config::parse(config).unwrap_err();
+            let said = with_causes(&error);
+            assert!(said.contains(table), "{table} is not named in: {said}");
+        }
+    }
+
+    /// The message of `error` and of everything that caused it.
+    fn with_causes(error: &Error) -> String {
+        let mut said = error.to_string();
+        let mut cause = error::Error::source(error);
+        while let Some(error) = cause {
+            said.push_str(": ");
+            said.push_str(&error.to_string());
+            cause = error.source();
+        }
+        said
+    }
+
+    #[test]
+    fn the_config_in_the_readme_is_valid() {
+        let readme = include_str!("../../../README.md");
+        let (_, rest) = readme.split_once("```toml\n").unwrap();
+        let (example, _) = rest.split_once("```").unwrap();
+        Config::parse(example).unwrap();
+    }
+
+    #[test]
+    fn escape_can_be_unbound() {
+        assert!(Config::parse("[keys.normal]\n\"<esc>\" = []\n").is_ok());
     }
 
     #[test]
@@ -304,26 +351,17 @@ mod tests {
             "saving is the scratch's"
         );
         assert!(
-            Config::parse("[keys.test.normal]\nx = [\"quit\", \"close_overlay\"]\n").is_ok(),
+            Config::parse("[keys.test.normal]\nx = [\"quit\", \"lsp\"]\n").is_ok(),
             "the editor's group is allowed, in a list too"
         );
     }
 
     #[test]
-    fn read_only_overlay_cannot_rely_on_insert_mode_to_close() {
-        let config = "[keys.diagnostics.normal]\n\"<esc>\" = []\n[keys.diagnostics.insert]\nq = \"close_overlay\"\n";
+    fn find_prompt_requires_close_find() {
+        let config = "[keys.find.normal]\n\"<esc>\" = []\n\"<enter>\" = []\nq = \"quit\"\n[keys.find.insert]\n\"<esc>\" = []\n\"<enter>\" = []\n";
         assert!(
             Config::parse(config).is_err(),
-            "diagnostics forces normal mode, so an insert-only close traps the user"
-        );
-    }
-
-    #[test]
-    fn find_prompt_requires_close_find_not_close_overlay() {
-        let config = "[keys.find.normal]\n\"<esc>\" = []\n\"<enter>\" = []\nq = \"close_overlay\"\n[keys.find.insert]\n\"<esc>\" = []\n\"<enter>\" = []\n";
-        assert!(
-            Config::parse(config).is_err(),
-            "find_key_press ignores close_overlay, so only close_find closes it"
+            "only close_find closes the prompt"
         );
     }
 }

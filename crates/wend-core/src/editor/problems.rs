@@ -102,7 +102,10 @@ impl Editor {
         // A command typed or bound may come before the marks of the edits made so far
         self.sync_documents();
         self.mark_diagnostics();
-        if !self.scratch.focus_hover() {
+        if !self
+            .overlays
+            .open_hover(&mut self.scratch, &mut self.outputs)
+        {
             self.notifications
                 .push(MessageKind::Info, "no diagnostics on this line");
         }

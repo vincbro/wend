@@ -5,7 +5,9 @@ use std::num::NonZeroUsize;
 use proptest::{collection, prelude::*};
 use unicode_segmentation::UnicodeSegmentation;
 
-use super::{Direction, Motion, Selection, TextBox, annotations::AnnotationList};
+use super::{
+    Direction, Motion, Selection, TextBox, annotations::AnnotationList, hover_box::HoverBox,
+};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -28,7 +30,7 @@ enum Call {
     Update(String),
     /// Stretches to draw as wrong, as starts and lengths that may be past the text.
     Mark(Vec<(usize, usize)>),
-    FocusHover,
+    LendHover,
     OpenBuffer(String),
     /// What `Motion::Match` looks for, and what a prompt searches from.
     Query(String, usize),
@@ -57,7 +59,10 @@ impl Call {
             Self::CursorPosition => {
                 view.cursor_position();
             }
-            Self::FocusHover => drop(view.focus_hover()),
+            Self::LendHover => {
+                let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
+                view.lend_hover(&mut hover);
+            }
             Self::Mark(marks) => {
                 let mut list = AnnotationList::default();
                 for (start, len) in marks {
@@ -182,7 +187,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => (0..12_u16).prop_map(Call::Grow),
         1 => text().prop_map(Call::Update),
         1 => collection::vec((0..80usize, 0..8usize), 0..4).prop_map(Call::Mark),
-        1 => Just(Call::FocusHover),
+        1 => Just(Call::LendHover),
         1 => text().prop_map(Call::OpenBuffer),
         2 => (prop::sample::select(vec!["a", "b", "é", "ab", "漢", "A", " ", "word", ""]), 0..80usize)
             .prop_map(|(query, from)| Call::Query(query.to_owned(), from)),
@@ -241,7 +246,7 @@ impl Model {
             | Call::Resize(_)
             | Call::CursorPosition
             | Call::Mark(_)
-            | Call::FocusHover
+            | Call::LendHover
             | Call::Query(..)
             | Call::Grow(_) => {}
         }

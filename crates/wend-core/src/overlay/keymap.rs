@@ -37,6 +37,11 @@ impl Keymap {
         }
     }
 
+    /// Whether a combo is waiting for its next key.
+    pub(super) fn is_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
     /// Checks the rules every call has to leave the keymap in. Debug builds only.
     pub(super) fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
@@ -61,10 +66,7 @@ mod tests {
     use super::*;
     use crate::{
         config::Config,
-        input::{
-            action::{EditorAction, OverlayKind},
-            key::KeyCode,
-        },
+        input::{action::OverlayKind, key::KeyCode},
     };
 
     fn keymap() -> Keymap {
@@ -74,14 +76,6 @@ mod tests {
                 .overlay_tree(OverlayKind::Test)
                 .unwrap(),
         )
-    }
-
-    #[test]
-    fn escape_runs_close_overlay() {
-        assert!(matches!(
-            keymap().press(Key::new(KeyCode::Esc)),
-            [Action::Editor(EditorAction::CloseOverlay)]
-        ));
     }
 
     #[test]

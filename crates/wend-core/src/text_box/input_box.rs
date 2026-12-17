@@ -1,6 +1,7 @@
 use std::num::NonZeroUsize;
 
 use wend_term::number;
+use wend_ui::Handled;
 
 use crate::{
     buffer::Buffer,
@@ -96,9 +97,10 @@ impl InputBox {
     }
 
     /// Feeds `key` to the text box, see `TextBox::key_press`.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
-        self.text_box.key_press(key, requests);
+    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
+        let handled = self.text_box.key_press(key, requests);
         self.check_invariants();
+        handled
     }
 
     /// Checks the rules of the text box. Debug builds only.

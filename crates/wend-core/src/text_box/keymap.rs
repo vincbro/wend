@@ -89,6 +89,11 @@ impl Keymap {
         }
     }
 
+    /// Whether a combo started in `mode` is waiting for its next key.
+    pub(super) fn is_pending(&self, mode: Mode) -> bool {
+        !self.pending.is_empty() && self.pending_mode == mode
+    }
+
     /// Checks the rules every call has to leave the keymap in. Debug builds only.
     pub(super) fn check_invariants(&self) {
         if !cfg!(debug_assertions) {

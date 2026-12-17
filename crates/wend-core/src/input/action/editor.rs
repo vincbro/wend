@@ -29,8 +29,6 @@ pub enum EditorAction {
     OpenServers,
     /// Opens the list that asks whether the folder the editor works in is trusted.
     OpenTrust,
-    /// Closes the overlay that has the keys.
-    CloseOverlay,
     /// Runs the text as a command with the shell, and opens a window that shows what it prints.
     Shell(Box<str>),
     Quit,
@@ -88,7 +86,6 @@ impl EditorAction {
             Self::OpenFileDiagnostics => "file_diagnostics",
             Self::OpenServers => "lsp",
             Self::OpenTrust => "trust",
-            Self::CloseOverlay => "close_overlay",
             Self::Shell(_) => "shell",
             Self::Quit => "quit",
             Self::ForceQuit => "quit!",
@@ -108,7 +105,6 @@ impl EditorAction {
             Self::OpenFileDiagnostics => "list the diagnostics of the file",
             Self::OpenServers => "list the language servers",
             Self::OpenTrust => "choose whether this folder is trusted",
-            Self::CloseOverlay => "close the overlay",
             Self::Shell(_) => "run a command and show its output",
             Self::Quit => "quit",
             Self::ForceQuit => "quit without saving",
@@ -126,7 +122,6 @@ impl EditorAction {
             "file_diagnostics" => Self::OpenFileDiagnostics,
             "lsp" => Self::OpenServers,
             "trust" => Self::OpenTrust,
-            "close_overlay" => Self::CloseOverlay,
             "quit" | "q" => Self::Quit,
             "quit!" | "q!" => Self::ForceQuit,
             _ => return None,

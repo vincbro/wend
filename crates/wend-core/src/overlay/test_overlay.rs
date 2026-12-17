@@ -1,3 +1,5 @@
+use wend_ui::Handled;
+
 use super::{Overlay, Result, keymap::Keymap};
 use crate::{
     buffer::Buffer,
@@ -8,6 +10,7 @@ use crate::{
         key::Key,
     },
     layout::{Canvas, Edge, Element, Fit, Layout, Pane, Size},
+    output::Output,
     text_box::TextBox,
 };
 
@@ -49,8 +52,9 @@ impl TestOverlay {
 impl Overlay for TestOverlay {
     /// Runs what `key` is bound to: the actions of the overlay's own group, and the editor's
     /// added to `requests`, which this clears first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         requests.clear();
+        let was_pending = self.keymap.is_pending();
         for action in self.keymap.press(key) {
             match action {
                 Action::Editor(_) => requests.push(action.clone()),
@@ -68,7 +72,15 @@ impl Overlay for TestOverlay {
                 | Action::TextBox(_) => {}
             }
         }
-        Ok(())
+        if was_pending || self.keymap.is_pending() || !requests.is_empty() {
+            Ok(Handled::Consumed)
+        } else {
+            Ok(Handled::Ignored)
+        }
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        None
     }
 
     /// Follows `config` from now on: the keys of the overlay and of both windows.

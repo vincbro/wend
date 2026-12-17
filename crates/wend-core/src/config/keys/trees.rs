@@ -3,8 +3,8 @@ use crate::{
     config::{Error, Result},
     input::{
         Mode,
-        action::{Action, EditorAction, FindAction, OverlayAction, OverlayKind},
-        key::{Key, KeyTree},
+        action::{Action, FindAction, OverlayAction, OverlayKind, TextBoxAction},
+        key::{Key, KeyCode, KeyTree},
     },
 };
 
@@ -34,6 +34,24 @@ impl KeyTrees {
             Mode::Insert => &self.insert,
         }
     }
+}
+
+/// Fails when escape in one of `trees` doesn't run out, naming the table `table` gives for the
+/// mode.
+fn check_escape(trees: &KeyTrees, table: impl Fn(&str) -> String) -> Result<()> {
+    let escape = [Key::new(KeyCode::Esc)];
+    for (mode, tree) in [
+        ("normal", &trees.normal),
+        ("select", &trees.select),
+        ("insert", &trees.insert),
+    ] {
+        if !tree.get(&escape).is_none_or(runs_out) {
+            return Err(Error::EscapeHeld {
+                table: table(mode).into(),
+            });
+        }
+    }
+    Ok(())
 }
 
 impl Keys {
@@ -129,48 +147,46 @@ fn build_tree(mode: &'static str, bindings: &Bindings, leader: Key) -> Result<Ke
     Ok(tree)
 }
 
-/// Whether `action` closes the overlay `kind`.
-fn closes_overlay(kind: OverlayKind, action: &Action) -> bool {
-    match kind {
-        OverlayKind::Find => matches!(
+/// Whether an escape that leads to `tree` stops doing anything after a press or two, so that the
+/// window it is pressed in gets to close.
+fn runs_out(tree: &KeyTree) -> bool {
+    let KeyTree::Leaf(actions) = tree else {
+        return false;
+    };
+    actions.iter().all(|action| {
+        matches!(
             action,
-            Action::Overlay(OverlayAction::Find(FindAction::Close))
-        ),
-        OverlayKind::Test
-        | OverlayKind::Command
-        | OverlayKind::Search
-        | OverlayKind::Diagnostics
-        | OverlayKind::Servers
-        | OverlayKind::Shell
-        | OverlayKind::Trust => matches!(action, Action::Editor(EditorAction::CloseOverlay)),
-    }
+            Action::TextBox(TextBoxAction::CollapseSelection | TextBoxAction::Mode(Mode::Normal))
+        )
+    })
 }
 
 impl Keys {
-    /// Fails when nothing in the reachable modes of `kind` closes it, since they would then trap
-    /// the user.
+    /// Fails when the keys of `kind` could trap the user in it. A window closes on an escape
+    /// that does nothing, so escape may only be bound to what runs out. The prompt that searches
+    /// a text is no layer yet, and has to bind what closes it.
     pub(super) fn check_way_out(&self, name: &'static str, kind: OverlayKind) -> Result<()> {
         // Also finds a collision in the merged keys
-        self.trees(Target::Overlay(kind))?;
-        let [normal, select, insert] = self.merged(Target::Overlay(kind));
-        // Read-only overlays force normal mode and TestOverlay only uses normal mode, so a
-        // binding only in an unreachable mode would still trap the user
-        let reachable: &[&Bindings] = match kind {
-            OverlayKind::Test => &[&normal],
-            OverlayKind::Diagnostics
-            | OverlayKind::Servers
-            | OverlayKind::Shell
-            | OverlayKind::Trust => &[&normal, &select],
-            OverlayKind::Command | OverlayKind::Search | OverlayKind::Find => {
-                &[&normal, &select, &insert]
-            }
-        };
-        let closes = reachable.iter().any(|bindings| {
-            bindings
-                .values()
-                .flat_map(|actions| &actions.0)
-                .any(|action| closes_overlay(kind, action))
-        });
+        let trees = self.trees(Target::Overlay(kind))?;
+        if kind == OverlayKind::Find {
+            return self.check_find_closes(name);
+        }
+        check_escape(&trees, |mode| format!("{name}.{mode}"))
+    }
+
+    /// Fails when the shared keys bind escape to something that doesn't run out. It is checked
+    /// before any window's keys are, so the mistake is blamed on the table it is in.
+    pub(super) fn check_shared_escape(&self) -> Result<()> {
+        check_escape(&self.trees(Target::TextBox)?, str::to_owned)
+    }
+
+    fn check_find_closes(&self, name: &'static str) -> Result<()> {
+        let close = Action::Overlay(OverlayAction::Find(FindAction::Close));
+        let merged = self.merged(Target::Overlay(OverlayKind::Find));
+        let closes = merged
+            .iter()
+            .flat_map(|bindings| bindings.values())
+            .any(|actions| actions.0.contains(&close));
         if closes {
             Ok(())
         } else {

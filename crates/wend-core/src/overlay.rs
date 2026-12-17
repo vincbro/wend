@@ -1,16 +1,17 @@
 use std::{ops::Range, path::Path};
 
-use wend_ui::{Layer, Stack};
+use wend_ui::{Handled, Layer, Stack};
 
 use crate::{
     config::Config,
     frame::Rect,
     input::{
         action::{Action, OverlayAction, SearchKind},
-        key::Key,
+        key::{Key, KeyCode},
     },
     layout::{Canvas, Element, Layout, Pane},
     output::Output,
+    scratch::Scratch,
     server::ServerKey,
 };
 
@@ -20,6 +21,8 @@ mod diagnostics;
 pub(crate) use diagnostics::{DiagnosticsOverlay, Entry};
 mod error;
 pub(crate) use error::{Error, Result};
+mod hover;
+use hover::HoverOverlay;
 mod keymap;
 mod search;
 pub(crate) use search::SearchOverlay;
@@ -38,16 +41,16 @@ pub(crate) use trust::TrustOverlay;
 /// each has a method of its own for that.
 pub(crate) trait Overlay: Element {
     /// Feeds `key` to the overlay and leaves what it asks of the editor in `requests`, which
-    /// this clears first. Fails when it ran something that doesn't exist.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()>;
+    /// this clears first. Fails when it ran something that doesn't exist, and is then done, as
+    /// with `Handled::Close`.
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled>;
 
     /// Follows `config` from now on.
     fn set_config(&mut self, config: &Config) -> Result<()>;
 
-    /// What the frontend is to be told when it closes.
-    fn close(&mut self) -> Option<Output> {
-        None
-    }
+    /// Ends what is only for as long as it is open, such as a search of its text, since it is
+    /// kept and found again the next time it opens. Returns what the frontend is to be told.
+    fn close(&mut self) -> Option<Output>;
 
     /// What it has for the frontend, until the editor takes it.
     fn take_output(&mut self) -> Option<Output> {
@@ -65,6 +68,8 @@ enum Shown {
     Command,
     Search,
     Diagnostics,
+    /// The box that reads what is wrong at the cursor.
+    Hover,
     Servers,
     /// Only ever directly over `Servers`.
     ServerLog,
@@ -80,22 +85,104 @@ enum Shown {
 /// own to say.
 ///
 /// After every public call every overlay keeps its own invariants, no overlay is in the stack
-/// twice and none in it is closing, which `check_invariants` checks. Opening or closing marks
-/// it dirty until the next draw, since a closed overlay is no longer asked whether it changed.
+/// twice, none in it is closing, a log is directly over the list of the servers and the box that
+/// reads what is wrong at the cursor is alone in it, which `check_invariants` checks. Opening or
+/// closing marks it dirty until the next draw, since a closed overlay is no longer asked whether
+/// it changed.
 #[derive(Debug)]
 pub(crate) struct Overlays {
-    /// The open overlays. Every layer is modal.
+    /// The open overlays. Every layer is modal and closes on escape.
     open: Stack<Shown>,
     /// Whether an overlay was opened or closed since the last draw.
     is_dirty: bool,
+    windows: Windows,
+}
+
+/// Every overlay, open or not. They are apart from the stack of the open ones, so a key can go
+/// down the stack to them.
+#[derive(Debug)]
+struct Windows {
     test: Box<TestOverlay>,
     command: Box<CommandLine>,
     search: Box<SearchOverlay>,
     diagnostics: Box<DiagnosticsOverlay>,
+    hover: Box<HoverOverlay>,
     servers: Box<ServersOverlay>,
     server_log: Box<ServerLogOverlay>,
     shell: Box<ShellOverlay>,
     trust: Box<TrustOverlay>,
+}
+
+impl Windows {
+    fn new(config: &Config) -> Result<Self> {
+        Ok(Self {
+            test: Box::new(TestOverlay::new(config)?),
+            command: Box::new(CommandLine::new(config)?),
+            search: Box::new(SearchOverlay::new(config)?),
+            diagnostics: Box::new(DiagnosticsOverlay::new(config)?),
+            hover: Box::new(HoverOverlay::new(config)?),
+            servers: Box::new(ServersOverlay::new(config)?),
+            server_log: Box::new(ServerLogOverlay::new(config)?),
+            shell: Box::new(ShellOverlay::new(config)?),
+            trust: Box::new(TrustOverlay::new(config)?),
+        })
+    }
+
+    fn get(&self, shown: Shown) -> &dyn Overlay {
+        match shown {
+            Shown::Test => &*self.test,
+            Shown::Command => &*self.command,
+            Shown::Search => &*self.search,
+            Shown::Diagnostics => &*self.diagnostics,
+            Shown::Hover => &*self.hover,
+            Shown::Servers => &*self.servers,
+            Shown::ServerLog => &*self.server_log,
+            Shown::Shell => &*self.shell,
+            Shown::Trust => &*self.trust,
+        }
+    }
+
+    fn get_mut(&mut self, shown: Shown) -> &mut dyn Overlay {
+        match shown {
+            Shown::Test => &mut *self.test,
+            Shown::Command => &mut *self.command,
+            Shown::Search => &mut *self.search,
+            Shown::Diagnostics => &mut *self.diagnostics,
+            Shown::Hover => &mut *self.hover,
+            Shown::Servers => &mut *self.servers,
+            Shown::ServerLog => &mut *self.server_log,
+            Shown::Shell => &mut *self.shell,
+            Shown::Trust => &mut *self.trust,
+        }
+    }
+
+    fn all(&self) -> [&dyn Overlay; 9] {
+        [
+            &*self.test,
+            &*self.command,
+            &*self.search,
+            &*self.diagnostics,
+            &*self.hover,
+            &*self.servers,
+            &*self.server_log,
+            &*self.shell,
+            &*self.trust,
+        ]
+    }
+
+    fn all_mut(&mut self) -> [&mut dyn Overlay; 9] {
+        [
+            &mut *self.test,
+            &mut *self.command,
+            &mut *self.search,
+            &mut *self.diagnostics,
+            &mut *self.hover,
+            &mut *self.servers,
+            &mut *self.server_log,
+            &mut *self.shell,
+            &mut *self.trust,
+        ]
+    }
 }
 
 impl Overlays {
@@ -105,14 +192,7 @@ impl Overlays {
         Ok(Self {
             open: Stack::new(),
             is_dirty: false,
-            test: Box::new(TestOverlay::new(config)?),
-            command: Box::new(CommandLine::new(config)?),
-            search: Box::new(SearchOverlay::new(config)?),
-            diagnostics: Box::new(DiagnosticsOverlay::new(config)?),
-            servers: Box::new(ServersOverlay::new(config)?),
-            server_log: Box::new(ServerLogOverlay::new(config)?),
-            shell: Box::new(ShellOverlay::new(config)?),
-            trust: Box::new(TrustOverlay::new(config)?),
+            windows: Windows::new(config)?,
         })
     }
 
@@ -129,7 +209,7 @@ impl Overlays {
                 .open
                 .layers()
                 .iter()
-                .any(|layer| self.overlay(*layer.content()).is_dirty())
+                .any(|layer| self.windows.get(*layer.content()).is_dirty())
     }
 
     fn top(&self) -> Option<Shown> {
@@ -146,78 +226,41 @@ impl Overlays {
     /// Puts `shown` on top of the stack. An `open_` that replaces what is open closes it first,
     /// before it touches the overlay it opens.
     fn show(&mut self, shown: Shown) {
-        self.open.push(Layer::new(shown).modal());
+        self.open
+            .push(Layer::new(shown).modal().closing_on_escape());
         self.is_dirty = true;
         self.check_invariants();
     }
 
-    /// Takes the top overlay off the stack and returns it, none when nothing is open.
-    fn pop(&mut self) -> Option<Shown> {
-        let shown = self.top()?;
-        self.open.close(self.open.len() - 1);
-        // Nothing animates yet, so an exit is over the moment it begins
-        self.open.begin_exits(|_| {});
-        self.open.sweep(|_| true);
-        self.is_dirty = true;
-        Some(shown)
-    }
-
-    fn overlay(&self, shown: Shown) -> &dyn Overlay {
-        match shown {
-            Shown::Test => &*self.test,
-            Shown::Command => &*self.command,
-            Shown::Search => &*self.search,
-            Shown::Diagnostics => &*self.diagnostics,
-            Shown::Servers => &*self.servers,
-            Shown::ServerLog => &*self.server_log,
-            Shown::Shell => &*self.shell,
-            Shown::Trust => &*self.trust,
-        }
-    }
-
-    fn overlay_mut(&mut self, shown: Shown) -> &mut dyn Overlay {
-        match shown {
-            Shown::Test => &mut *self.test,
-            Shown::Command => &mut *self.command,
-            Shown::Search => &mut *self.search,
-            Shown::Diagnostics => &mut *self.diagnostics,
-            Shown::Servers => &mut *self.servers,
-            Shown::ServerLog => &mut *self.server_log,
-            Shown::Shell => &mut *self.shell,
-            Shown::Trust => &mut *self.trust,
-        }
-    }
-
-    /// Every overlay, open or not.
-    fn all_mut(&mut self) -> [&mut dyn Overlay; 8] {
-        [
-            &mut *self.test,
-            &mut *self.command,
-            &mut *self.search,
-            &mut *self.diagnostics,
-            &mut *self.servers,
-            &mut *self.server_log,
-            &mut *self.shell,
-            &mut *self.trust,
-        ]
+    /// Takes away the overlays that began to close, from the top down, and adds what the
+    /// frontend is to be told of them to `outputs`. Every way an overlay closes ends here.
+    fn finish_closing(&mut self, outputs: &mut Vec<Output>) {
+        let Self {
+            open,
+            is_dirty,
+            windows,
+        } = self;
+        open.finish_closing(|shown| {
+            *is_dirty = true;
+            let window = windows.get_mut(shown);
+            // What it had for the frontend is asked for now, since nothing asks it once it is gone
+            outputs.extend(window.take_output());
+            outputs.extend(window.close());
+        });
+        self.check_invariants();
     }
 
     /// Closes the top overlay, which keeps what it holds, and leaves the ones under it open.
-    /// Returns what the frontend is to be told of it.
-    pub(crate) fn close_top(&mut self) -> Option<Output> {
-        let shown = self.pop()?;
-        let output = self.overlay_mut(shown).close();
-        self.check_invariants();
-        output
+    fn close_top(&mut self, outputs: &mut Vec<Output>) {
+        self.open.close_top();
+        self.finish_closing(outputs);
     }
 
     /// Closes every overlay, from the top down, and adds what the frontend is to be told of
     /// them to `outputs`.
     pub(crate) fn close_all(&mut self, outputs: &mut Vec<Output>) {
-        while let Some(shown) = self.pop() {
-            outputs.extend(self.overlay_mut(shown).close());
-        }
-        self.check_invariants();
+        self.open.close_all();
+        self.finish_closing(outputs);
     }
 
     /// Opens the test overlay.
@@ -229,45 +272,72 @@ impl Overlays {
     /// Opens the command line.
     pub(crate) fn open_command(&mut self, outputs: &mut Vec<Output>) {
         self.close_all(outputs);
-        self.command.open();
+        self.windows.command.open();
         self.show(Shown::Command);
     }
 
     /// Opens the search for `kind`, which asks the frontend for what the query says.
     pub(crate) fn open_search(&mut self, kind: SearchKind, outputs: &mut Vec<Output>) {
         self.close_all(outputs);
-        self.search.open(kind);
+        self.windows.search.open(kind);
         self.show(Shown::Search);
     }
 
     /// Opens the window of diagnostics, which is empty until the editor fills it.
     pub(crate) fn open_diagnostics(&mut self, outputs: &mut Vec<Output>) {
         self.close_all(outputs);
-        self.diagnostics.open();
+        self.windows.diagnostics.open();
         self.show(Shown::Diagnostics);
     }
 
     /// The window of diagnostics, none while it is closed.
     pub(crate) fn diagnostics_mut(&mut self) -> Option<&mut DiagnosticsOverlay> {
         self.contains(Shown::Diagnostics)
-            .then_some(&mut *self.diagnostics)
+            .then_some(&mut *self.windows.diagnostics)
     }
 
     /// What was picked in the window of diagnostics, which may have closed by now.
     pub(crate) fn take_picked_diagnostic(&mut self) -> Option<Range<usize>> {
-        self.diagnostics.take_wanted()
+        self.windows.diagnostics.take_wanted()
+    }
+
+    /// Opens the box that reads what is wrong at the cursor of `scratch`, if anything is.
+    /// Returns whether it opened.
+    pub(crate) fn open_hover(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) -> bool {
+        self.close_all(outputs);
+        let is_lent = scratch.lend_hover(self.windows.hover.hover_box());
+        if is_lent {
+            self.show(Shown::Hover);
+        }
+        is_lent
+    }
+
+    /// Brings the box that reads what is wrong at the cursor of `scratch` up to date, closing it
+    /// when `scratch` no longer lends it anything, and takes the passive box of `scratch` away
+    /// while a window is where it would be. It is done before anything that depends on whether
+    /// the box is open: a key, and a draw.
+    pub(crate) fn sync_hover(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) {
+        if self.top() != Some(Shown::Hover) {
+            scratch.end_hover();
+            scratch.set_hover_off(self.is_open());
+        } else if !scratch.refresh_hover(self.windows.hover.hover_box()) {
+            self.close_top(outputs);
+            scratch.set_hover_off(false);
+        }
+        self.check_invariants();
     }
 
     /// Opens the list of the language servers, which is empty until the editor fills it.
     pub(crate) fn open_servers(&mut self, outputs: &mut Vec<Output>) {
         self.close_all(outputs);
-        self.servers.open();
+        self.windows.servers.open();
         self.show(Shown::Servers);
     }
 
     /// The window of the language servers, none while it is closed.
     pub(crate) fn servers_mut(&mut self) -> Option<&mut ServersOverlay> {
-        self.contains(Shown::Servers).then_some(&mut *self.servers)
+        self.contains(Shown::Servers)
+            .then_some(&mut *self.windows.servers)
     }
 
     /// Opens `text` as the log of `key` over the list of the servers. Does nothing unless the
@@ -276,58 +346,86 @@ impl Overlays {
         if self.top() != Some(Shown::Servers) {
             return;
         }
-        self.server_log.fill(key, text);
+        self.windows.server_log.fill(key, text);
         self.show(Shown::ServerLog);
     }
 
     /// The window of a server's log, none while it is closed.
     pub(crate) fn server_log_mut(&mut self) -> Option<&mut ServerLogOverlay> {
         self.contains(Shown::ServerLog)
-            .then_some(&mut *self.server_log)
+            .then_some(&mut *self.windows.server_log)
     }
 
     /// Opens the window that shows what `command` prints, and asks the frontend in `outputs` to
     /// run it.
     pub(crate) fn open_shell(&mut self, command: &str, outputs: &mut Vec<Output>) {
         self.close_all(outputs);
-        outputs.push(self.shell.start(command));
+        outputs.push(self.windows.shell.start(command));
         self.show(Shown::Shell);
     }
 
     /// Opens the list that asks whether `folder` is trusted.
     pub(crate) fn open_trust(&mut self, folder: &Path, outputs: &mut Vec<Output>) {
         self.close_all(outputs);
-        self.trust.open(folder);
+        self.windows.trust.open(folder);
         self.show(Shown::Trust);
     }
 
     /// Adds what command `id` printed to its window. Returns the output that stops the command,
     /// when it printed more than the window keeps.
     pub(crate) fn shell_print(&mut self, id: u64, text: &str) -> Option<Output> {
-        self.shell.print(id, text)
+        self.windows.shell.print(id, text)
     }
 
     /// Says command `id` ended.
     pub(crate) fn shell_exited(&mut self, id: u64, status: Option<i32>) {
-        self.shell.exited(id, status);
+        self.windows.shell.exited(id, status);
     }
 
     /// Feeds `key` to the open overlay's keys and runs the actions of the overlay's own group.
-    /// The editor's are added to `requests` for it to run, which this clears first. A key the
-    /// overlay doesn't bind is dropped, so it never reaches the editor under it.
+    /// The editor's are added to `requests` for it to run, which this clears first, and what
+    /// the overlay has for the frontend to `outputs`. A key the overlay doesn't bind is dropped,
+    /// so it never reaches the editor under it. An escape it has no use for closes it.
     ///
-    /// Fails when the overlay ran something that doesn't exist, for the editor to say so.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        match self.top() {
-            Some(shown) => self.overlay_mut(shown).key_press(key, requests),
-            None => Ok(()),
-        }
+    /// Returns none when no overlay is open, once a box that read what `scratch` no longer says
+    /// has closed, so the key is for what is under them. Fails when the overlay ran something
+    /// that doesn't exist, for the editor to say so.
+    pub(crate) fn key_press(
+        &mut self,
+        key: Key,
+        scratch: &mut Scratch,
+        requests: &mut Vec<Action>,
+        outputs: &mut Vec<Output>,
+    ) -> Option<Result<()>> {
+        self.sync_hover(scratch, outputs);
+        self.is_open()
+            .then(|| self.press_open(key, requests, outputs))
+    }
+
+    fn press_open(
+        &mut self,
+        key: Key,
+        requests: &mut Vec<Action>,
+        outputs: &mut Vec<Output>,
+    ) -> Result<()> {
+        let Self { open, windows, .. } = self;
+        let mut result = Ok(());
+        open.press(key, key == Key::new(KeyCode::Esc), |shown, key| {
+            let handled = windows.get_mut(*shown).key_press(key, requests);
+            handled.unwrap_or_else(|error| {
+                result = Err(error);
+                Handled::Close
+            })
+        });
+        outputs.extend(self.take_output());
+        self.finish_closing(outputs);
+        result
     }
 
     /// What the open overlay has for the frontend.
     pub(crate) fn take_output(&mut self) -> Option<Output> {
         let shown = self.top()?;
-        self.overlay_mut(shown).take_output()
+        self.windows.get_mut(shown).take_output()
     }
 
     /// Does an action of an overlay's own group. One of another overlay's group is dropped.
@@ -339,22 +437,31 @@ impl Overlays {
     }
 
     /// Shows what the frontend found for search `id` in the search, if it is open, and picks
-    /// from it when the user already did, which leaves its actions in `requests`.
-    pub(crate) fn found(&mut self, id: u64, text: &str, requests: &mut Vec<Action>) {
-        if self.contains(Shown::Search) {
-            self.search.found(id, text, requests);
+    /// from it when the user already did, which closes it, leaves its actions in `requests` and
+    /// adds what the frontend is to be told to `outputs`.
+    pub(crate) fn found(
+        &mut self,
+        id: u64,
+        text: &str,
+        requests: &mut Vec<Action>,
+        outputs: &mut Vec<Output>,
+    ) {
+        if self.top() == Some(Shown::Search)
+            && self.windows.search.found(id, text, requests) == Handled::Close
+        {
+            self.close_top(outputs);
         }
     }
 
     /// The search `id` failed, so nothing it was asked for is waited for.
     pub(crate) fn search_failed(&mut self, id: u64) {
-        self.search.failed(id);
+        self.windows.search.failed(id);
     }
 
     /// Closes the window of command `id`, which could not be started, if it is open.
-    pub(crate) fn shell_failed(&mut self, id: u64) {
-        if self.shell.failed(id) && self.top() == Some(Shown::Shell) {
-            self.pop();
+    pub(crate) fn shell_failed(&mut self, id: u64, outputs: &mut Vec<Output>) {
+        if self.windows.shell.failed(id) && self.top() == Some(Shown::Shell) {
+            self.close_top(outputs);
         }
         self.check_invariants();
     }
@@ -363,18 +470,25 @@ impl Overlays {
     pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
         // Every key tree is made before any overlay changes, so one that fails changes none
         config.keys.check_all_trees()?;
-        for overlay in self.all_mut() {
+        for overlay in self.windows.all_mut() {
             overlay.set_config(config)?;
         }
         Ok(())
     }
 
-    /// Draws the open overlays from the bottom up, each over the whole of `bounds`. Every overlay
-    /// is in a pane, placed where its layout says, so none draws a border of its own.
-    pub(crate) fn render(&mut self, bounds: Rect, canvas: &mut Canvas<'_>) {
+    /// Draws the open overlays from the bottom up, each over the whole of `bounds`. An overlay is
+    /// in a pane, placed where its layout says, so none draws a border of its own. The box that
+    /// reads what is wrong at the cursor is the exception: it goes by the cursor of `scratch`.
+    pub(crate) fn render(&mut self, bounds: Rect, scratch: &mut Scratch, canvas: &mut Canvas<'_>) {
         self.is_dirty = false;
         for index in 0..self.open.len() {
-            let overlay = self.overlay_mut(*self.open.layers()[index].content());
+            let shown = *self.open.layers()[index].content();
+            if shown == Shown::Hover {
+                self.windows.hover.set_anchor(scratch.hover_anchor());
+                canvas.child(&mut *self.windows.hover, bounds);
+                continue;
+            }
+            let overlay = self.windows.get_mut(shown);
             let mut pane = Pane::new(overlay.layout(), Filling(overlay));
             canvas.child(&mut pane, bounds);
         }
@@ -385,28 +499,27 @@ impl Overlays {
         if !cfg!(debug_assertions) {
             return;
         }
-        let all: [&dyn Overlay; 8] = [
-            &*self.test,
-            &*self.command,
-            &*self.search,
-            &*self.diagnostics,
-            &*self.servers,
-            &*self.server_log,
-            &*self.shell,
-            &*self.trust,
-        ];
-        for overlay in all {
+        for overlay in self.windows.all() {
             overlay.check_invariants();
         }
         let layers = self.open.layers();
         for (index, layer) in layers.iter().enumerate() {
-            assert!(!layer.is_closing(), "a layer is swept as soon as it closes");
+            assert!(
+                !layer.is_closing(),
+                "a layer is taken away as soon as it begins to close"
+            );
             assert!(
                 layers[..index]
                     .iter()
                     .all(|below| below.content() != layer.content()),
                 "an overlay is in the stack once"
             );
+            if *layer.content() == Shown::Hover {
+                assert!(
+                    layers.len() == 1,
+                    "it reads the text, so nothing else is open"
+                );
+            }
             if *layer.content() == Shown::ServerLog {
                 assert!(
                     index > 0 && *layers[index - 1].content() == Shown::Servers,

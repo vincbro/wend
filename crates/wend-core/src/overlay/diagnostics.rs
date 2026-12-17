@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use wend_ui::Handled;
+
 use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
@@ -7,10 +9,11 @@ use crate::{
     frame::{Area, Rect},
     input::{
         Mode,
-        action::{Action, DiagnosticsAction, EditorAction, OverlayAction, OverlayKind},
+        action::{Action, DiagnosticsAction, OverlayAction, OverlayKind},
         key::Key,
     },
     layout::{Canvas, Element, Fit, Layout, Size},
+    output::Output,
     text_box::TextBox,
 };
 
@@ -101,8 +104,8 @@ impl DiagnosticsOverlay {
 impl Overlay for DiagnosticsOverlay {
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_wanted` and asks for the window to be closed.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        self.text.key_press(key, requests);
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        let handled = self.text.key_press(key, requests);
         // The text is the servers', so there is nothing to type
         if self.text.mode() == Mode::Insert {
             self.text.set_mode(Mode::Normal);
@@ -111,10 +114,16 @@ impl Overlay for DiagnosticsOverlay {
         if requests.contains(&pick) {
             requests.retain(|action| *action != pick);
             self.wanted = self.picked().map(|entry| entry.range.clone());
-            requests.push(Action::Editor(EditorAction::CloseOverlay));
+            self.check_invariants();
+            return Ok(Handled::Close);
         }
         self.check_invariants();
-        Ok(())
+        Ok(handled)
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        self.text.close_find();
+        None
     }
 
     fn set_config(&mut self, config: &Config) -> Result<()> {

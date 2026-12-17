@@ -208,6 +208,7 @@ impl TryFrom<Merged> for Keys {
         // A file that collides is refused here, while it can still be reported
         keys.trees(Target::TextBox)?;
         keys.trees(Target::Scratch)?;
+        keys.check_shared_escape()?;
         for (name, kind) in [
             ("test", OverlayKind::Test),
             ("command", OverlayKind::Command),

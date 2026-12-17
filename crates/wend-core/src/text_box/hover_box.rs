@@ -2,6 +2,7 @@ use std::ops;
 
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
+use wend_ui::{Fixed, Float, Handled, Id, Insets, Size, Source, Spec};
 
 use crate::{
     buffer::Buffer,
@@ -9,7 +10,7 @@ use crate::{
     frame::{Area, CellPosition, Content, Rect},
     input::{Mode, action::Action, key::Key},
     layout::{self, Canvas, Element},
-    text_box::{Result, TextBox},
+    text_box::{Result, TextBox, units},
 };
 
 #[cfg(test)]
@@ -18,13 +19,15 @@ mod fuzz;
 /// The columns of the box that aren't text: the border and a blank on each side.
 const PADDING: u16 = 4;
 
+const BOX: Id = Id::new(0);
+
 /// A box with an outline that floats next to a place in a text box, with text of its own in a
 /// read-only text box. It draws no cursor and ignores keys until its owner focuses it, which
 /// lets it be read, searched and selected from.
 ///
-/// It always fits inside the rect it is drawn in, shrinking to do so, under the place or above
-/// it where there is more room. Who owns it says what is in it, where it goes and how big it
-/// may get.
+/// It is a float under the place, so it always fits inside the rect it is drawn in, shrinking to
+/// do so, and goes above the place where there is more room. Who owns it says what is in it,
+/// where it goes and how big it may get.
 ///
 /// After every public call its text box is read-only, and not in insert mode. `check_invariants` checks it.
 #[derive(Debug, Clone)]
@@ -73,19 +76,27 @@ impl HoverBox {
         self.check_invariants();
     }
 
+    /// Follows `config` from now on, see `TextBox::set_config`.
+    pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
+        let result = self.text_box.set_config(config);
+        self.check_invariants();
+        result
+    }
+
     pub(crate) fn is_dirty(&self) -> bool {
         Element::is_dirty(&self.text_box)
     }
 
     /// Feeds `key` to the text box and leaves what it doesn't own in `requests`, which this
     /// clears first.
-    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) {
-        self.text_box.key_press(key, requests);
+    pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
+        let handled = self.text_box.key_press(key, requests);
         // The text is the owner's, so there is nothing to type
         if self.text_box.mode() == Mode::Insert {
             self.text_box.set_mode(Mode::Normal);
         }
         self.check_invariants();
+        handled
     }
 
     /// Draws the box next to `at`, inside `bounds` and no bigger than `most`. What doesn't fit
@@ -97,46 +108,42 @@ impl HoverBox {
         most: Area,
         canvas: &mut Canvas<'_>,
     ) {
-        let max_cols = most.cols.min(bounds.area.cols);
-        if max_cols <= PADDING {
+        let Some(rect) = self.place(at, bounds, most) else {
             return;
-        }
-        let widest = u16::try_from(self.widest).unwrap_or(u16::MAX);
-        let cols = widest.saturating_add(PADDING).min(max_cols);
-        let wanted = self
-            .text_box
-            .rows(cols - PADDING, most.rows.saturating_sub(2))
-            .saturating_add(2);
-        // The place can be outside, when the bounds have no room at all
-        let bottom = u32::from(bounds.row.saturating_add(bounds.area.rows));
-        let below: u16 = bottom.saturating_sub(u32::from(at.row) + 1).saturating_as();
-        let above = at.row.saturating_sub(bounds.row);
-        let (row, rows) = if wanted <= below || below >= above {
-            let rows = wanted.min(below);
-            if rows < 3 {
-                return;
-            }
-            (at.row + 1, rows)
-        } else {
-            let rows = wanted.min(above);
-            if rows < 3 {
-                return;
-            }
-            (at.row - rows, rows)
         };
-        let max_col = bounds.col.saturating_add(bounds.area.cols - cols);
-        let col = at.col.clamp(bounds.col, max_col);
-        layout::draw_outline(
-            Rect::new(col, row, Area::new(cols, rows)),
-            self.outline,
-            canvas,
-        );
+        layout::draw_outline(rect, self.outline, canvas);
         let inside = Rect::new(
-            col.saturating_add(PADDING / 2),
-            row.saturating_add(1),
-            Area::new(cols - PADDING, rows - 2),
+            rect.col.saturating_add(PADDING / 2),
+            rect.row.saturating_add(1),
+            Area::new(rect.area.cols - PADDING, rect.area.rows - 2),
         );
         canvas.child(&mut self.text_box, inside);
+    }
+
+    /// Where the box goes, outline included. None when there is no room for a line.
+    fn place(&mut self, at: CellPosition, bounds: Rect, most: Area) -> Option<Rect> {
+        if most.cols.min(bounds.area.cols) <= PADDING {
+            return None;
+        }
+        let cursor = units::from_rect(Rect::new(at.col, at.row, Area::new(1, 1)));
+        let up_to = |cells: u16| Size::Fit {
+            min: Fixed::ZERO,
+            max: units::from_cells(cells),
+        };
+        let spec = Spec::row()
+            .size(up_to(most.cols), up_to(most.rows))
+            .padding(Insets::symmetric(
+                units::from_cells(PADDING / 2),
+                Fixed::ONE,
+            ));
+        let mut measured = Measured {
+            text_box: &mut self.text_box,
+            width: units::from_cells(self.widest.saturating_as()),
+            most_rows: most.rows.saturating_sub(2),
+        };
+        let bounds = units::from_rect(bounds);
+        let rect = units::to_rect(Float::below().place(BOX, cursor, bounds, &spec, &mut measured));
+        (rect.area.cols >= PADDING && rect.area.rows >= 3).then_some(rect)
     }
 
     pub(crate) fn check_invariants(&self) {
@@ -152,6 +159,28 @@ impl HoverBox {
             self.text_box.mode() != Mode::Insert,
             "key_press and set_focused take the box out of insert mode"
         );
+    }
+}
+
+/// How big what the box says is, for placing it.
+struct Measured<'a> {
+    text_box: &'a mut TextBox,
+    /// The columns of the widest line.
+    width: Fixed,
+    /// The most rows of it that are shown.
+    most_rows: u16,
+}
+
+impl Source for Measured<'_> {
+    fn width(&mut self, _id: Id) -> Fixed {
+        self.width
+    }
+
+    fn height(&mut self, _id: Id, width: Fixed) -> Fixed {
+        units::from_cells(
+            self.text_box
+                .rows(width.floor().saturating_as(), self.most_rows),
+        )
     }
 }
 

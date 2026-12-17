@@ -1,3 +1,5 @@
+use wend_ui::Handled;
+
 use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
@@ -156,14 +158,14 @@ fn floor_boundary(text: &str, limit: usize) -> usize {
 impl Overlay for ShellOverlay {
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        self.output.key_press(key, requests);
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        let handled = self.output.key_press(key, requests);
         // The text is the command's, so there is nothing to type
         if self.output.mode() == Mode::Insert {
             self.output.set_mode(Mode::Normal);
         }
         self.check_invariants();
-        Ok(())
+        Ok(handled)
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.
@@ -173,6 +175,8 @@ impl Overlay for ShellOverlay {
 
     /// The command of a closed window is stopped, since nobody reads what it prints.
     fn close(&mut self) -> Option<Output> {
+        // Before the text it searched is thrown away
+        self.output.close_find();
         self.stop()
     }
 

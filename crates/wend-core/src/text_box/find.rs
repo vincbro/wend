@@ -1,7 +1,10 @@
 use std::mem;
 
+use wend_ui::{Align, Float, Id, Insets, Size, Spec};
+
 use super::{
-    ColumnPolicy, Direction, Result, Selection, TextBox, input_box::InputBox, wrap::ScrollOffset,
+    ColumnPolicy, Direction, Result, Selection, TextBox, input_box::InputBox, units,
+    wrap::ScrollOffset,
 };
 use crate::{
     config::{Config, Target},
@@ -12,6 +15,8 @@ use crate::{
     },
     layout::{Canvas, Element, Layout, Pane},
 };
+
+const PROMPT_BOX: Id = Id::new(0);
 
 /// What stands before the query.
 const PROMPT: &str = "/ ";
@@ -118,7 +123,7 @@ impl TextBox {
 
     /// Closes the prompt. A confirmed one keeps the match selected and the query for `n` and
     /// `p`, and any other puts the selection back.
-    pub(super) fn close_find(&mut self) {
+    pub(crate) fn close_find(&mut self) {
         let Some(find) = self.find.take() else {
             return;
         };
@@ -135,8 +140,17 @@ impl TextBox {
 
     /// The rect the prompt takes along the bottom, over the text, none while it is closed.
     pub(super) fn prompt_rect(&self) -> Option<Rect> {
-        let height = self.find.as_ref()?.height;
-        Some(self.rect.split_bottom(height).0)
+        let height = units::from_cells(self.find.as_ref()?.height);
+        let within = units::from_rect(self.rect);
+        let spec = Spec::row().size(Size::GROW, Size::Fixed(height));
+        let bottom = Float::inside(Align::Start, Align::End, Insets::NONE);
+        Some(units::to_rect(bottom.place(
+            PROMPT_BOX,
+            within,
+            within,
+            &spec,
+            &mut (),
+        )))
     }
 
     #[must_use]

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use crop::Rope;
+use wend_ui::Handled;
 
 use super::{Overlay, Result};
 use crate::{
@@ -124,10 +125,10 @@ impl SearchOverlay {
 
     /// Takes in the lines the frontend found for search `id`, which are dropped when a newer
     /// search has been asked since. Picks from them when the user already did.
-    pub(crate) fn found(&mut self, id: u64, text: &str, requests: &mut Vec<Action>) {
+    pub(crate) fn found(&mut self, id: u64, text: &str, requests: &mut Vec<Action>) -> Handled {
         requests.clear();
         if id != self.latest {
-            return;
+            return Handled::Ignored;
         }
         // What was shown before is only ever the owner's to replace
         // The line break that ends the last result is no row of its own
@@ -137,10 +138,13 @@ impl SearchOverlay {
         );
         let was_picking = self.answer == Answer::Picking;
         self.answer = Answer::Ready;
-        if was_picking {
-            self.pick(requests);
-        }
+        let handled = if was_picking {
+            self.pick(requests)
+        } else {
+            Handled::Consumed
+        };
         self.check_invariants();
+        handled
     }
 
     /// The search `id` failed, so nothing it was asked for is waited for.
@@ -153,22 +157,22 @@ impl SearchOverlay {
 
     /// Opens the file on the line the results' cursor is on and closes the search, or waits for
     /// the results when they are not the answer to the newest query.
-    fn pick(&mut self, requests: &mut Vec<Action>) {
+    fn pick(&mut self, requests: &mut Vec<Action>) -> Handled {
         if self.answer != Answer::Ready {
             self.answer = Answer::Picking;
-            return;
+            return Handled::Consumed;
         }
         let line = self.results.head_line_text();
         let line = line.trim();
         if line.is_empty() {
-            return;
+            return Handled::Consumed;
         }
-        requests.push(Action::Editor(EditorAction::CloseOverlay));
         requests.push(Action::Editor(match self.kind {
             SearchKind::Files => EditorAction::Open(Path::new(line).into()),
             SearchKind::Text => text_result(line),
         }));
         self.reset();
+        Handled::Close
     }
 }
 
@@ -191,12 +195,12 @@ fn text_result(line: &str) -> EditorAction {
 impl Overlay for SearchOverlay {
     /// Feeds `key` to the box that has the focus and runs what it asked for: picking is dealt
     /// with here, and the editor's requests are left in `requests`, which this clears first.
-    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<()> {
-        if self.query.has_focus() {
-            self.query.key_press(key, requests);
+    fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        let mut handled = if self.query.has_focus() {
+            self.query.key_press(key, requests)
         } else {
-            self.results.key_press(key, requests);
-        }
+            self.results.key_press(key, requests)
+        };
         // `i` in the results moves the focus to the query, and the results are never typed in
         if self.results.mode() == Mode::Insert {
             self.results.set_mode(Mode::Normal);
@@ -205,13 +209,18 @@ impl Overlay for SearchOverlay {
         let pick = Action::Overlay(OverlayAction::Search(SearchAction::Pick));
         if requests.contains(&pick) {
             requests.retain(|action| *action != pick);
-            self.pick(requests);
+            handled = self.pick(requests);
         }
         if self.query.text_box().buffer().rope() != &self.asked {
             self.ask();
         }
         self.check_invariants();
-        Ok(())
+        Ok(handled)
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        self.results.close_find();
+        None
     }
 
     /// Follows `config` from now on, see `TextBox::set_config`.

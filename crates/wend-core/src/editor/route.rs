@@ -14,9 +14,13 @@ use crate::{
 impl Editor {
     pub(super) fn key_press(&mut self, key: Key) {
         // An open overlay is first in line for the keys, and takes all of them
-        if self.overlays.is_open() {
-            let result = self.overlays.key_press(key, &mut self.requests);
-            self.outputs.extend(self.overlays.take_output());
+        let taken = self.overlays.key_press(
+            key,
+            &mut self.scratch,
+            &mut self.requests,
+            &mut self.outputs,
+        );
+        if let Some(result) = taken {
             self.show_picked_log();
             self.show_picked_diagnostic();
             if let Err(error) = result {
@@ -153,7 +157,6 @@ impl Editor {
             }
             EditorAction::OpenServers => self.open_servers(),
             EditorAction::OpenTrust => self.open_trust(),
-            EditorAction::CloseOverlay => self.outputs.extend(self.overlays.close_top()),
             EditorAction::OpenTestOverlay => self.overlays.open_test(&mut self.outputs),
             EditorAction::Shell(command) => self.overlays.open_shell(command, &mut self.outputs),
             EditorAction::Quit => {
@@ -225,6 +228,12 @@ mod tests {
         );
     }
 
+    fn quits(editor: &mut Editor) -> bool {
+        editor
+            .drain_outputs()
+            .any(|output| matches!(output, Output::Quit))
+    }
+
     fn editor_with_overlay() -> Editor {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.perform(&Action::Editor(EditorAction::OpenTestOverlay));
@@ -236,12 +245,15 @@ mod tests {
     }
 
     #[test]
-    fn escape_closes_the_overlay_through_its_own_keys() {
+    fn escape_closes_an_overlay_that_has_no_use_for_it() {
         let mut editor = editor_with_overlay();
 
         press(&mut editor, KeyCode::Esc);
 
-        assert!(!editor.overlays.is_open(), "esc is bound to close_overlay");
+        assert!(
+            !editor.overlays.is_open(),
+            "nothing in it had a use for esc"
+        );
     }
 
     #[test]
@@ -264,6 +276,59 @@ mod tests {
         assert!(!editor.overlays.is_open(), "then the list");
     }
 
+    /// The list of the servers, open with one server in it and the cursor on its first
+    /// character.
+    fn editor_with_server_list() -> Editor {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.apply(Input::Server {
+            key: ServerKey {
+                name: "ra".into(),
+                root: Path::new("/p").into(),
+            },
+            state: ServerState::Ready,
+        });
+        editor.perform(&Action::Editor(EditorAction::OpenServers));
+        editor
+    }
+
+    #[test]
+    fn escape_drops_a_selection_in_an_overlay_before_it_closes_it() {
+        let mut editor = editor_with_server_list();
+        // An overlay has no size until it is drawn, and a motion needs one
+        drop(editor.frame());
+        press(&mut editor, KeyCode::Char('x'));
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(editor.overlays.is_open(), "the selection used the key");
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open(), "nothing was left to use it");
+    }
+
+    #[test]
+    fn escape_leaves_select_mode_in_an_overlay_before_it_closes_it() {
+        let mut editor = editor_with_server_list();
+        press(&mut editor, KeyCode::Char('v'));
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(editor.overlays.is_open(), "leaving the mode used the key");
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open(), "nothing was left to use it");
+    }
+
+    #[test]
+    fn escape_cancels_a_combo_in_an_overlay_before_it_closes_it() {
+        let mut editor = editor_with_server_list();
+        press(&mut editor, KeyCode::Char('g'));
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(editor.overlays.is_open(), "the combo used the key");
+
+        press(&mut editor, KeyCode::Esc);
+        assert!(!editor.overlays.is_open(), "nothing was left to use it");
+    }
+
     #[test]
     fn a_key_the_overlay_doesnt_bind_stays_in_it() {
         let mut editor = editor_with_overlay();
@@ -276,21 +341,30 @@ mod tests {
 
     #[test]
     fn the_overlay_follows_the_keys_of_the_config_it_opened_with() {
-        let config =
-            Config::parse("[keys.test.normal]\n\"<esc>\" = []\nx = \"close_overlay\"\n").unwrap();
+        let config = Config::parse("[keys.test.normal]\nx = \"quit\"\n").unwrap();
         let mut editor = Editor::new(Area::new(80, 24), &config).unwrap();
         editor.perform(&Action::Editor(EditorAction::OpenTestOverlay));
 
-        press(&mut editor, KeyCode::Esc);
-        assert!(editor.overlays.is_open(), "esc was unbound");
         press(&mut editor, KeyCode::Char('x'));
-        assert!(!editor.overlays.is_open(), "x closes it now");
+        assert!(quits(&mut editor), "x is bound by the config");
     }
 
     fn type_text(editor: &mut Editor, text: &str) {
         for character in text.chars() {
             press(editor, KeyCode::Char(character));
         }
+    }
+
+    #[test]
+    fn a_command_that_does_not_exist_closes_the_command_line_and_says_so() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        editor.perform(&Action::Editor(EditorAction::OpenCommandLine));
+        type_text(&mut editor, "nonsense");
+
+        press(&mut editor, KeyCode::Enter);
+
+        assert!(!editor.overlays.is_open());
+        assert_eq!(editor.message(), Some("unknown action `nonsense`"));
     }
 
     /// The searches the frontend was asked for, as their ids and queries.
@@ -401,18 +475,15 @@ mod tests {
         press(&mut editor, KeyCode::Esc);
         assert!(!editor.overlays.is_open());
 
-        let config =
-            Config::parse("[keys.test.normal]\n\"<esc>\" = []\nx = \"close_overlay\"\n").unwrap();
+        let config = Config::parse("[keys.test.normal]\nx = \"quit\"\n").unwrap();
         editor.apply(Input::Config(Box::new(config)));
         editor.perform(&Action::Editor(EditorAction::OpenTestOverlay));
 
-        press(&mut editor, KeyCode::Esc);
+        press(&mut editor, KeyCode::Char('x'));
         assert!(
-            editor.overlays.is_open(),
+            quits(&mut editor),
             "the overlay built before has the new keys"
         );
-        press(&mut editor, KeyCode::Char('x'));
-        assert!(!editor.overlays.is_open());
     }
 
     /// The commands the frontend was asked to run, by id.
