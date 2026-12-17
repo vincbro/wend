@@ -9,6 +9,7 @@ mod layout;
 mod motion;
 mod notifications;
 mod overview;
+mod search;
 mod spinner;
 mod styles;
 
@@ -18,6 +19,7 @@ pub(crate) fn all() -> Vec<Box<dyn Scene>> {
         Box::new(layout::LayoutScene::new()),
         Box::new(layers::Layers::new()),
         Box::new(floats::Floats::new()),
+        Box::new(search::Search::new()),
         Box::new(changes::Changes::new()),
         Box::new(motion::Motion::new()),
         Box::new(spinner::SpinnerScene::new()),
