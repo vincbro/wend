@@ -2,11 +2,15 @@ use std::{collections::VecDeque, time::Duration};
 
 use unicode_width::UnicodeWidthStr;
 use wend_term::number;
+use wend_ui::Handled;
 
+use super::{Overlay, Result};
 use crate::{
-    config::Messages,
+    config::{Config, Messages},
     frame::{Area, Content, Look, Rect},
-    layout::{self, Canvas, text},
+    input::{action::Action, key::Key},
+    layout::{self, Canvas, Element, Layout, text},
+    output::Output,
 };
 
 #[cfg(test)]
@@ -41,15 +45,15 @@ struct Notice {
 }
 
 /// Everything the editor told, and the popup at the top right that shows the newest of it that
-/// hasn't expired, the newest on top. It takes no keys. The editor owns it and draws it over
-/// everything else, so it is no overlay.
+/// hasn't expired, the newest on top. It is the layer that stays over all the others, and it
+/// takes no keys, so every key it is given goes on to what is under it.
 ///
 /// It knows the time only from `tick`, and says when it next has to be told with `take_wake`.
 ///
 /// After every public call it holds no more messages than the config says. `check_invariants`
 /// checks it.
 #[derive(Debug)]
-pub(super) struct Notifications {
+pub(crate) struct Notifications {
     /// The oldest first.
     history: VecDeque<Notice>,
     config: Messages,
@@ -61,7 +65,7 @@ pub(super) struct Notifications {
 }
 
 impl Notifications {
-    pub(super) fn new(config: Messages) -> Self {
+    pub(crate) fn new(config: Messages) -> Self {
         Self {
             history: VecDeque::new(),
             config,
@@ -72,14 +76,14 @@ impl Notifications {
     }
 
     /// Follows `config` from now on. The messages there are keep the time they were given.
-    pub(super) fn set_config(&mut self, config: Messages) {
+    fn set_messages_config(&mut self, config: Messages) {
         self.config = config;
         self.is_dirty |= self.drop_oldest(self.config.history.get());
         self.check_invariants();
     }
 
     /// Adds a message, which is shown from now until its time is up.
-    pub(super) fn push(&mut self, kind: MessageKind, message: &str) {
+    pub(crate) fn push(&mut self, kind: MessageKind, message: &str) {
         let seconds = match kind {
             MessageKind::Error => self.config.error_seconds,
             MessageKind::Info => self.config.info_seconds,
@@ -98,7 +102,7 @@ impl Notifications {
     }
 
     /// Says it is `now` since the editor started. Time never goes back.
-    pub(super) fn tick(&mut self, now: Duration) {
+    pub(crate) fn tick(&mut self, now: Duration) {
         let now = now.max(self.now);
         let leaves = self.shown().any(|notice| notice.expires <= now);
         self.is_dirty |= leaves;
@@ -109,7 +113,7 @@ impl Notifications {
 
     /// The time it next has to be told of with `tick`, when that isn't what it already asked
     /// for. None while nothing on screen is waiting for time.
-    pub(super) fn take_wake(&mut self) -> Option<Duration> {
+    pub(crate) fn take_wake(&mut self) -> Option<Duration> {
         let next = self.shown().map(|notice| notice.expires).min();
         if next == self.asked {
             return None;
@@ -119,38 +123,16 @@ impl Notifications {
     }
 
     /// The newest message that is on screen.
-    pub(super) fn newest(&self) -> Option<(MessageKind, &str)> {
+    pub(crate) fn newest(&self) -> Option<(MessageKind, &str)> {
         let notice = self.shown().next()?;
         Some((notice.kind, &notice.text))
     }
 
     /// Every message kept, the oldest first.
-    pub(super) fn history(&self) -> impl Iterator<Item = (MessageKind, &str)> {
+    pub(crate) fn history(&self) -> impl Iterator<Item = (MessageKind, &str)> {
         self.history
             .iter()
             .map(|notice| (notice.kind, &*notice.text))
-    }
-
-    /// Whether what the popup shows changed since it was drawn.
-    pub(super) fn is_dirty(&self) -> bool {
-        self.is_dirty
-    }
-
-    /// Draws the messages down the right of `rect`, each in its outline. The lines that don't
-    /// fit are cut off, and a message with no room for a line is left out.
-    pub(super) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        self.is_dirty = false;
-        if rect.area.cols <= PADDING {
-            return;
-        }
-        let mut row = 0;
-        for notice in self.shown() {
-            // Two borders and a line
-            if rect.area.rows.saturating_sub(row) < 3 {
-                break;
-            }
-            row = draw(notice, rect, row, canvas);
-        }
     }
 
     /// The messages on screen, the newest first.
@@ -170,7 +152,7 @@ impl Notifications {
     }
 
     /// Checks the rules every public function has to leave it in. Debug builds only.
-    pub(super) fn check_invariants(&self) {
+    fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
@@ -178,6 +160,53 @@ impl Notifications {
             self.history.len() <= self.config.history.get(),
             "push and set_config drop the oldest past what the config keeps"
         );
+    }
+}
+
+impl Element for Notifications {
+    fn layout(&self) -> Layout {
+        Layout::FILL
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.is_dirty
+    }
+
+    /// Draws the messages down the right of `rect`, each in its outline. The lines that don't
+    /// fit are cut off, and a message with no room for a line is left out.
+    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.is_dirty = false;
+        if rect.area.cols <= PADDING {
+            return;
+        }
+        let mut row = 0;
+        for notice in self.shown() {
+            // Two borders and a line
+            if rect.area.rows.saturating_sub(row) < 3 {
+                break;
+            }
+            row = draw(notice, rect, row, canvas);
+        }
+    }
+}
+
+impl Overlay for Notifications {
+    fn key_press(&mut self, _key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
+        requests.clear();
+        Ok(Handled::Ignored)
+    }
+
+    fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.set_messages_config(config.messages);
+        Ok(())
+    }
+
+    fn close(&mut self) -> Option<Output> {
+        None
+    }
+
+    fn check_invariants(&self) {
+        Self::check_invariants(self);
     }
 }
 

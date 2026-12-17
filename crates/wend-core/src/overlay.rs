@@ -1,6 +1,6 @@
 use std::{ops::Range, path::Path};
 
-use wend_ui::{Handled, Layer, Stack};
+use wend_ui::{Handled, Layer, Press, Stack};
 
 use crate::{
     config::Config,
@@ -24,6 +24,9 @@ pub(crate) use error::{Error, Result};
 mod hover;
 use hover::HoverOverlay;
 mod keymap;
+mod notifications;
+pub use notifications::MessageKind;
+pub(crate) use notifications::Notifications;
 mod search;
 pub(crate) use search::SearchOverlay;
 mod server_log;
@@ -75,23 +78,26 @@ enum Shown {
     ServerLog,
     Shell,
     Trust,
+    /// The messages, which are always there and aren't a window.
+    Notifications,
 }
 
-/// The windows that float over the editor, as a stack. The top one gets the keys and is drawn
-/// last, so what is on top and what gets the keys are the same thing.
+/// The layers over the editor's text: the windows that float over it, and the messages, which
+/// stay over the windows. A layer that is over another is drawn over it and is given a key before
+/// it, so what is on top and what gets the keys are the same thing.
 ///
 /// Every overlay is built with the editor and kept, so opening one finds what was left in it.
 /// What an overlay does when it opens again, and when it has done what it was opened for, is its
 /// own to say.
 ///
-/// After every public call every overlay keeps its own invariants, no overlay is in the stack
-/// twice, none in it is closing, a log is directly over the list of the servers and the box that
-/// reads what is wrong at the cursor is alone in it, which `check_invariants` checks. Opening or
-/// closing marks it dirty until the next draw, since a closed overlay is no longer asked whether
-/// it changed.
+/// After every public call every overlay keeps its own invariants, the messages are the one layer
+/// on top, no overlay is in the stack twice, none in it is closing, a log is directly over the
+/// list of the servers and the box that reads what is wrong at the cursor is the only window,
+/// which `check_invariants` checks. Opening or closing marks it dirty until the next draw, since
+/// a closed overlay is no longer asked whether it changed.
 #[derive(Debug)]
 pub(crate) struct Overlays {
-    /// The open overlays. Every layer is modal and closes on escape.
+    /// The messages and the open windows. Every window is modal and closes on escape.
     open: Stack<Shown>,
     /// Whether an overlay was opened or closed since the last draw.
     is_dirty: bool,
@@ -111,6 +117,7 @@ struct Windows {
     server_log: Box<ServerLogOverlay>,
     shell: Box<ShellOverlay>,
     trust: Box<TrustOverlay>,
+    notifications: Box<Notifications>,
 }
 
 impl Windows {
@@ -125,6 +132,7 @@ impl Windows {
             server_log: Box::new(ServerLogOverlay::new(config)?),
             shell: Box::new(ShellOverlay::new(config)?),
             trust: Box::new(TrustOverlay::new(config)?),
+            notifications: Box::new(Notifications::new(config.messages)),
         })
     }
 
@@ -139,6 +147,7 @@ impl Windows {
             Shown::ServerLog => &*self.server_log,
             Shown::Shell => &*self.shell,
             Shown::Trust => &*self.trust,
+            Shown::Notifications => &*self.notifications,
         }
     }
 
@@ -153,10 +162,11 @@ impl Windows {
             Shown::ServerLog => &mut *self.server_log,
             Shown::Shell => &mut *self.shell,
             Shown::Trust => &mut *self.trust,
+            Shown::Notifications => &mut *self.notifications,
         }
     }
 
-    fn all(&self) -> [&dyn Overlay; 9] {
+    fn all(&self) -> [&dyn Overlay; 10] {
         [
             &*self.test,
             &*self.command,
@@ -167,10 +177,11 @@ impl Windows {
             &*self.server_log,
             &*self.shell,
             &*self.trust,
+            &*self.notifications,
         ]
     }
 
-    fn all_mut(&mut self) -> [&mut dyn Overlay; 9] {
+    fn all_mut(&mut self) -> [&mut dyn Overlay; 10] {
         [
             &mut *self.test,
             &mut *self.command,
@@ -181,6 +192,7 @@ impl Windows {
             &mut *self.server_log,
             &mut *self.shell,
             &mut *self.trust,
+            &mut *self.notifications,
         ]
     }
 }
@@ -189,16 +201,26 @@ impl Overlays {
     /// Builds every overlay, closed. Fails when the keys of `config` can't make their key
     /// trees.
     pub(crate) fn new(config: &Config) -> Result<Self> {
+        let mut open = Stack::new();
+        open.push(Layer::new(Shown::Notifications).on_top());
         Ok(Self {
-            open: Stack::new(),
+            open,
             is_dirty: false,
             windows: Windows::new(config)?,
         })
     }
 
-    /// Whether an overlay is open, which then gets every key.
+    pub(crate) fn notifications(&self) -> &Notifications {
+        &self.windows.notifications
+    }
+
+    pub(crate) fn notifications_mut(&mut self) -> &mut Notifications {
+        &mut self.windows.notifications
+    }
+
+    /// Whether a window is open, which then gets every key.
     pub(crate) fn is_open(&self) -> bool {
-        !self.open.is_empty()
+        self.top().is_some()
     }
 
     /// Whether what the overlays show changed since they were drawn. The closed ones show
@@ -212,8 +234,9 @@ impl Overlays {
                 .any(|layer| self.windows.get(*layer.content()).is_dirty())
     }
 
+    /// The window over the others, none when no window is open.
     fn top(&self) -> Option<Shown> {
-        self.open.layers().last().map(|layer| *layer.content())
+        self.open.top().map(|layer| *layer.content())
     }
 
     fn contains(&self, shown: Shown) -> bool {
@@ -382,14 +405,15 @@ impl Overlays {
         self.windows.shell.exited(id, status);
     }
 
-    /// Feeds `key` to the open overlay's keys and runs the actions of the overlay's own group.
-    /// The editor's are added to `requests` for it to run, which this clears first, and what
-    /// the overlay has for the frontend to `outputs`. A key the overlay doesn't bind is dropped,
-    /// so it never reaches the editor under it. An escape it has no use for closes it.
+    /// Takes `key` down the layers, to the messages and then the open window. The window runs the
+    /// actions of the overlay's own group. The editor's are added to `requests` for it to run,
+    /// which this clears first, and what the overlay has for the frontend to `outputs`. A key the
+    /// window doesn't bind is dropped, so it never reaches the editor under it. An escape it has
+    /// no use for closes it.
     ///
-    /// Returns none when no overlay is open, once a box that read what `scratch` no longer says
-    /// has closed, so the key is for what is under them. Fails when the overlay ran something
-    /// that doesn't exist, for the editor to say so.
+    /// Returns none when no window is open and no layer used the key, once a box that read what
+    /// `scratch` no longer says has closed, so the key is for what is under them. Fails when the
+    /// overlay ran something that doesn't exist, for the editor to say so.
     pub(crate) fn key_press(
         &mut self,
         key: Key,
@@ -398,19 +422,20 @@ impl Overlays {
         outputs: &mut Vec<Output>,
     ) -> Option<Result<()>> {
         self.sync_hover(scratch, outputs);
-        self.is_open()
-            .then(|| self.press_open(key, requests, outputs))
+        let was_open = self.is_open();
+        let (press, result) = self.press_layers(key, requests, outputs);
+        (was_open || press != Press::Ignored).then_some(result)
     }
 
-    fn press_open(
+    fn press_layers(
         &mut self,
         key: Key,
         requests: &mut Vec<Action>,
         outputs: &mut Vec<Output>,
-    ) -> Result<()> {
+    ) -> (Press, Result<()>) {
         let Self { open, windows, .. } = self;
         let mut result = Ok(());
-        open.press(key, key == Key::new(KeyCode::Esc), |shown, key| {
+        let press = open.press(key, key == Key::new(KeyCode::Esc), |shown, key| {
             let handled = windows.get_mut(*shown).key_press(key, requests);
             handled.unwrap_or_else(|error| {
                 result = Err(error);
@@ -419,7 +444,7 @@ impl Overlays {
         });
         outputs.extend(self.take_output());
         self.finish_closing(outputs);
-        result
+        (press, result)
     }
 
     /// What the open overlay has for the frontend.
@@ -476,22 +501,46 @@ impl Overlays {
         Ok(())
     }
 
-    /// Draws the open overlays from the bottom up, each over the whole of `bounds`. An overlay is
-    /// in a pane, placed where its layout says, so none draws a border of its own. The box that
-    /// reads what is wrong at the cursor is the exception: it goes by the cursor of `scratch`.
-    pub(crate) fn render(&mut self, bounds: Rect, scratch: &mut Scratch, canvas: &mut Canvas<'_>) {
+    /// Draws the layers from the bottom up. A window is over the whole of `bounds`, in a pane
+    /// placed where its layout says, so none draws a border of its own. The box that reads what
+    /// is wrong at the cursor goes by the cursor of `scratch`, and the messages are inside `free`.
+    pub(crate) fn render(
+        &mut self,
+        bounds: Rect,
+        free: Rect,
+        scratch: &mut Scratch,
+        canvas: &mut Canvas<'_>,
+    ) {
         self.is_dirty = false;
         for index in 0..self.open.len() {
             let shown = *self.open.layers()[index].content();
-            if shown == Shown::Hover {
-                self.windows.hover.set_anchor(scratch.hover_anchor());
-                canvas.child(&mut *self.windows.hover, bounds);
-                continue;
+            match shown {
+                Shown::Hover => {
+                    self.windows.hover.set_anchor(scratch.hover_anchor());
+                    canvas.child(&mut *self.windows.hover, bounds);
+                }
+                Shown::Notifications => {
+                    // On the top layer of the cells too, so nothing is ever over a message
+                    canvas
+                        .on_top()
+                        .child(&mut *self.windows.notifications, free);
+                }
+                Shown::Test
+                | Shown::Command
+                | Shown::Search
+                | Shown::Diagnostics
+                | Shown::Servers
+                | Shown::ServerLog
+                | Shown::Shell
+                | Shown::Trust => self.render_window(shown, bounds, canvas),
             }
-            let overlay = self.windows.get_mut(shown);
-            let mut pane = Pane::new(overlay.layout(), Filling(overlay));
-            canvas.child(&mut pane, bounds);
         }
+    }
+
+    fn render_window(&mut self, shown: Shown, bounds: Rect, canvas: &mut Canvas<'_>) {
+        let overlay = self.windows.get_mut(shown);
+        let mut pane = Pane::new(overlay.layout(), Filling(overlay));
+        canvas.child(&mut pane, bounds);
     }
 
     /// Checks the rules of what the overlays hold. Debug builds only.
@@ -503,6 +552,16 @@ impl Overlays {
             overlay.check_invariants();
         }
         let layers = self.open.layers();
+        let on_top: Option<Shown> = layers
+            .last()
+            .filter(|layer| layer.is_on_top() && !layer.is_modal())
+            .map(|layer| *layer.content());
+        assert!(
+            on_top == Some(Shown::Notifications),
+            "the messages are over every window, and let the keys through"
+        );
+        let windows = layers.iter().filter(|layer| !layer.is_on_top()).count();
+        assert!(windows + 1 == layers.len(), "only the messages stay on top");
         for (index, layer) in layers.iter().enumerate() {
             assert!(
                 !layer.is_closing(),
@@ -516,8 +575,8 @@ impl Overlays {
             );
             if *layer.content() == Shown::Hover {
                 assert!(
-                    layers.len() == 1,
-                    "it reads the text, so nothing else is open"
+                    windows == 1,
+                    "it reads the text, so no other window is open"
                 );
             }
             if *layer.content() == Shown::ServerLog {

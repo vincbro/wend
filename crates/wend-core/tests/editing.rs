@@ -1221,6 +1221,28 @@ mod tests {
     }
 
     #[test]
+    fn an_overlay_opened_later_goes_under_a_message_and_still_gets_the_keys() {
+        let mut editor = editor("abc", 100, 20);
+        press(&mut editor, ":xyz\n");
+
+        let frame = press(&mut editor, ":a");
+        assert_eq!(
+            typed_command(&frame).as_deref(),
+            Some("a"),
+            "the message lets the keys through to the command line"
+        );
+        assert_eq!(popup_row(&frame, "unknown action `xyz`"), Some(1));
+
+        let frame = press(&mut editor, "\u{1b}\u{1b}");
+        assert_eq!(typed_command(&frame), None, "escape closed the window");
+        assert_eq!(
+            popup_row(&frame, "unknown action `xyz`"),
+            Some(1),
+            "and not the message"
+        );
+    }
+
+    #[test]
     fn the_command_line_opens_in_insert_mode_and_escape_closes_it_from_normal_mode() {
         let mut editor = editor("abc", 100, 20);
 

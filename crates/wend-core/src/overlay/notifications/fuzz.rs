@@ -9,7 +9,7 @@ use super::{MessageKind, Notifications};
 use crate::{
     config::Messages,
     frame::{Area, Frame, Rect},
-    layout::Canvas,
+    layout::{Canvas, Element},
     text_box::fuzz as text_box_fuzz,
     theme::Theme,
 };
@@ -74,7 +74,7 @@ proptest! {
                 }
                 Call::SetConfig(config) => {
                     kept = config.history.get();
-                    notifications.set_config(config);
+                    notifications.set_messages_config(config);
                 }
                 Call::Render(area) => {
                     let mut frame = Frame::new(area, None);

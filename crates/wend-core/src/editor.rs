@@ -19,9 +19,8 @@ use crate::{
 
 mod frame_pool;
 use frame_pool::FramePool;
-mod notifications;
-pub use notifications::MessageKind;
-use notifications::Notifications;
+
+pub use crate::overlay::MessageKind;
 mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod error;
@@ -61,11 +60,9 @@ pub struct Editor {
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
-    /// What the editor told, drawn over everything else.
-    notifications: Notifications,
     /// The name of the file shown as the status bar says it, kept so that its memory is reused.
     shown_name: String,
-    /// The window floating over the editor, which gets the keys while it is open.
+    /// The windows floating over the editor, and what it told, which is over them.
     overlays: Overlays,
     /// What the editor follows, kept for the text boxes of the windows it opens.
     config: Config,
@@ -103,7 +100,6 @@ impl Editor {
             server_logs: ServerLogs::default(),
             annotations: AnnotationList::default(),
             status_bar: StatusBar::new(),
-            notifications: Notifications::new(config.messages),
             shown_name: String::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
@@ -147,7 +143,7 @@ impl Editor {
         self.sync_documents();
         self.draw_if_stale();
         // Last, since drawing can fail and so tell something
-        if let Some(wake) = self.notifications.take_wake() {
+        if let Some(wake) = self.overlays.notifications_mut().take_wake() {
             self.outputs.push(Output::Wake(wake));
         }
     }
@@ -201,8 +197,7 @@ impl Editor {
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
-            || self.overlays.is_dirty()
-            || self.notifications.is_dirty();
+            || self.overlays.is_dirty();
         if !is_stale {
             self.check_nothing_to_draw();
         } else if let Some(mut frame) = self.frame_pool.take() {
@@ -315,7 +310,9 @@ impl Editor {
                 rope,
             } => {
                 let message = format!("saved {}", self.places.shown(&name));
-                self.notifications.push(MessageKind::Info, &message);
+                self.overlays
+                    .notifications_mut()
+                    .push(MessageKind::Info, &message);
                 let file = Named { path, name };
                 self.workspace
                     .saved(&mut self.scratch, file, from.as_ref(), rope);
@@ -348,7 +345,7 @@ impl Editor {
             Input::Config(config) => self.try_set_config(&config)?,
             Input::Theme(theme) => self.theme = *theme,
             Input::Message(Message::Failed(failure)) => self.fail(&Error::Frontend(failure)),
-            Input::Tick(now) => self.notifications.tick(now),
+            Input::Tick(now) => self.overlays.notifications_mut().tick(now),
             Input::SearchResults { id, text } => self.search_results(id, &text),
             Input::Shell { id, event } => match event {
                 ShellEvent::Output(text) => {
@@ -519,7 +516,8 @@ impl Editor {
         if let Error::Frontend(Failure::Shell { id, .. }) = error {
             self.overlays.shell_failed(*id, &mut self.outputs);
         }
-        self.notifications
+        self.overlays
+            .notifications_mut()
             .push(error.kind(), &error.describe(&self.places));
     }
 
@@ -534,12 +532,12 @@ impl Editor {
     /// The newest message on screen, none when there is none.
     #[must_use]
     pub fn message(&self) -> Option<&str> {
-        self.notifications.newest().map(|(_, text)| text)
+        self.overlays.notifications().newest().map(|(_, text)| text)
     }
 
     /// What the editor told and keeps, on screen or not, the oldest first.
     pub fn messages(&self) -> impl Iterator<Item = (MessageKind, &str)> {
-        self.notifications.history()
+        self.overlays.notifications().history()
     }
 
     /// Follows `config` from now on. A config that fails leaves the editor as it was, and says
@@ -557,7 +555,6 @@ impl Editor {
         self.scratch.set_config(config)?;
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
-        self.notifications.set_config(config.messages);
         self.config.clone_from(config);
         // What is shown of them is the config's to say, so they are marked again
         self.marked = None;
@@ -623,9 +620,8 @@ impl Editor {
         let free = canvas.child(&mut self.status_bar, bounds);
         canvas.child(&mut self.scratch, free);
         // A float is placed in the whole frame, so it doesn't matter what is free
-        self.overlays.render(bounds, &mut self.scratch, &mut canvas);
-        // Last and on the top layer, so nothing is ever over a message
-        self.notifications.render(free, &mut canvas.on_top());
+        self.overlays
+            .render(bounds, free, &mut self.scratch, &mut canvas);
         self.check_invariants();
     }
 
@@ -685,7 +681,6 @@ impl Editor {
         self.workspace.check_invariants();
         self.diagnostics.check_invariants();
         self.status_bar.check_invariants();
-        self.notifications.check_invariants();
         self.server_logs.check_invariants();
 
         assert_eq!(

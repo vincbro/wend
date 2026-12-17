@@ -92,7 +92,10 @@ impl Editor {
         drop(problems);
         match range {
             Some(range) => self.scratch.select_range(&range),
-            None => self.notifications.push(MessageKind::Info, none),
+            None => self
+                .overlays
+                .notifications_mut()
+                .push(MessageKind::Info, none),
         }
     }
 
@@ -106,7 +109,8 @@ impl Editor {
             .overlays
             .open_hover(&mut self.scratch, &mut self.outputs)
         {
-            self.notifications
+            self.overlays
+                .notifications_mut()
                 .push(MessageKind::Info, "no diagnostics on this line");
         }
     }
@@ -116,7 +120,8 @@ impl Editor {
         self.sync_documents();
         let (text, entries) = self.list_of_file();
         if entries.is_empty() {
-            self.notifications
+            self.overlays
+                .notifications_mut()
                 .push(MessageKind::Info, "no diagnostics in this file");
             return;
         }
