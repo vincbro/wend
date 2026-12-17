@@ -1,6 +1,11 @@
 # wend's own theme: warm and quiet. Text is soft sand on dark stone, and only keywords, types,
 # strings and constants take a color. Everything else stays in the text's own tones.
 
+# Who draws the cursor. "terminal" shows your terminal's own cursor, with its shape, color and
+# blinking. "wend" hides that and colors the cell with the `cursor` rules below, which can differ
+# by mode.
+cursor_drawn_by = "terminal"
+
 # A wend theme. Save it as `<name>.toml` in the `themes` folder next to config.toml, and pick
 # it with `theme = "<name>"` there. `wend theme <name>` prints a built-in theme to copy from.
 #
@@ -112,7 +117,7 @@ background = "#2a2725"
 # The selected text. Leave the foreground out and the text keeps its colors.
 # Example: background = "#3e3e43".
 [selection]
-background = "#332d28"
+background = "#4a4038"
 
 # The selection in select mode, over `selection`.
 # Example: background = "#3e3e43".
@@ -127,7 +132,7 @@ background = "#555641"
 # The cell the cursor is on, over the selection. It needs to differ from `selection`.
 # Example: background = "#57575f", or modifiers = ["underline"] to keep every color.
 [cursor]
-background = "#4a4038"
+background = "#65574a"
 
 # The cursor in select mode, over `cursor`. Give it a foreground too, so the text reads on
 # the new background. Example: background = "#57575f", foreground = "#161617".

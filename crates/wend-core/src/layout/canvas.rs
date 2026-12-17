@@ -4,7 +4,7 @@ use super::Element;
 use crate::{
     config::Border,
     frame::{Cell, CellPosition, Frame, Grapheme, Layer, Look, Rect},
-    theme::Theme,
+    theme::{CursorDrawnBy, Theme},
 };
 
 /// Where an element draws: a frame, cut down to the rect the element was given and on the
@@ -33,6 +33,7 @@ impl<'frame> Canvas<'frame> {
     #[must_use]
     pub fn root(frame: &'frame mut Frame, theme: &'frame Theme) -> Self {
         frame.clear();
+        frame.set_cursor_shown(theme.cursor_drawn_by == CursorDrawnBy::Terminal);
         Self {
             clip: Rect::new(0, 0, frame.area()),
             frame,
@@ -131,6 +132,16 @@ impl<'frame> Canvas<'frame> {
                 covered: cell.covered,
             },
         );
+    }
+
+    /// Puts the cursor at `pos` as `set_cursor` does, over `cols` cells that are drawn as `look`
+    /// if the terminal's cursor ends up on them.
+    pub(crate) fn set_cursor_over(&mut self, pos: CellPosition, look: Look, cols: u16) {
+        if !self.clip.contains(pos) {
+            return;
+        }
+        let style = self.theme.resolve(look);
+        self.frame.put_cursor_over(pos, self.layer, style, cols);
     }
 
     /// Puts the cursor at `pos`, unless that is outside the canvas's rect or the cursor is on a

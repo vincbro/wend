@@ -18,6 +18,7 @@ use wend_core::{
     output::Output,
     places::Places,
     syntax::{Highlight, LanguageTag},
+    theme::{CursorDrawnBy, Theme},
 };
 
 /// The path of `name` in the root of the file system.
@@ -1156,6 +1157,50 @@ mod tests {
                 .collect();
             text.ends_with(&format!("│ {message} │"))
         })
+    }
+
+    /// An editor showing `abc` with a theme that leaves the cursor to the terminal.
+    fn with_terminal_cursor() -> Editor {
+        let mut editor = editor("abc", 100, 20);
+        let theme = Theme {
+            cursor_drawn_by: CursorDrawnBy::Terminal,
+            ..probe::theme()
+        };
+        exchange(&mut editor, Input::Theme(Box::new(theme)));
+        editor
+    }
+
+    fn selected_at(frame: &Frame, offset: u16) -> Option<Mode> {
+        probe::selected(frame.get(CellPosition::new(GUTTER + offset, 0)))
+    }
+
+    #[test]
+    fn the_cell_under_the_terminals_cursor_has_no_selection_color() {
+        let mut editor = with_terminal_cursor();
+
+        let frame = press(&mut editor, "l");
+
+        assert_eq!(selected_at(&frame, 1), None);
+    }
+
+    #[test]
+    fn the_rest_of_the_selection_keeps_its_color_under_the_terminals_cursor() {
+        let mut editor = with_terminal_cursor();
+
+        let frame = press(&mut editor, "vll");
+
+        assert_eq!(selected_at(&frame, 0), Some(Mode::Select));
+        assert_eq!(selected_at(&frame, 1), Some(Mode::Select));
+        assert_eq!(selected_at(&frame, 2), None, "the head");
+    }
+
+    #[test]
+    fn a_box_without_the_terminals_cursor_keeps_the_selection_color_on_its_head() {
+        let mut editor = with_terminal_cursor();
+
+        let frame = press(&mut editor, ":");
+
+        assert_eq!(selected_at(&frame, 0), Some(Mode::Normal));
     }
 
     #[test]

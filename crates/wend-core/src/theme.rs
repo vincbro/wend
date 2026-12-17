@@ -15,10 +15,23 @@ use crate::{
     syntax::Highlight,
 };
 
+/// Who draws the cursor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorDrawnBy {
+    /// The terminal shows its own cursor, in the shape and color it is set up with.
+    #[default]
+    Terminal,
+    /// wend colors the cell, with the `cursor` rules, and the terminal's cursor is hidden.
+    Wend,
+}
+
 /// Decides how every layer of a cell is drawn. A theme file says every rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Theme {
+    #[serde(default)]
+    pub cursor_drawn_by: CursorDrawnBy,
     /// The bottom of every cell, so it sets both colors.
     pub plain: Style,
     pub line_number: Style,
@@ -117,6 +130,7 @@ fn in_mode(base: Style, mode: Mode, select: Style, insert: Style) -> Style {
 impl Theme {
     /// A theme that changes nothing.
     pub const PLAIN: Self = Self {
+        cursor_drawn_by: CursorDrawnBy::Terminal,
         plain: Style::NONE,
         line_number: Style::NONE,
         current_line_number: Style::NONE,
@@ -184,7 +198,9 @@ impl Theme {
             let [select, insert] = [self.selection_select, self.selection_insert];
             style = style.over(in_mode(self.selection, mode, select, insert));
         }
-        if let Some(mode) = look.cursor {
+        if let Some(mode) = look.cursor
+            && self.cursor_drawn_by == CursorDrawnBy::Wend
+        {
             let [select, insert] = [self.cursor_select, self.cursor_insert];
             style = style.over(in_mode(self.cursor, mode, select, insert));
         }
@@ -289,6 +305,7 @@ mod tests {
     /// underlined cursor.
     fn theme() -> Theme {
         Theme {
+            cursor_drawn_by: CursorDrawnBy::Wend,
             plain: Style {
                 foreground: Some(GREY),
                 background: Some(BLACK),
@@ -441,6 +458,21 @@ mod tests {
             Some(BLUE),
             "insert left its selection alone"
         );
+    }
+
+    #[test]
+    fn a_cursor_the_terminal_draws_leaves_its_cell_alone() {
+        let theme = Theme {
+            cursor_drawn_by: CursorDrawnBy::Terminal,
+            ..theme()
+        };
+
+        let style = theme.resolve(Look {
+            cursor: Some(Mode::Normal),
+            ..keyword()
+        });
+
+        assert_eq!(style, theme.resolve(keyword()));
     }
 
     #[test]

@@ -9,7 +9,11 @@
 )]
 
 use wend_core::{
-    diagnostics::Severity, frame::Content, input::Mode, syntax::Highlight, theme::Theme,
+    diagnostics::Severity,
+    frame::Content,
+    input::Mode,
+    syntax::Highlight,
+    theme::{CursorDrawnBy, Theme},
 };
 use wend_term::{
     frame::Cell,
@@ -36,6 +40,7 @@ pub(crate) fn theme() -> Theme {
         ..Style::NONE
     };
     Theme {
+        cursor_drawn_by: CursorDrawnBy::Wend,
         plain: Style::NONE,
         line_number: foreground(Content::LineNumber),
         current_line_number: foreground(Content::CurrentLineNumber),

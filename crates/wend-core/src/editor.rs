@@ -622,6 +622,7 @@ impl Editor {
         // A float is placed in the whole frame, so it doesn't matter what is free
         self.overlays
             .render(bounds, free, &mut self.scratch, &mut canvas);
+        frame.finish_cursor();
         self.check_invariants();
     }
 

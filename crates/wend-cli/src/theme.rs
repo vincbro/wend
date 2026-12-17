@@ -35,6 +35,7 @@ mod tests {
         frame::{Content, Look},
         input::Mode,
         syntax::Highlight,
+        theme::CursorDrawnBy,
     };
     use wend_term::style::Modifiers;
 
@@ -43,7 +44,11 @@ mod tests {
     #[test]
     fn every_built_in_theme_draws_the_cursor_differently_in_each_mode() {
         for name in built_in_names() {
-            let theme = built_in(name).unwrap();
+            // The rules only draw anything in a theme that has wend draw the cursor
+            let theme = Theme {
+                cursor_drawn_by: CursorDrawnBy::Wend,
+                ..built_in(name).unwrap()
+            };
             let cursor = |mode| {
                 theme.resolve(Look {
                     cursor: Some(mode),

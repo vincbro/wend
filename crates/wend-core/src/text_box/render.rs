@@ -40,6 +40,8 @@ impl Element for TextBox {
         // The tails of a glyph are marked as it is
         let mut mark = None;
         let mut tint = 0;
+        // How the head looks without the selection, and how many cells it is
+        let mut head: Option<(Look, u16)> = None;
         for (pos, slot) in self.viewport.wrap().slots() {
             if row_on_line.0 != pos.row {
                 let on_line = self
@@ -81,10 +83,22 @@ impl Element for TextBox {
             {
                 cell.look.content = content;
             }
+            if cell.look.cursor.is_some() {
+                let unselected = Look {
+                    selected: None,
+                    ..cell.look
+                };
+                // The tails of a glyph come after it, and are under the cursor with it
+                let (look, cols) = head.unwrap_or((unselected, 0));
+                head = Some((look, cols + 1));
+            }
             canvas.write(Self::cell_position(rect, pos), cell);
         }
         if let Some(cursor) = cursor.filter(|_| !self.limits.is_frozen()) {
-            canvas.set_cursor(cursor);
+            match head {
+                Some((look, cols)) => canvas.set_cursor_over(cursor, look, cols),
+                None => canvas.set_cursor(cursor),
+            }
         }
 
         drop(highlights);
