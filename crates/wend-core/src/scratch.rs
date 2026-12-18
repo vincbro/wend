@@ -1,6 +1,7 @@
 use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 
 use crop::Rope;
+use wend_term::units;
 use wend_ui::{Align, Id, Layout, Size, Spec};
 
 use crate::{
@@ -12,7 +13,7 @@ use crate::{
         action::{Action, TextBoxAction},
         key::Key,
     },
-    layout::{Canvas, Element, units},
+    layout::{Canvas, Element},
     syntax::{Grammar, LanguageTag, Loader},
     text_box::{TextBox, annotations::AnnotationList, hover_box::HoverBox},
 };
@@ -192,6 +193,16 @@ impl Scratch {
     pub(crate) fn hover_anchor(&mut self) -> Option<(CellPosition, Rect)> {
         let at = self.text_box.cursor_position()?;
         Some((at, self.text_box.rect()))
+    }
+
+    /// The byte the cursor is on.
+    pub(crate) fn head(&self) -> usize {
+        self.text_box.selection().head()
+    }
+
+    /// Whether a combo is waiting for its next key, see `TextBox::is_combo_pending`.
+    pub(crate) fn is_combo_pending(&self) -> bool {
+        self.text_box.is_combo_pending()
     }
 
     /// Takes the box next to the cursor away, see `TextBox::set_hover_off`.

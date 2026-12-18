@@ -2,13 +2,14 @@ use std::{fmt::Write, mem, num::NonZeroU16, time::Duration};
 
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
+use wend_term::{cover as spinner, units};
 use wend_ui::{Animator, Fixed, Id, Layout, Size, Source, Spec};
 
 use super::servers;
 use crate::{
     frame::{Content, Look, Rect},
     input::Mode,
-    layout::{Canvas, text, units},
+    layout::{Canvas, text},
     server::ServerState,
 };
 
@@ -41,7 +42,7 @@ const ERRORS: Id = Id::new(4);
 const WARNINGS: Id = Id::new(5);
 const SERVER_MARK: Id = Id::new(6);
 const SERVER_NAME: Id = Id::new(7);
-const SERVER_TASK: Id = Id::new(8);
+const SERVER_PERCENT: Id = Id::new(8);
 const LANGUAGE: Id = Id::new(9);
 const POSITION: Id = Id::new(10);
 const TOTAL: Id = Id::new(11);
@@ -49,9 +50,6 @@ const TOTAL: Id = Id::new(11);
 /// The frame of the spinner, which is the mark of a server while it starts or works.
 const SPINNER: Id = Id::new(12);
 const OWNER: Id = Id::new(13);
-const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-/// How long each frame of the spinner shows.
-const SPINNER_EACH: Duration = Duration::from_millis(80);
 
 /// What stands for the state of a server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +74,7 @@ impl Mark {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Segment {
     Language,
-    ServerTask,
+    ServerPercent,
     ServerName,
     Total,
     ServerMark,
@@ -88,7 +86,7 @@ impl Segment {
     /// Each as the least one shown, the one to try first at the front.
     const ALL: [Self; 7] = [
         Self::Language,
-        Self::ServerTask,
+        Self::ServerPercent,
         Self::ServerName,
         Self::Total,
         Self::ServerMark,
@@ -109,9 +107,9 @@ struct Piece<'a> {
 }
 
 /// The bottom row of the editor: the mode on the left, the name of the file in the middle of
-/// the row, and on the right the counts of what is wrong, the server, the language, the
-/// position and the number of lines. A change to what it shows marks it dirty until it is
-/// drawn.
+/// the row, and on the right the counts of what is wrong, how far the server has come, the
+/// server, the language, the position and the number of lines. A change to what it shows marks
+/// it dirty until it is drawn.
 ///
 /// A row too narrow for all of it leaves out whole pieces and never cuts one, in the order of
 /// `Segment`, then the name.
@@ -140,17 +138,16 @@ pub(super) struct StatusBar {
     /// None when the file has no server.
     server_mark: Option<Mark>,
     server_name: String,
-    /// What the server is at work on, empty when it isn't.
-    server_task: String,
-    /// Where the next task is written, to see whether it is news.
-    next_task: String,
+    /// How far the server has come as it is drawn, empty when it isn't at work. While it is, it
+    /// is as wide as `100%` whatever it says, so nothing moves as the number changes.
+    server_percent: String,
+    /// Where the next percent is written, to see whether it is news.
+    next_percent: String,
     errors: usize,
     warnings: usize,
     /// The count of errors as it is drawn, empty for none, and likewise for warnings.
     error_count: String,
     warning_count: String,
-    /// Described and solved again by every draw, its memory reused.
-    layout: Layout,
     /// Holds the frame of the spinner, and spins it while the server starts or works.
     animator: Animator,
     is_dirty: bool,
@@ -161,7 +158,6 @@ impl StatusBar {
         let mut animator = Animator::new();
         animator.own(SPINNER, OWNER);
         Self {
-            layout: Layout::new(),
             animator,
             mode: Mode::Normal,
             name: String::new(),
@@ -175,8 +171,8 @@ impl StatusBar {
             total: String::new(),
             server_mark: None,
             server_name: String::new(),
-            server_task: String::new(),
-            next_task: String::new(),
+            server_percent: String::new(),
+            next_percent: String::new(),
             errors: 0,
             warnings: 0,
             error_count: String::new(),
@@ -252,24 +248,20 @@ impl StatusBar {
             self.animator.stop(SPINNER);
         }
         let name = server.map_or("", |(name, _)| name);
-        self.next_task.clear();
-        if let Some((_, ServerState::Busy { task, percent })) = server {
-            self.next_task
-                .push_str(task.lines().next().unwrap_or_default());
-            if let Some(percent) = percent {
-                write!(self.next_task, " {percent}%").expect("writing to a string can't fail");
-            }
+        self.next_percent.clear();
+        if let Some((_, state)) = server {
+            write_percent(&mut self.next_percent, state);
         }
         if self.server_mark == mark
             && self.server_name == name
-            && self.server_task == self.next_task
+            && self.server_percent == self.next_percent
         {
             return;
         }
         self.server_mark = mark;
         self.server_name.clear();
         self.server_name.push_str(name);
-        mem::swap(&mut self.server_task, &mut self.next_task);
+        mem::swap(&mut self.server_percent, &mut self.next_percent);
         self.is_dirty = true;
     }
 
@@ -284,7 +276,7 @@ impl StatusBar {
 
     fn spinner_frame(&self) -> &'static str {
         let frame: usize = self.animator.value(SPINNER).floor().saturating_as();
-        SPINNER_FRAMES.get(frame).copied().unwrap_or_default()
+        spinner::FRAMES.get(frame).copied().unwrap_or_default()
     }
 
     /// The pieces on the right when `least` is the least one shown, in the order they are drawn.
@@ -297,6 +289,8 @@ impl StatusBar {
             content,
         };
         let plain = Content::Status;
+        let has_percent = least <= Segment::ServerPercent && !self.server_percent.is_empty();
+        let mark_gap = if has_percent { 1 } else { 2 };
         [
             piece(
                 ERRORS,
@@ -312,19 +306,27 @@ impl StatusBar {
                 &self.warning_count,
                 Content::StatusWarning,
             ),
-            piece(SERVER_MARK, Segment::ServerMark, 2, self.mark(), plain),
+            // Before the mark, since the row is right aligned: what appears here moves neither the
+            // mark nor the name
+            piece(
+                SERVER_PERCENT,
+                Segment::ServerPercent,
+                2,
+                &self.server_percent,
+                plain,
+            ),
+            piece(
+                SERVER_MARK,
+                Segment::ServerMark,
+                mark_gap,
+                self.mark(),
+                plain,
+            ),
             piece(
                 SERVER_NAME,
                 Segment::ServerName,
                 1,
                 &self.server_name,
-                plain,
-            ),
-            piece(
-                SERVER_TASK,
-                Segment::ServerTask,
-                1,
-                &self.server_task,
                 plain,
             ),
             piece(LANGUAGE, Segment::Language, 2, &self.language, plain),
@@ -371,17 +373,16 @@ impl StatusBar {
         layout.close();
     }
 
-    /// Lays out the row in `rect`, with what there is no room for left out of it. Returns the
-    /// least piece of the right side that is in it, none when there is no right side.
-    fn lay_out(&mut self, rect: Rect) -> Option<Segment> {
+    /// Replaces the contents of `layout` with the row solved in `rect`, with what there is no
+    /// room for left out of it. Returns the least piece of the right side that is in it, none
+    /// when there is no right side.
+    fn lay_out(&self, rect: Rect, layout: &mut Layout) -> Option<Segment> {
         let cols = rect.area.width();
         let name_cols = self.name_cols();
         // A column on the left of the name keeps it off the mode, the right side has its own
         let with_name = self.right_side(MODE_COLS + 1 + name_cols, cols);
         let least = with_name.or_else(|| self.right_side(MODE_COLS, cols));
 
-        // Out of the struct while it is filled, since the pieces borrow the rest of it
-        let mut layout = mem::take(&mut self.layout);
         layout.clear();
         let grow = Spec::row().size(Size::GROW, Size::GROW);
         let area = units::to_units(rect);
@@ -402,12 +403,11 @@ impl StatusBar {
         layout.open(None, grow);
         layout.close();
         if let Some(least) = least {
-            self.describe_right(&mut layout, least);
+            self.describe_right(layout, least);
         }
         layout.close();
         let to_middle = (cols.saturating_sub(name_cols) / 2).saturating_sub(MODE_COLS);
         layout.solve(area, &mut Measure(units::of(to_middle.saturating_as())));
-        self.layout = layout;
         least
     }
 
@@ -422,14 +422,15 @@ impl StatusBar {
             self.animator.stop(SPINNER);
             return;
         }
-        let frames = NonZeroU16::new(SPINNER_FRAMES.len().saturating_as());
+        let frames = NonZeroU16::new(spinner::FRAMES.len().saturating_as());
         let frames = frames.unwrap_or(NonZeroU16::MIN);
         let now = self.animator.now();
-        self.animator.spin(now, SPINNER, frames, SPINNER_EACH);
+        self.animator.spin(now, SPINNER, frames, spinner::EACH);
     }
 
-    /// Draws the row into `rect` of `canvas`.
-    pub(super) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+    /// Draws the row into `rect` of `canvas`. `layout` is what it is laid out in, whatever was
+    /// there before, so that the memory of one is reused.
+    pub(super) fn render(&mut self, rect: Rect, layout: &mut Layout, canvas: &mut Canvas<'_>) {
         self.is_dirty = false;
         if rect.area.rows == 0 || rect.area.width() < MODE_COLS {
             self.spin_while(false);
@@ -446,12 +447,12 @@ impl StatusBar {
         if rect.area.width() < MODE_COLS {
             return;
         }
-        let least = self.lay_out(rect);
+        let least = self.lay_out(rect, layout);
         self.spin_while(least.is_some_and(|least| least <= Segment::ServerMark));
         // Again, since a spin that starts sets the frame of now, which is drawn below
         self.animator.clear_dirty();
         let mut write = |id, text: &str, content| {
-            let Some(at) = self.layout.rect(id).map(units::to_cells) else {
+            let Some(at) = layout.rect(id).map(units::to_cells) else {
                 return;
             };
             text::write(&mut canvas, at, 0, 0, text, Look::from(content));
@@ -462,7 +463,7 @@ impl StatusBar {
             Mode::Insert => (" INS ", Content::StatusInsert),
         };
         write(MODE, mode, content);
-        if let Some(name) = self.layout.rect(NAME).map(units::to_cells) {
+        if let Some(name) = layout.rect(NAME).map(units::to_cells) {
             let style = Look::from(Content::Status);
             let end = text::write(&mut canvas, name, 0, 0, &self.name, style);
             if self.is_unsaved {
@@ -473,7 +474,7 @@ impl StatusBar {
             return;
         };
         for piece in self.right_pieces(least) {
-            let Some(at) = self.layout.rect(piece.id).map(units::to_cells) else {
+            let Some(at) = layout.rect(piece.id).map(units::to_cells) else {
                 continue;
             };
             text::write(&mut canvas, at, 0, 0, piece.text, Look::from(piece.content));
@@ -534,6 +535,21 @@ impl StatusBar {
     }
 }
 
+/// Writes how far a server in `state` has come into `out`, which is empty, in the columns of
+/// `100%`. A server that works without saying how far gets them blank, and one that doesn't work
+/// gets nothing.
+fn write_percent(out: &mut String, state: &ServerState) {
+    let result = match state {
+        ServerState::Starting | ServerState::Busy { percent: None, .. } => write!(out, "    "),
+        ServerState::Busy {
+            percent: Some(percent),
+            ..
+        } => write!(out, "{percent:>3}%"),
+        ServerState::Ready | ServerState::Failed { .. } | ServerState::Untrusted => Ok(()),
+    };
+    result.expect("writing to a string can't fail");
+}
+
 /// Replaces the contents of `out` with `count` behind `letter`, or with nothing for none.
 fn write_count(out: &mut String, letter: char, count: usize) {
     out.clear();
@@ -589,17 +605,39 @@ mod tests {
                 .to_owned()
         };
 
-        assert_eq!(right(80), "E2 W5  ⠋ ra indexing 40%  rust  3:7  40 lines");
-        assert_eq!(
-            right(54),
-            "E2 W5  ⠋ ra indexing 40%  3:7  40 lines",
-            "language"
-        );
-        assert_eq!(right(45), "E2 W5  ⠋ ra  3:7  40 lines", "the task");
+        assert_eq!(right(80), "E2 W5   40% ⠋ ra  rust  3:7  40 lines");
+        assert_eq!(right(43), "E2 W5   40% ⠋ ra  3:7  40 lines", "language");
+        assert_eq!(right(40), "E2 W5  ⠋ ra  3:7  40 lines", "the percent");
         assert_eq!(right(35), "E2 W5  ⠋  3:7  40 lines", "the server's name");
         assert_eq!(right(26), "E2 W5  ⠋  3:7", "the total");
         assert_eq!(right(22), "E2 W5  3:7", "the mark");
         assert_eq!(right(16), "3:7", "the counts");
+    }
+
+    #[test]
+    fn nothing_moves_while_a_server_works_however_far_it_says_it_is() {
+        let at = |task: &str, percent| {
+            let state = ServerState::Busy {
+                task: task.into(),
+                percent,
+            };
+            row(
+                &Facts {
+                    server: Some(("ra", &state)),
+                    ..facts("a.rs")
+                },
+                80,
+            )
+        };
+        let without = at("fetching", None);
+
+        for (percent, shown) in [(9, "  9%"), (10, " 10%"), (99, " 99%"), (100, "100%")] {
+            assert_eq!(
+                at("indexing", Some(percent)),
+                without.replace("     ⠋", &format!("{shown} ⠋")),
+                "only the columns of the percent differ at {percent}"
+            );
+        }
     }
 
     #[test]
@@ -616,7 +654,8 @@ mod tests {
     fn drawn(status_bar: &mut StatusBar, cols: u16, rows: u16) -> Frame {
         let mut frame = Frame::new(Area::new(cols, rows), None);
         let all = Rect::new(0, 0, Area::new(cols, rows));
-        status_bar.render(all, &mut Canvas::root(&mut frame, &Theme::PLAIN));
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
+        status_bar.render(all, &mut Layout::new(), &mut canvas);
         frame
     }
 
@@ -654,10 +693,10 @@ mod tests {
             status_bar.update(&with(state));
             assert!(shown(&mut status_bar, 80).contains("⠋ ra"));
 
-            status_bar.tick(SPINNER_EACH);
+            status_bar.tick(spinner::EACH);
             assert!(status_bar.is_dirty(), "another frame shows");
             assert!(shown(&mut status_bar, 80).contains("⠙ ra"));
-            assert_eq!(status_bar.next_wake(), Some(2 * SPINNER_EACH));
+            assert_eq!(status_bar.next_wake(), Some(2 * spinner::EACH));
 
             status_bar.update(&with(&ServerState::Ready));
             assert!(shown(&mut status_bar, 80).contains("● ra"));

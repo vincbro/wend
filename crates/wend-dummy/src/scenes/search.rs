@@ -11,6 +11,7 @@ use wend_term::{
     event::{Key, KeyCode},
     frame::Rect as Cells,
     style::Style,
+    units,
 };
 use wend_ui::{Align, Animator, Easing, Fixed, Id, Insets, Layout, Size, Source, Spec};
 
@@ -18,7 +19,6 @@ use crate::{
     paint::{Border, Painter, clipped},
     palette,
     scene::Scene,
-    units::{CELL, to_cells, to_units},
 };
 
 const WINDOW: Id = Id::new(1);
@@ -138,12 +138,12 @@ impl Search {
         layout.leaf(STATUS, Spec::row().size(Size::GROW, Size::units(1)));
         layout.close();
         let results = (body - Fixed::ONE).max(Fixed::ZERO);
-        layout.solve(to_units(area), &mut Results(results));
+        layout.solve(units::to_units(area), &mut Results(results));
     }
 
     /// The cells of the box called `id`, none while there is no such box.
     fn cells(&self, id: Id) -> Option<Cells> {
-        self.layout.rect(id).map(to_cells)
+        self.layout.rect(id).map(units::to_cells)
     }
 }
 
@@ -175,7 +175,7 @@ impl Scene for Search {
             self.rows = Some(area.area.rows);
             self.animator.set(BODY, self.body(area.area.rows));
         }
-        let wake = self.animator.step(now, CELL);
+        let wake = self.animator.step(now, units::CELL);
         if !self.animator.is_moving() {
             self.drawn = self.found;
         }

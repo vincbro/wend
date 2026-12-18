@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
-use wend_core::Rope;
+use wend_core::{Rope, input::Input};
 
 use super::{Document, INITIALIZE_ID, SHUTDOWN_ID, Session};
 
@@ -16,6 +16,7 @@ enum Call {
     Publish(String),
     Progress(u8, u8),
     Shutdown,
+    Hover(u8),
 }
 
 fn call() -> impl Strategy<Value = Call> {
@@ -23,12 +24,13 @@ fn call() -> impl Strategy<Value = Call> {
         4 => (0..3_u8, "\\PC{0,6}").prop_map(|(file, text)| Call::Sync(file, text)),
         1 => (0..3_u8).prop_map(Call::Close),
         1 => (0..3_u8).prop_map(Call::Save),
-        2 => (0..4_u64, any::<bool>()).prop_map(|(id, fails)| Call::Answer(id, fails)),
+        2 => (0..7_u64, any::<bool>()).prop_map(|(id, fails)| Call::Answer(id, fails)),
         1 => prop_oneof!["workspace/configuration", "client/registerCapability", "\\PC{0,8}"]
             .prop_map(Call::Request),
         1 => prop_oneof!["file:///p/[0-9a-f%]{0,6}", "\\PC{0,8}"].prop_map(Call::Publish),
         2 => (0..3_u8, 0..3_u8).prop_map(|(token, kind)| Call::Progress(token, kind)),
         1 => Just(Call::Shutdown),
+        3 => (0..3_u8).prop_map(Call::Hover),
     ]
 }
 
@@ -88,6 +90,8 @@ proptest! {
         let mut session = Session::new("s", root, None, json!({"a": 1}), &mut out);
         let mut server = Server::default();
         let mut model = BTreeMap::new();
+        let mut asked = vec![];
+        let mut answered = vec![];
 
         for (version, call) in (1..).zip(calls) {
             match call {
@@ -118,9 +122,13 @@ proptest! {
                     let answer = if fails {
                         json!({"id": id, "error": {"message": "no"}})
                     } else {
-                        json!({"id": id, "result": {"capabilities": {}}})
+                        json!({"id": id, "result": {"capabilities": {"hoverProvider": true}}})
                     };
-                    let refused = session.receive(&answer, &mut out).is_err();
+                    let received = session.receive(&answer, &mut out);
+                    if let Ok(Some(Input::Hover { id, .. })) = &received {
+                        answered.push(*id);
+                    }
+                    let refused = received.is_err();
                     prop_assert!(!refused || (id == INITIALIZE_ID && fails));
                     prop_assert!(id != SHUTDOWN_ID || !refused);
                 }
@@ -150,6 +158,18 @@ proptest! {
                     session.receive(&message, &mut out).unwrap();
                 }
                 Call::Shutdown => session.shutdown(&mut out),
+                Call::Hover(file) => {
+                    let uri = format!("file:///p/{file}").parse().unwrap();
+                    let document = Document {
+                        language: "x".into(),
+                        version,
+                        rope: Rope::new(),
+                    };
+                    asked.push(version);
+                    if session.hover(version, &uri, &document, 0, &mut out).is_some() {
+                        answered.push(version);
+                    }
+                }
             }
             for message in out.drain(..) {
                 server.take(&message);
@@ -158,5 +178,8 @@ proptest! {
                 prop_assert_eq!(&server.documents, &model);
             }
         }
+        answered.extend(session.abandon());
+        answered.sort_unstable();
+        prop_assert_eq!(answered, asked, "every request is answered once, or given up on");
     }
 }

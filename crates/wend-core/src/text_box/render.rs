@@ -2,7 +2,7 @@ use std::{mem, ops};
 
 use super::{Selection, Slot, SlotPosition, Spans, TextBox, Wrap};
 use crate::{
-    frame::{Area, Cell, Content, Grapheme, Look, Rect},
+    frame::{Area, Cell, Content, Grapheme, Look, Rect, Selected},
     input::Mode,
     layout::{Canvas, Element, Layout},
 };
@@ -27,7 +27,15 @@ impl Element for TextBox {
         // Scrolls to the cursor first, so what is drawn is where the cursor is
         let cursor = self.cursor_position();
         self.refresh_wrap();
+        self.find_visible_matches(self.visible_bytes());
         let selected = self.selection_range();
+        // A cursor alone is left to the terminal to draw, a selection goes on under it
+        let head_byte = self.selection.head();
+        let lone_cursor = (self.selection.anchor() == head_byte).then(|| {
+            self.searching
+                .is_match(head_byte)
+                .then_some(Selected::Match)
+        });
         let current_line = if self.limits.is_frozen() {
             self.marked_line
         } else {
@@ -44,7 +52,7 @@ impl Element for TextBox {
         // The tails of a glyph are marked as it is
         let mut mark = None;
         let mut tint = 0;
-        // How the head looks without the selection, and how many cells it is
+        // How the head looks under the terminal's cursor, and how many cells it is
         let mut head: Option<(Look, u16)> = None;
         for (pos, slot) in self.viewport.wrap().slots() {
             if row_on_line.0 != pos.row {
@@ -70,6 +78,13 @@ impl Element for TextBox {
                 Slot::Marker(_) | Slot::Blank => mark = None,
             }
             cell.look.diagnostic = mark;
+            if let Slot::Glyph(_) | Slot::Tail(_) = slot
+                && cell.look.selected.is_none()
+                && let Some(glyph) = self.viewport.wrap().glyph(slot)
+                && self.searching.is_match(glyph.start())
+            {
+                cell.look.selected = Some(Selected::Match);
+            }
             if self.limits.is_frozen() {
                 cell.look = Look {
                     content: cell.look.content,
@@ -89,12 +104,12 @@ impl Element for TextBox {
                 cell.look.content = content;
             }
             if cell.look.cursor.is_some() {
-                let unselected = Look {
-                    selected: None,
+                let under = Look {
+                    selected: lone_cursor.unwrap_or(cell.look.selected),
                     ..cell.look
                 };
                 // The tails of a glyph come after it, and are under the cursor with it
-                let (look, cols) = head.unwrap_or((unselected, 0));
+                let (look, cols) = head.unwrap_or((under, 0));
                 head = Some((look, cols + 1));
             }
             canvas.write(Self::cell_position(rect, pos), cell);
@@ -173,7 +188,9 @@ impl TextBox {
                 content: Content::Plain,
                 line: false,
                 diagnostic: None,
-                selected: selected.contains(&glyph.start()).then_some(mode),
+                selected: selected
+                    .contains(&glyph.start())
+                    .then_some(Selected::In(mode)),
                 cursor: glyph.to_range().contains(&selection.head()).then_some(mode),
             },
             covered,

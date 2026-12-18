@@ -277,3 +277,29 @@ assert_eq!(FRAMES[usize::try_from(animator.value(SPINNER).floor()).unwrap()], '-
 animator.stop(SPINNER);
 assert_eq!(animator.step(ms(900), Fixed::ONE), None);
 ```
+
+## Waiting
+
+A `Loading` is for something that is waited for, a file that is read or an answer that is on its way. It shows a cover once the wait is long enough to notice, so a file that comes at once flashes nothing, and then spins it. It draws nothing: the consumer covers an element with it, or the whole screen, since the wait is the same.
+
+```rust
+use std::{num::NonZeroU16, time::Duration};
+
+use wend_ui::Loading;
+
+let ms = Duration::from_millis;
+let mut loading = Loading::new(ms(150), ms(80), NonZeroU16::new(4).unwrap());
+
+loading.start(ms(1000));
+// It tells when it first looks different: when the cover is due
+assert_eq!(loading.step(ms(1000)), Some(ms(1150)));
+assert_eq!(loading.frame(), None);
+
+assert_eq!(loading.step(ms(1150)), Some(ms(1230)));
+assert_eq!(loading.frame(), Some(0));
+assert!(loading.is_dirty());
+
+// The answer came, and the cover goes
+loading.stop();
+assert_eq!(loading.frame(), None);
+```

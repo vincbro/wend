@@ -11,18 +11,20 @@ use lsp_types::{
     ClientCapabilities, ClientInfo, ConfigurationParams, DiagnosticSeverity,
     DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
     DidOpenTextDocumentParams, DidSaveTextDocumentParams, GeneralClientCapabilities,
-    InitializeParams, InitializedParams, NumberOrString, PositionEncodingKind, ProgressParams,
-    ProgressParamsValue, PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams,
-    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
-    TextDocumentItem, TextDocumentSyncClientCapabilities, Uri, VersionedTextDocumentIdentifier,
-    WindowClientCapabilities, WorkDoneProgress, WorkspaceClientCapabilities, WorkspaceFolder,
+    HoverClientCapabilities, HoverParams, InitializeParams, InitializedParams, MarkupKind,
+    NumberOrString, PositionEncodingKind, ProgressParams, ProgressParamsValue,
+    PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams, TextDocumentClientCapabilities,
+    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
+    TextDocumentPositionParams, TextDocumentSyncClientCapabilities, Uri,
+    VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkDoneProgress,
+    WorkDoneProgressParams, WorkspaceClientCapabilities, WorkspaceFolder,
     notification::{
         DidChangeConfiguration, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument,
         DidSaveTextDocument, Exit, Initialized, LogMessage, Notification, Progress,
         PublishDiagnostics,
     },
     request::{
-        Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
+        HoverRequest, Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
         WorkDoneProgressCreate, WorkspaceConfiguration, WorkspaceFoldersRequest,
     },
 };
@@ -31,17 +33,21 @@ use serde_json::{Value, json};
 use wend_core::{
     FilePath, Rope,
     diagnostics::{Diagnostic, Position, Severity, Unit},
-    input::Input,
+    input::{HoverAnswer, Input},
     server::ServerState,
 };
 
 use crate::lsp::location;
+
+mod hover;
 
 #[cfg(test)]
 mod fuzz;
 
 const INITIALIZE_ID: u64 = 1;
 const SHUTDOWN_ID: u64 = 2;
+/// The id of the first request after those two. They count up from it.
+const FIRST_ID: u64 = 3;
 
 /// The JSON-RPC code for a request whose method the receiver doesn't have.
 const METHOD_NOT_FOUND: i32 = -32601;
@@ -83,6 +89,12 @@ pub(super) struct Session {
     phase: Phase,
     /// What the server counts columns in, UTF-16 until it answers `initialize` with another.
     unit: Unit,
+    /// Whether the server said it answers hover requests.
+    can_hover: bool,
+    /// The requests sent and not answered, by their id here, each with the id the editor knows
+    /// it by.
+    asked: BTreeMap<u64, u64>,
+    next_id: u64,
     /// The URIs the server was sent `didOpen` for.
     opened: BTreeSet<Box<str>>,
     /// What the server said it is at work on, in the order it began, at most `MAX_TASKS`.
@@ -124,6 +136,9 @@ impl Session {
             settings,
             phase: Phase::Starting(BTreeMap::new()),
             unit: Unit::Utf16,
+            can_hover: false,
+            asked: BTreeMap::new(),
+            next_id: FIRST_ID,
             opened: BTreeSet::new(),
             tasks: Vec::new(),
         };
@@ -250,7 +265,7 @@ impl Session {
                 out.push(self.answer(id, method, &message["params"]));
                 Ok(None)
             }
-            (None, Some(id)) => self.response(id, message, out).map(|()| None),
+            (None, Some(id)) => self.response(id, message, out),
             (Some(PublishDiagnostics::METHOD), None) => Ok(self.diagnostics(&message["params"])),
             (Some(Progress::METHOD), None) => {
                 self.progress(&message["params"]);
@@ -273,21 +288,82 @@ impl Session {
         self.check_invariants();
     }
 
-    fn response(&mut self, id: &Value, message: &Value, out: &mut Vec<Value>) -> Result<()> {
+    fn response(
+        &mut self,
+        id: &Value,
+        message: &Value,
+        out: &mut Vec<Value>,
+    ) -> Result<Option<Input>> {
         match (id.as_u64(), &self.phase) {
-            (Some(INITIALIZE_ID), Phase::Starting(_)) => self.initialized(message, out),
+            (Some(INITIALIZE_ID), Phase::Starting(_)) => self.initialized(message, out)?,
             (Some(SHUTDOWN_ID), Phase::Closing) => {
                 out.push(notification(Exit::METHOD, &Value::Null));
-                Ok(())
             }
-            // A late or made-up answer
-            _ => Ok(()),
+            (Some(id), _) => {
+                return Ok(self.asked.remove(&id).map(|id| Input::Hover {
+                    id,
+                    answer: hover::answer(message),
+                }));
+            }
+            (None, _) => {}
         }
+        Ok(None)
+    }
+
+    /// Asks the server what it says of byte `at` of `document`, which is the file at `uri`, for
+    /// the request the editor knows as `id`. Gives the answer back when the server can't be
+    /// asked, and otherwise it comes from `receive`, or the request is in what `abandon` gives.
+    pub(super) fn hover(
+        &mut self,
+        id: u64,
+        uri: &Uri,
+        document: &Document,
+        at: usize,
+        out: &mut Vec<Value>,
+    ) -> Option<HoverAnswer> {
+        let cannot = |why: &str| {
+            Some(HoverAnswer::Unavailable(
+                format!("{} {why}", self.name).into(),
+            ))
+        };
+        match self.phase {
+            Phase::Starting(_) => return cannot("is still starting"),
+            Phase::Closing => return cannot("is stopping"),
+            Phase::Running if !self.can_hover => return cannot("has no docs to give"),
+            Phase::Running if !self.opened.contains(uri.as_str()) => {
+                return cannot("doesn't know this file");
+            }
+            Phase::Running => {}
+        }
+        let Some(position) = hover::position(&document.rope, self.unit, at) else {
+            return Some(HoverAnswer::Nothing);
+        };
+        let params = HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                position,
+            },
+            work_done_progress_params: WorkDoneProgressParams::default(),
+        };
+        out.push(request(self.next_id, HoverRequest::METHOD, &params));
+        self.asked.insert(self.next_id, id);
+        self.next_id += 1;
+        self.check_invariants();
+        None
+    }
+
+    /// The requests that will get no answer, by the ids the editor knows them by, for when the
+    /// server is given up on. They are no longer waited for.
+    pub(super) fn abandon(&mut self) -> Vec<u64> {
+        mem::take(&mut self.asked).into_values().collect()
     }
 
     fn initialized(&mut self, message: &Value, out: &mut Vec<Value>) -> Result<()> {
         match accepted(message) {
-            Ok(unit) => self.unit = unit,
+            Ok((unit, can_hover)) => {
+                self.unit = unit;
+                self.can_hover = can_hover;
+            }
             Err(err) => {
                 self.phase = Phase::Closing;
                 return Err(err);
@@ -406,6 +482,12 @@ impl Session {
             return;
         }
         assert!(self.tasks.len() <= MAX_TASKS, "progress keeps no more");
+        assert!(
+            self.asked
+                .keys()
+                .all(|id| (FIRST_ID..self.next_id).contains(id)),
+            "a request has an id that was given out"
+        );
         let Phase::Starting(held) = &self.phase else {
             return;
         };
@@ -431,15 +513,17 @@ pub(super) fn logged(message: &Value) -> Option<Box<str>> {
 }
 
 /// What the server counts columns in, when its answer to `initialize` is one to go on with.
-fn accepted(message: &Value) -> Result<Unit> {
+fn accepted(message: &Value) -> Result<(Unit, bool)> {
     if let Some(error) = message.get("error").filter(|error| !error.is_null()) {
         let said = error["message"].as_str().unwrap_or("no reason given");
         bail!("it refused to start: {said}");
     }
-    let encoding = &message["result"]["capabilities"]["positionEncoding"];
-    match encoding.as_str() {
-        None | Some("utf-16") => Ok(Unit::Utf16),
-        Some("utf-8") => Ok(Unit::Utf8),
+    let capabilities = &message["result"]["capabilities"];
+    let hover = &capabilities["hoverProvider"];
+    let can_hover = hover.is_object() || hover.as_bool() == Some(true);
+    match capabilities["positionEncoding"].as_str() {
+        None | Some("utf-16") => Ok((Unit::Utf16, can_hover)),
+        Some("utf-8") => Ok((Unit::Utf8, can_hover)),
         Some(other) => bail!("it picked the position encoding {other}"),
     }
 }
@@ -471,6 +555,10 @@ fn initialize_params(folder: &WorkspaceFolder, options: Option<Value>) -> Initia
                 publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
                     version_support: Some(true),
                     ..PublishDiagnosticsClientCapabilities::default()
+                }),
+                hover: Some(HoverClientCapabilities {
+                    content_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
+                    ..HoverClientCapabilities::default()
                 }),
                 ..TextDocumentClientCapabilities::default()
             }),
@@ -827,7 +915,7 @@ mod tests {
     #[test]
     fn initialize_with_null_error_is_accepted() {
         let answer = json!({"id": INITIALIZE_ID, "result": {}, "error": null});
-        assert_eq!(accepted(&answer).unwrap(), Unit::Utf16);
+        assert_eq!(accepted(&answer).unwrap().0, Unit::Utf16);
     }
 
     #[test]

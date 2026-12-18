@@ -37,6 +37,70 @@ screen.present(frame, &mut second).unwrap();
 assert!(second.len() < first.len());
 ```
 
+## A window drawn apart
+
+A window can be drawn on a frame of its own and laid over the screen afterwards, as many rows lower as it still has to rise. Only what is above the bottom layer goes, and the cursor goes with it.
+
+```rust
+use wend_term::frame::{Area, Cell, CellPosition, Frame, Grapheme, Layer};
+
+let window_layer = Layer::BOTTOM.lift(1);
+let mut window = Frame::new(Area::new(4, 3), None);
+let cell = Cell {
+    grapheme: Grapheme::from_char('w'),
+    layer: window_layer,
+    ..Cell::default()
+};
+window.write(CellPosition::new(0, 0), cell);
+window.put_cursor(CellPosition::new(0, 0), window_layer);
+
+let mut screen = Frame::new(Area::new(4, 3), None);
+screen.lay_over(&window, 2);
+
+assert_eq!(screen.get(CellPosition::new(0, 2)).grapheme.as_str_sanitize(), "w");
+assert_eq!(screen.cursor(), Some(CellPosition::new(0, 2)));
+
+// What falls under the last row is cut, and takes the cursor with it
+let mut cut = Frame::new(Area::new(4, 3), None);
+cut.lay_over(&window, 3);
+assert_eq!(cut.cursor(), None);
+```
+
+## What covers a wait
+
+Something that is waited for is covered with a spinner and a word. `cover` says what to write and where in the rect, and the consumer blanks the rect and writes it its own way, so the editor and the dummy look the same.
+
+```rust
+use wend_term::{cover, frame::Area};
+
+let words = cover::cover(Area::new(21, 5), 0);
+
+assert_eq!(words.text, "⠋ Loading");
+assert_eq!((words.col, words.row), (6, 2));
+```
+
+## With wend-ui
+
+[wend-ui](../wend-ui/README.md) lays out in units and knows of no cells. `units` goes between the two, one unit to a cell.
+
+```rust
+use wend_term::{
+    frame::{Area, Rect},
+    units,
+};
+use wend_ui::{Id, Layout, Size, Spec};
+
+const ROW: Id = Id::new(1);
+
+let screen = Rect::new(0, 0, Area::new(80, 24));
+let mut layout = Layout::new();
+layout.leaf(ROW, Spec::row().size(Size::GROW, Size::units(1)));
+layout.solve(units::to_units(screen), &mut ());
+
+let row = layout.rect(ROW).map(units::to_cells);
+assert_eq!(row, Some(Rect::new(0, 0, Area::new(80, 1))));
+```
+
 ## On a real terminal
 
 The terminal's cursor is hidden unless a frame asks for it: give the frame a cursor with `put_cursor`, and `set_cursor_shown(true)`.

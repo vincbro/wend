@@ -1,31 +1,40 @@
-//! The step between `wend-ui` and `wend-term`: a rect of units to a rect of cells and back. They
-//! are stateless and have no more in them than a rounding, which is `wend-ui`'s `snap`. One unit
-//! is one cell, so a step of the grid is `Fixed::ONE`.
+//! Between `wend-ui`'s units and the cells of a frame, one unit to a cell. `wend-ui` knows of no
+//! cells, so this is on the terminal's side.
 
-use wend_term::frame::{Area, Rect as Cells};
 use wend_ui::{Fixed, Rect, Snapped, snap};
 
+use crate::frame::{Area, Rect as Cells};
+
 /// The units that make a cell.
-pub(crate) const CELL: Fixed = Fixed::ONE;
+pub const CELL: Fixed = Fixed::ONE;
+
+/// How many units `cells` columns or rows are.
+#[must_use]
+pub fn of(cells: u16) -> Fixed {
+    Fixed::from_units(i32::from(cells))
+}
 
 /// The rect of units that is the rect of cells `cells`.
-pub(crate) fn to_units(cells: Cells) -> Rect {
+#[must_use]
+pub fn to_units(cells: Cells) -> Rect {
     Rect::new(
-        Fixed::from_units(i32::from(cells.col)),
-        Fixed::from_units(i32::from(cells.row)),
-        Fixed::from_units(i32::from(cells.area.cols)),
-        Fixed::from_units(i32::from(cells.area.rows)),
+        of(cells.col),
+        of(cells.row),
+        of(cells.area.cols),
+        of(cells.area.rows),
     )
 }
 
 /// The cells that `rect` covers once it is put on the grid. What is before the first column or
 /// row is cut off, since a frame has none.
-pub(crate) fn to_cells(rect: Rect) -> Cells {
+#[must_use]
+pub fn to_cells(rect: Rect) -> Cells {
     snapped_to_cells(snap(rect, CELL))
 }
 
 /// The cells that `snapped` covers, cut as `to_cells` cuts.
-pub(crate) fn snapped_to_cells(snapped: Snapped) -> Cells {
+#[must_use]
+pub fn snapped_to_cells(snapped: Snapped) -> Cells {
     let Snapped {
         left,
         top,

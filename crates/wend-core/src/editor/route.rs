@@ -13,6 +13,9 @@ use crate::{
 /// target asks of the editor itself (save, quit, opening an overlay) runs here, on the state.
 impl Editor {
     pub(super) fn key_press(&mut self, key: Key) {
+        if self.dismiss_docs(key) {
+            return;
+        }
         // An open overlay is first in line for the keys, and takes all of them
         let taken = self.overlays.key_press(
             key,
@@ -155,6 +158,8 @@ impl Editor {
                 self.close_overlays();
                 self.open_diagnostics();
             }
+            EditorAction::ShowHover => self.ask_for_docs(),
+            EditorAction::OpenHover => self.focus_docs(),
             EditorAction::OpenServers => self.open_servers(),
             EditorAction::OpenTrust => self.open_trust(),
             EditorAction::OpenTestOverlay => self.overlays.open_test(&mut self.outputs),

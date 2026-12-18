@@ -26,8 +26,8 @@ pub use languages::Languages;
 pub use resolvable::Resolvable;
 pub use servers::{Server, Servers, Value};
 pub use settings::{
-    Border, Diagnostics, LanguageSettings, Level, LineNumbers, Messages, Motion, Scroll, Search,
-    Text,
+    Animation, Border, Diagnostics, Hover, LanguageSettings, Level, LineNumbers, Messages, Millis,
+    Motion, Scroll, Search, Text,
 };
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
@@ -47,7 +47,9 @@ pub struct Config {
     pub line_numbers: LineNumbers,
     pub search: Search,
     pub messages: Messages,
+    pub animation: Animation,
     pub diagnostics: Diagnostics,
+    pub hover: Hover,
     /// Which language each file is, by its ending.
     pub languages: Languages,
     /// Where the grammars the languages are highlighted with come from.
@@ -110,7 +112,7 @@ fn merge_section(base: &mut Table, key: &str, section: Table) {
 
 #[cfg(test)]
 mod tests {
-    use std::error;
+    use std::{error, time::Duration};
 
     use super::*;
     use crate::input::key::{Key, KeyCode};
@@ -242,6 +244,32 @@ mod tests {
             Config::default().scroll,
             "a section the file lacks stays"
         );
+    }
+
+    #[test]
+    fn the_times_of_the_animations_are_in_milliseconds_and_none_turns_one_off() {
+        let default = Config::default().animation;
+        assert_eq!(default.open.duration(), Duration::from_millis(140));
+        assert_eq!(default.close.duration(), Duration::from_millis(90));
+        assert!(
+            default.close.duration() < default.open.duration(),
+            "a window leaves faster than it comes"
+        );
+
+        let config = Config::parse("[animation]\nopen = 0\nmessage_in = 50\n").unwrap();
+
+        assert!(config.animation.open.is_zero());
+        assert_eq!(
+            config.animation.message_in.duration(),
+            Duration::from_millis(50)
+        );
+        assert_eq!(config.animation.close, default.close, "the rest stays");
+    }
+
+    #[test]
+    fn an_animation_that_is_not_a_setting_is_an_error() {
+        assert!(Config::parse("[animation]\nspeed = 3\n").is_err());
+        assert!(Config::parse("[animation]\nopen = -1\n").is_err());
     }
 
     #[test]

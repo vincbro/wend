@@ -3,7 +3,7 @@ use wend_term::{frame::Cell as TermCell, style::Style};
 use super::Element;
 use crate::{
     config::Border,
-    frame::{Cell, CellPosition, Frame, Grapheme, Layer, Look, Rect},
+    frame::{Area, Cell, CellPosition, Frame, Grapheme, Layer, Look, Rect},
     theme::{CursorDrawnBy, Theme},
 };
 
@@ -45,6 +45,31 @@ impl<'frame> Canvas<'frame> {
         }
     }
 
+    /// The area of the frame this draws on.
+    pub(crate) fn frame_area(&self) -> Area {
+        self.frame.area()
+    }
+
+    /// A canvas over `frame`, which is another frame than this one, with the same theme, layer,
+    /// border and rect, for a window that is drawn apart to be laid over this one with
+    /// [`Canvas::lay_over`].
+    pub(crate) fn offscreen<'a>(&'a self, frame: &'a mut Frame) -> Canvas<'a> {
+        Canvas {
+            frame,
+            theme: self.theme,
+            clip: self.clip,
+            layer: self.layer,
+            border: self.border,
+            last_look: self.last_look,
+            last_style: self.last_style,
+        }
+    }
+
+    /// Puts what `other` drew above the bottom layer on this frame, `down` rows lower.
+    pub(crate) fn lay_over(&mut self, other: &Frame, down: u16) {
+        self.frame.lay_over(other, down);
+    }
+
     /// Draws lines in `border` from here on, on this canvas and its children.
     pub(crate) fn set_border(&mut self, border: Border) {
         self.border = border;
@@ -82,6 +107,20 @@ impl<'frame> Canvas<'frame> {
             theme: self.theme,
             clip: self.clip.intersection(to),
             layer: self.layer,
+            border: self.border,
+            last_look: self.last_look,
+            last_style: self.last_style,
+        }
+    }
+
+    /// The same canvas cut down to `to` and one layer up, for a window that floats over what is
+    /// drawn on this one.
+    pub(crate) fn lifted(&mut self, to: Rect) -> Canvas<'_> {
+        Canvas {
+            frame: &mut *self.frame,
+            theme: self.theme,
+            clip: self.clip.intersection(to),
+            layer: self.layer.lift(1),
             border: self.border,
             last_look: self.last_look,
             last_style: self.last_style,

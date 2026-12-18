@@ -3,18 +3,20 @@ use std::{ops::Range, path::Path, time::Duration};
 use wend_ui::{Handled, Layer, Press, Stack};
 
 use crate::{
+    FilePath,
     buffer::Buffer,
     config::Config,
-    frame::Rect,
+    frame::{Content, Rect},
     input::{
         action::{Action, OverlayAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, Layout, Pane},
+    layout::{self, Canvas, Element, Layout, Pane},
     output::Output,
     scratch::Scratch,
     server::ServerKey,
-    text_box::TextBox,
+    syntax::LanguageTag,
+    text_box::{TextBox, hover_box::HoverBox},
 };
 
 mod command_line;
@@ -35,12 +37,17 @@ mod server_log;
 pub(crate) use server_log::ServerLogOverlay;
 mod servers;
 pub(crate) use servers::ServersOverlay;
+mod slide;
+use slide::Slides;
 mod shell;
 pub(crate) use shell::ShellOverlay;
 mod test_overlay;
 pub(crate) use test_overlay::TestOverlay;
 mod trust;
 pub(crate) use trust::TrustOverlay;
+
+mod window;
+use window::Share;
 
 /// What every window that floats over the editor does. What it is opened with differs, so
 /// each has a method of its own for that.
@@ -62,8 +69,23 @@ pub(crate) trait Overlay: Element {
         None
     }
 
+    /// The share of the screen its window takes, for one that is laid out with `wend-ui`. None
+    /// for one that still says where it is with `Element::layout`.
+    fn share(&self) -> Option<Share> {
+        None
+    }
+
     /// Checks the rules of what it holds. Debug builds only.
     fn check_invariants(&self);
+}
+
+/// A place in a text as it was at one time. What is said about it holds only for as long as all
+/// of it does.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Place {
+    pub(crate) path: FilePath,
+    pub(crate) version: u64,
+    pub(crate) at: usize,
 }
 
 /// Which overlay is open.
@@ -75,6 +97,8 @@ enum Shown {
     Diagnostics,
     /// The box that reads what is wrong at the cursor.
     Hover,
+    /// The box that reads what a language server says of the text at the cursor.
+    Docs,
     Servers,
     /// Only ever directly over `Servers`.
     ServerLog,
@@ -94,15 +118,23 @@ enum Shown {
 ///
 /// After every public call every overlay keeps its own invariants, the messages are the one layer
 /// on top, no overlay is in the stack twice, none in it is closing, a log is directly over the
-/// list of the servers and the box that reads what is wrong at the cursor is the only window,
+/// list of the servers and a box that reads about the text at the cursor is the only window,
 /// which `check_invariants` checks. Opening or closing marks it dirty until the next draw, since
 /// a closed overlay is no longer asked whether it changed.
 #[derive(Debug)]
 pub(crate) struct Overlays {
     /// The messages and the open windows. Every window is modal and closes on escape.
     open: Stack<Shown>,
-    /// Whether an overlay was opened or closed since the last draw.
+    /// Whether an overlay was opened or closed, or the box of docs shown or hidden, since the
+    /// last draw.
     is_dirty: bool,
+    /// What the box of docs is about while it is drawn next to the cursor without being a layer,
+    /// so it takes no keys. None while there is no such box, and always while a window is open.
+    peeked: Option<Place>,
+    /// What each window is laid out in as it is drawn, so that the memory of one is reused.
+    layout: wend_ui::Layout,
+    /// The windows on their way up or down.
+    slides: Slides,
     windows: Windows,
 }
 
@@ -115,6 +147,7 @@ struct Windows {
     search: Box<SearchOverlay>,
     diagnostics: Box<DiagnosticsOverlay>,
     hover: Box<HoverOverlay>,
+    docs: Box<HoverOverlay>,
     servers: Box<ServersOverlay>,
     server_log: Box<ServerLogOverlay>,
     shell: Box<ShellOverlay>,
@@ -130,11 +163,12 @@ impl Windows {
             search: Box::new(SearchOverlay::new(config)?),
             diagnostics: Box::new(DiagnosticsOverlay::new(config)?),
             hover: Box::new(HoverOverlay::new(config)?),
+            docs: Box::new(HoverOverlay::new(config)?),
             servers: Box::new(ServersOverlay::new(config)?),
             server_log: Box::new(ServerLogOverlay::new(config)?),
             shell: Box::new(ShellOverlay::new(config)?),
             trust: Box::new(TrustOverlay::new(config)?),
-            notifications: Box::new(Notifications::new(config.messages)),
+            notifications: Box::new(Notifications::new(config.messages, config.animation)),
         })
     }
 
@@ -145,6 +179,7 @@ impl Windows {
             Shown::Search => &*self.search,
             Shown::Diagnostics => &*self.diagnostics,
             Shown::Hover => &*self.hover,
+            Shown::Docs => &*self.docs,
             Shown::Servers => &*self.servers,
             Shown::ServerLog => &*self.server_log,
             Shown::Shell => &*self.shell,
@@ -160,6 +195,7 @@ impl Windows {
             Shown::Search => &mut *self.search,
             Shown::Diagnostics => &mut *self.diagnostics,
             Shown::Hover => &mut *self.hover,
+            Shown::Docs => &mut *self.docs,
             Shown::Servers => &mut *self.servers,
             Shown::ServerLog => &mut *self.server_log,
             Shown::Shell => &mut *self.shell,
@@ -168,13 +204,14 @@ impl Windows {
         }
     }
 
-    fn all(&self) -> [&dyn Overlay; 10] {
+    fn all(&self) -> [&dyn Overlay; 11] {
         [
             &*self.test,
             &*self.command,
             &*self.search,
             &*self.diagnostics,
             &*self.hover,
+            &*self.docs,
             &*self.servers,
             &*self.server_log,
             &*self.shell,
@@ -183,13 +220,14 @@ impl Windows {
         ]
     }
 
-    fn all_mut(&mut self) -> [&mut dyn Overlay; 10] {
+    fn all_mut(&mut self) -> [&mut dyn Overlay; 11] {
         [
             &mut *self.test,
             &mut *self.command,
             &mut *self.search,
             &mut *self.diagnostics,
             &mut *self.hover,
+            &mut *self.docs,
             &mut *self.servers,
             &mut *self.server_log,
             &mut *self.shell,
@@ -208,6 +246,9 @@ impl Overlays {
         Ok(Self {
             open,
             is_dirty: false,
+            peeked: None,
+            layout: wend_ui::Layout::new(),
+            slides: Slides::new(config.animation),
             windows: Windows::new(config)?,
         })
     }
@@ -224,6 +265,13 @@ impl Overlays {
     pub(crate) fn tick(&mut self, now: Duration) {
         self.windows.notifications.tick(now);
         self.windows.search.tick(now);
+        self.slides.tick(now);
+    }
+
+    /// Lets the windows come in or go, for a test that reads the screen without waiting for time.
+    #[cfg(test)]
+    pub(crate) fn finish_sliding(&mut self) {
+        self.slides.finish();
     }
 
     /// The time the overlays next have to be told of with `tick`. None while nothing on screen
@@ -233,10 +281,14 @@ impl Overlays {
             .contains(Shown::Search)
             .then(|| self.windows.search.next_wake())
             .flatten();
-        [self.windows.notifications.next_wake(), search]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.windows.notifications.next_wake(),
+            search,
+            self.slides.next_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Whether a window is open, which then gets every key.
@@ -248,6 +300,8 @@ impl Overlays {
     /// nothing, so only the open ones are asked.
     pub(crate) fn is_dirty(&self) -> bool {
         self.is_dirty
+            || self.slides.is_dirty()
+            || (self.peeked.is_some() && self.windows.docs.is_dirty())
             || self
                 .open
                 .layers()
@@ -283,10 +337,23 @@ impl Overlays {
             open,
             is_dirty,
             windows,
+            slides,
             ..
         } = self;
+        // How many of the windows that stay are under each that closes, which says what it is
+        // drawn over as it leaves. The one on top is first to be taken, so it is last here.
+        let mut depths = Vec::new();
+        let mut staying = 0;
+        for layer in open.layers() {
+            if layer.is_closing() {
+                depths.push(staying);
+            } else {
+                staying += 1;
+            }
+        }
         open.finish_closing(|shown| {
             *is_dirty = true;
+            slides.closed(shown, depths.pop().unwrap_or(0));
             let window = windows.get_mut(shown);
             // What it had for the frontend is asked for now, since nothing asks it once it is gone
             outputs.extend(window.take_output());
@@ -304,6 +371,7 @@ impl Overlays {
     /// Closes every overlay, from the top down, and adds what the frontend is to be told of
     /// them to `outputs`.
     pub(crate) fn close_all(&mut self, outputs: &mut Vec<Output>) {
+        self.hide_docs();
         self.open.close_all();
         self.finish_closing(outputs);
     }
@@ -357,6 +425,50 @@ impl Overlays {
         is_lent
     }
 
+    /// Shows the box that says `text`, which a language server says of what is at the cursor.
+    /// It doesn't take the keys until `focus_docs`.
+    pub(crate) fn show_docs(
+        &mut self,
+        text: &str,
+        language: Option<LanguageTag>,
+        of: Place,
+        outputs: &mut Vec<Output>,
+    ) {
+        self.close_all(outputs);
+        let hover = self.windows.docs.hover_box();
+        hover.set(text, &[], Content::Border);
+        hover.set_language(language);
+        hover.set_focused(false);
+        self.peeked = Some(of);
+        self.is_dirty = true;
+        self.check_invariants();
+    }
+
+    /// The box of docs, while it is shown or open.
+    pub(crate) fn docs_mut(&mut self) -> Option<&mut HoverBox> {
+        let is_shown = self.peeked.is_some() || self.contains(Shown::Docs);
+        is_shown.then(|| self.windows.docs.hover_box())
+    }
+
+    /// What the box of docs that is shown without the keys is about, none while there is none.
+    pub(crate) fn peeked(&self) -> Option<&Place> {
+        self.peeked.as_ref()
+    }
+
+    /// Takes away the box of docs that is shown without the keys, if there is one.
+    pub(crate) fn hide_docs(&mut self) {
+        self.is_dirty |= self.peeked.take().is_some();
+    }
+
+    /// Gives the keys to the box of docs that is shown.
+    pub(crate) fn focus_docs(&mut self) {
+        if self.peeked.take().is_none() {
+            return;
+        }
+        self.windows.docs.hover_box().set_focused(true);
+        self.show(Shown::Docs);
+    }
+
     /// Brings the box that reads what is wrong at the cursor of `scratch` up to date, closing it
     /// when `scratch` no longer lends it anything, and takes the passive box of `scratch` away
     /// while a window is where it would be. It is done before anything that depends on whether
@@ -364,7 +476,7 @@ impl Overlays {
     pub(crate) fn sync_hover(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) {
         if self.top() != Some(Shown::Hover) {
             scratch.end_hover();
-            scratch.set_hover_off(self.is_open());
+            scratch.set_hover_off(self.is_open() || self.peeked.is_some());
         } else if !scratch.refresh_hover(self.windows.hover.hover_box()) {
             self.close_top(outputs);
             scratch.set_hover_off(false);
@@ -539,6 +651,7 @@ impl Overlays {
     pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
         // Every key tree is made before any overlay changes, so one that fails changes none
         config.keys.check_all_trees()?;
+        self.slides.set_animation(config.animation);
         for overlay in self.windows.all_mut() {
             overlay.set_config(config)?;
         }
@@ -556,38 +669,54 @@ impl Overlays {
         canvas: &mut Canvas<'_>,
     ) {
         self.is_dirty = false;
-        for index in 0..self.open.len() {
-            let shown = *self.open.layers()[index].content();
+        self.slides.begin(canvas.frame_area());
+        let Self {
+            open,
+            peeked,
+            layout,
+            slides,
+            windows,
+            ..
+        } = self;
+        if peeked.is_some() {
+            windows.docs.set_anchor(scratch.hover_anchor());
+            canvas.child(&mut *windows.docs, bounds);
+        }
+        let mut ghost = 0;
+        for index in 0..open.len() {
+            ghost = slides.draw_ghosts(ghost, index, canvas);
+            let shown = *open.layers()[index].content();
             match shown {
                 Shown::Hover => {
-                    self.windows.hover.set_anchor(scratch.hover_anchor());
-                    canvas.child(&mut *self.windows.hover, bounds);
+                    windows.hover.set_anchor(scratch.hover_anchor());
+                    canvas.child(&mut *windows.hover, bounds);
+                }
+                Shown::Docs => {
+                    windows.docs.set_anchor(scratch.hover_anchor());
+                    canvas.child(&mut *windows.docs, bounds);
                 }
                 Shown::Notifications => {
                     // On the top layer of the cells too, so nothing is ever over a message
-                    canvas
-                        .on_top()
-                        .child(&mut *self.windows.notifications, free);
+                    canvas.on_top().child(&mut *windows.notifications, free);
                 }
                 // It draws its own border, since its window moves inside what it is given
-                Shown::Search => {
-                    canvas.child(&mut *self.windows.search, bounds);
-                }
+                Shown::Search => slides.draw(shown, canvas, |canvas| {
+                    canvas.child(&mut *windows.search, bounds);
+                }),
                 Shown::Test
                 | Shown::Command
                 | Shown::Diagnostics
                 | Shown::Servers
                 | Shown::ServerLog
                 | Shown::Shell
-                | Shown::Trust => self.render_window(shown, bounds, canvas),
+                | Shown::Trust => slides.draw(shown, canvas, |canvas| {
+                    render_window(windows.get_mut(shown), layout, bounds, canvas);
+                }),
             }
         }
-    }
-
-    fn render_window(&mut self, shown: Shown, bounds: Rect, canvas: &mut Canvas<'_>) {
-        let overlay = self.windows.get_mut(shown);
-        let mut pane = Pane::new(overlay.layout(), Filling(overlay));
-        canvas.child(&mut pane, bounds);
+        // The ones that went last, over every window
+        slides.draw_ghosts(ghost, usize::MAX, canvas);
+        slides.end();
     }
 
     /// Checks the rules of what the overlays hold. Debug builds only.
@@ -608,6 +737,10 @@ impl Overlays {
             "the messages are over every window, and let the keys through"
         );
         let windows = layers.iter().filter(|layer| !layer.is_on_top()).count();
+        assert!(
+            self.peeked.is_none() || windows == 0,
+            "the box of docs without the keys is over the text only"
+        );
         assert!(windows + 1 == layers.len(), "only the messages stay on top");
         for (index, layer) in layers.iter().enumerate() {
             assert!(
@@ -620,7 +753,7 @@ impl Overlays {
                     .all(|below| below.content() != layer.content()),
                 "an overlay is in the stack once"
             );
-            if *layer.content() == Shown::Hover {
+            if matches!(layer.content(), Shown::Hover | Shown::Docs) {
                 assert!(
                     windows == 1,
                     "it reads the text, so no other window is open"
@@ -634,6 +767,25 @@ impl Overlays {
             }
         }
     }
+}
+
+/// Draws `overlay` as a window, in its share of `bounds` if it has one, and otherwise in the pane
+/// its layout makes.
+fn render_window(
+    overlay: &mut dyn Overlay,
+    layout: &mut wend_ui::Layout,
+    bounds: Rect,
+    canvas: &mut Canvas<'_>,
+) {
+    let Some(share) = overlay.share() else {
+        let mut pane = Pane::new(overlay.layout(), Filling(overlay));
+        canvas.child(&mut pane, bounds);
+        return;
+    };
+    let parts = window::Parts::of(layout, bounds, share);
+    let mut canvas = canvas.lifted(parts.window);
+    layout::draw_outline(parts.window, Content::Border, &mut canvas);
+    canvas.child(&mut Filling(overlay), parts.inside);
 }
 
 /// An overlay inside its pane, which the pane has already placed, so it fills what it is given.

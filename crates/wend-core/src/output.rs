@@ -40,6 +40,16 @@ pub enum Output {
     Close {
         path: FilePath,
     },
+    /// Asks what the language server says of the text at byte `at` of the document at `path`, as
+    /// it is at `version`, which was told with `Document` before this. It is answered with
+    /// `Input::Hover` carrying the same `id`, also when there is no server to ask or it stops
+    /// before it answers. Only a server that runs and never answers leaves it unanswered.
+    Hover {
+        id: u64,
+        path: FilePath,
+        version: u64,
+        at: usize,
+    },
     /// The screen to draw. Send it back with `Input::Drawn` once it is drawn, the editor
     /// has no other frames to draw into.
     Frame(Frame),

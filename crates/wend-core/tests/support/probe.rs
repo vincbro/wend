@@ -66,6 +66,7 @@ pub(crate) fn theme() -> Theme {
         hover_warning: foreground(Content::HoverWarning),
         hover_information: foreground(Content::HoverInformation),
         hover_hint: foreground(Content::HoverHint),
+        search_match: background(SEARCH_MATCH),
         selection: background(SELECTION),
         selection_select: background(SELECTION + 1),
         selection_insert: background(SELECTION + 2),
@@ -96,6 +97,9 @@ pub(crate) fn theme() -> Theme {
 
 /// The first background of the selection, which the modes add to.
 const SELECTION: u8 = 100;
+
+/// The background of a match of the search.
+const SEARCH_MATCH: u8 = 99;
 
 /// The foreground the probe theme gives `content`, none for plain text. Every variant says its
 /// own number, so a new one is a compile error here and not a test that can't tell it apart.
@@ -173,6 +177,12 @@ pub(crate) fn selected(cell: &Cell) -> Option<Mode> {
         .zip(SELECTION..)
         .find(|&(_, index)| background == Color::indexed(index))
         .map(|(mode, _)| mode)
+}
+
+/// Whether the cell is drawn as a match of the search.
+#[must_use]
+pub(crate) fn is_match(cell: &Cell) -> bool {
+    cell.style.background == Some(Color::indexed(SEARCH_MATCH))
 }
 
 /// The mode of the text box the cursor is on the cell of, none when it isn't on it.

@@ -66,6 +66,17 @@ pub enum ShellEvent {
     Exit(Option<i32>),
 }
 
+/// What came of asking a language server about the text at a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HoverAnswer {
+    /// What it says of the text, never empty, and whether it is written in Markdown.
+    Docs { text: Box<str>, is_markdown: bool },
+    /// It has nothing to say of it.
+    Nothing,
+    /// It could not be asked or could not answer, and why, in words for the user.
+    Unavailable(Box<str>),
+}
+
 /// Everything that reaches the editor from outside: user actions, the terminal and files.
 #[derive(Debug, Clone)]
 pub enum Input {
@@ -165,6 +176,11 @@ pub enum Input {
     ServerLog {
         key: ServerKey,
         text: Box<str>,
+    },
+    /// The answer to `Output::Hover` with the same `id`.
+    Hover {
+        id: u64,
+        answer: HoverAnswer,
     },
     /// Everything the language server `server` now finds wrong with the file at `path`, which
     /// replaces what it said before, so an empty list clears it. `version` is the one of

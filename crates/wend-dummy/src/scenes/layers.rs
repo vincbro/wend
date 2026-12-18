@@ -14,6 +14,7 @@ use wend_term::{
     event::{Key, KeyCode},
     frame::{Area, Rect as Cells},
     style::Style,
+    units,
 };
 use wend_ui::{
     Animator, Changes as Marks, Easing, Fixed, Float, Handled, Id, Layer, Rect, Size, Spec, Stack,
@@ -23,7 +24,6 @@ use crate::{
     paint::{Border, Painter, centered},
     palette,
     scene::Scene,
-    units::{CELL, snapped_to_cells, to_cells, to_units},
 };
 
 const MENU_REVEAL: Id = Id::new(1);
@@ -114,7 +114,7 @@ impl Layers {
             animator: Animator::new(),
             stack,
             anchor: (8, 3),
-            marks: Marks::new(CELL),
+            marks: Marks::new(units::CELL),
             dirty: Vec::new(),
             count_at_draw: 0,
             dimmed_at_draw: 0,
@@ -197,12 +197,12 @@ impl Layers {
 
     /// Where the menu is, with the part of it that has been shown.
     fn menu_cells(&self, area: Cells, shown: Fixed) -> Cells {
-        let target = to_units(self.anchor_cells(area));
+        let target = units::to_units(self.anchor_cells(area));
         let full = Spec::row().size(
             Size::units(i32::from(MENU_WIDTH)),
             Size::units(i32::try_from(ITEMS.len() + 2).unwrap_or(0)),
         );
-        let whole = Float::below().place(MENU, target, to_units(area), &full, &mut ());
+        let whole = Float::below().place(MENU, target, units::to_units(area), &full, &mut ());
         // It opens out from the box it hangs from, whichever side it is on
         let height = shown.min(whole.height);
         let top = if whole.top < target.top {
@@ -210,7 +210,7 @@ impl Layers {
         } else {
             whole.top
         };
-        to_cells(Rect::new(whole.left, top, whole.width, height))
+        units::to_cells(Rect::new(whole.left, top, whole.width, height))
     }
 
     /// Where the dialog is, which opens out from its middle.
@@ -253,7 +253,7 @@ impl Scene for Layers {
     }
 
     fn step(&mut self, now: Duration, _area: Cells) -> Option<Duration> {
-        let wake = self.animator.step(now, CELL);
+        let wake = self.animator.step(now, units::CELL);
         let animator = &self.animator;
         self.stack.sweep(|panel| {
             panel
@@ -280,7 +280,8 @@ impl Scene for Layers {
         for (at, placed) in boxes.iter().enumerate() {
             let was_dimmed = at < self.dimmed_at_draw;
             let is_dirty = self.dirty.contains(&placed.id) || was_dimmed != (at < dimmed);
-            self.marks.mark(placed.id, to_units(placed.cells), is_dirty);
+            self.marks
+                .mark(placed.id, units::to_units(placed.cells), is_dirty);
         }
         self.marks.finish();
         self.dirty.clear();
@@ -288,7 +289,7 @@ impl Scene for Layers {
         self.dimmed_at_draw = dimmed;
 
         for left in self.marks.uncovered() {
-            painter.fill(snapped_to_cells(*left), Style::NONE);
+            painter.fill(units::snapped_to_cells(*left), Style::NONE);
         }
         self.drawn = 0;
         for (at, placed) in boxes.iter().enumerate() {

@@ -14,11 +14,21 @@ pub(super) struct Searching {
     query: Option<Box<str>>,
     /// Scratch space for searches, kept so that its memory is reused.
     scratch: String,
+    /// The bytes drawn as matches, in order and apart, as of the last `find_matches_in`.
+    matches: Vec<Range<usize>>,
 }
 
 impl Searching {
     pub(super) fn is_searchable(&self) -> bool {
         self.searchable
+    }
+
+    /// Whether `byte` is in a match, of those `TextBox::find_visible_matches` found last.
+    pub(super) fn is_match(&self, byte: usize) -> bool {
+        let after = self.matches.partition_point(|range| range.end <= byte);
+        self.matches
+            .get(after)
+            .is_some_and(|range| range.start <= byte)
     }
 
     /// Makes `query` the one `Motion::Match` looks for, an empty one clears it.
@@ -46,9 +56,27 @@ impl TextBox {
         self.searching.is_searchable()
     }
 
-    /// Makes `query` the one `Motion::Match` looks for, an empty one clears it.
+    /// Makes `query` the one `Motion::Match` looks for, an empty one clears it. Its matches are
+    /// drawn as such until it is cleared.
     pub fn set_query(&mut self, query: &str) {
+        self.is_dirty = true;
         self.searching.set_query(query);
+    }
+
+    /// Finds the matches to draw in `visible`, those that start or end outside of it included.
+    /// They are of what is typed while the prompt is open, and of the kept query otherwise.
+    pub(super) fn find_visible_matches(&mut self, visible: Range<usize>) {
+        let Searching {
+            query,
+            scratch,
+            matches,
+            ..
+        } = &mut self.searching;
+        let query = match &self.find {
+            Some(find) => find.query(),
+            None => query.as_deref().unwrap_or_default(),
+        };
+        find_in(self.buffer.rope(), scratch, query, visible, matches);
     }
 
     #[must_use]
@@ -212,6 +240,39 @@ fn boundary_at_or_after(rope: &Rope, byte: usize) -> usize {
     (byte..=rope.byte_len())
         .find(|&at| rope.is_char_boundary(at))
         .unwrap_or_else(|| rope.byte_len())
+}
+
+/// Fills `out`, which is cleared first, with the matches of `query` that have a byte in
+/// `visible`, in order, those that overlap as one. Reads no more of the text than `visible` and a
+/// query's length on each side, however long the lines are.
+fn find_in(
+    rope: &Rope,
+    scratch: &mut String,
+    query: &str,
+    visible: Range<usize>,
+    out: &mut Vec<Range<usize>>,
+) {
+    out.clear();
+    let Some(reach) = query.len().checked_sub(1) else {
+        return;
+    };
+    let mut start = visible.start.saturating_sub(reach);
+    while !rope.is_char_boundary(start) {
+        start -= 1;
+    }
+    let end = boundary_at_or_after(rope, (visible.end + reach).min(rope.byte_len()));
+    scratch.clear();
+    scratch.extend(rope.byte_slice(start..end).chunks());
+    let fold = folds(query);
+    let mut from = 0;
+    while let Some(at) = position(scratch.as_bytes(), query.as_bytes(), fold, from) {
+        from = at + 1;
+        let found = start + at..start + at + query.len();
+        match out.last_mut() {
+            Some(last) if found.start <= last.end => last.end = found.end,
+            _ => out.push(found),
+        }
+    }
 }
 
 /// The first match of `query` that starts at or after `from`, or else the first one in the text.

@@ -14,6 +14,7 @@ use wend_term::{
     event::{Key, KeyCode},
     frame::{Area, Rect as Cells},
     style::Style,
+    units,
 };
 use wend_ui::{Animator, Easing, Fixed, Id};
 
@@ -21,7 +22,6 @@ use crate::{
     paint::{Border, Painter},
     palette,
     scene::Scene,
-    units::CELL,
 };
 
 /// The most that have a place at once.
@@ -438,7 +438,7 @@ impl Scene for Notifications {
 
     fn enter(&mut self, now: Duration) {
         *self = Self::new();
-        self.animator.step(now, CELL);
+        self.animator.step(now, units::CELL);
         self.say(Kind::Info, now);
         self.settle(now);
     }
@@ -469,7 +469,7 @@ impl Scene for Notifications {
 
     fn step(&mut self, now: Duration, _area: Cells) -> Option<Duration> {
         self.advance(now);
-        let moving = self.animator.step(now, CELL);
+        let moving = self.animator.step(now, units::CELL);
         match (moving, self.next_event()) {
             (Some(moving), Some(event)) => Some(moving.min(event)),
             (moving, event) => moving.or(event),

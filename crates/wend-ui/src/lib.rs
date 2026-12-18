@@ -15,6 +15,9 @@
 //! A [`Stack`] of layers takes a key from the top down until a layer consumes it, a layer can be
 //! modal, and one can close on escape.
 //!
+//! A [`Loading`] is the wait for something, which shows a cover after a short while and spins it.
+//! What the cover is drawn over, an element or the whole screen, is for the consumer.
+//!
 //! [`Changes`] takes which boxes are dirty and says which have to be drawn, onto a frame that
 //! still holds the one before.
 //!
@@ -31,6 +34,7 @@ mod float;
 mod id;
 mod layer;
 mod layout;
+mod loading;
 mod rect;
 mod tween;
 
@@ -42,6 +46,7 @@ pub use float::{Float, Side};
 pub use id::Id;
 pub use layer::{Handled, Layer, Press, Stack};
 pub use layout::{Align, Direction, Insets, Layout, Placed, Size, Source, Spec, Target};
+pub use loading::Loading;
 pub use rect::{Rect, Snapped, snap};
 pub use tween::Tween;
 

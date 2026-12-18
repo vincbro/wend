@@ -334,6 +334,7 @@ impl Session {
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }
                 | Output::Trust { .. }
+                | Output::Hover { .. }
                 | Output::Wake(_)
                 | Output::Quit => {}
             }

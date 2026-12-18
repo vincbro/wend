@@ -10,6 +10,7 @@ use crate::{
     frame::{Area, CellPosition, Content, Rect},
     input::{Mode, action::Action, key::Key},
     layout::{self, Canvas, Element},
+    syntax::LanguageTag,
     text_box::{Result, TextBox, units},
 };
 
@@ -37,6 +38,8 @@ pub(crate) struct HoverBox {
     outline: Content,
     /// The columns of the widest line.
     widest: usize,
+    /// The language the text is written in, which the owner dresses the text box for.
+    language: Option<LanguageTag>,
 }
 
 impl HoverBox {
@@ -51,6 +54,7 @@ impl HoverBox {
             text_box,
             outline: Content::Border,
             widest: 0,
+            language: None,
         })
     }
 
@@ -65,11 +69,28 @@ impl HoverBox {
         drop(self.text_box.open_buffer(Buffer::from(text)));
         self.text_box.set_tints(tints);
         self.outline = outline;
-        self.widest = text.lines().map(UnicodeWidthStr::width).max().unwrap_or(0);
+        self.language = None;
+        // And a cell for the cursor at the end of a line, or the widest one wraps
+        let widest = text.lines().map(UnicodeWidthStr::width).max();
+        self.widest = widest.map_or(0, |cols| cols.saturating_add(1));
         self.check_invariants();
     }
 
     /// Gives the box the keys, or takes them back, which leaves its cursor in normal mode.
+    /// Says the text is written in `language`, until the next `set`.
+    pub(crate) fn set_language(&mut self, language: Option<LanguageTag>) {
+        self.language = language;
+    }
+
+    pub(crate) fn language(&self) -> Option<&LanguageTag> {
+        self.language.as_ref()
+    }
+
+    /// The box of the text, for its owner to dress with the language.
+    pub(crate) fn text_box_mut(&mut self) -> &mut TextBox {
+        &mut self.text_box
+    }
+
     pub(crate) fn set_focused(&mut self, is_focused: bool) {
         self.text_box.set_mode(Mode::Normal);
         self.text_box.set_frozen(!is_focused);
@@ -122,6 +143,12 @@ impl HoverBox {
 
     /// Where the box goes, outline included. None when there is no room for a line.
     fn place(&mut self, at: CellPosition, bounds: Rect, most: Area) -> Option<Rect> {
+        // Zero is no most of its own, so the box is as big as what it says, inside the bounds
+        let or_all = |most: u16, all: u16| if most == 0 { all } else { most };
+        let most = Area::new(
+            or_all(most.cols, bounds.area.cols),
+            or_all(most.rows, bounds.area.rows),
+        );
         if most.cols.min(bounds.area.cols) <= PADDING {
             return None;
         }

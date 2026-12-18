@@ -1,6 +1,6 @@
 use wend_ui::Handled;
 
-use super::{Overlay, Result};
+use super::{Overlay, Result, window::Share};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -10,7 +10,7 @@ use crate::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size},
+    layout::{Canvas, Element, Layout},
     output::{Output, SHELL_OUTPUT_LIMIT},
     text_box::TextBox,
 };
@@ -180,6 +180,10 @@ impl Overlay for ShellOverlay {
         self.stop()
     }
 
+    fn share(&self) -> Option<Share> {
+        Some(Share { cols: 80, rows: 70 })
+    }
+
     /// Checks the rules of the box. Debug builds only.
     fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
@@ -208,7 +212,7 @@ impl Element for ShellOverlay {
     }
 
     fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(Size::Percent(80), Size::Percent(70)))
+        Layout::FILL
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {

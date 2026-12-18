@@ -13,8 +13,8 @@ use crate::{
     text_box::hover_box::HoverBox,
 };
 
-/// The box next to the cursor while it has the keys, to read, search and select from what is
-/// wrong there. What it says is lent to it by the text box the cursor is in.
+/// A box next to the cursor while it has the keys, to read, search and select from what is said
+/// of the text there. Its owner fills it.
 ///
 /// After every public call its box keeps its own invariants, which `check_invariants` checks.
 /// Where it is drawn and how big it may get are free of each other and of the box.
@@ -50,10 +50,7 @@ impl HoverOverlay {
 }
 
 fn most(config: &Config) -> Area {
-    Area::new(
-        config.diagnostics.hover_max_width,
-        config.diagnostics.hover_max_height,
-    )
+    Area::new(config.hover.max_width, config.hover.max_height)
 }
 
 impl Overlay for HoverOverlay {

@@ -40,6 +40,20 @@ pub(super) fn is_working(state: &ServerState) -> bool {
     }
 }
 
+/// The task a server that was `before` is at in `now`, none when it isn't at one or was at it
+/// already.
+pub(super) fn new_task<'a>(before: Option<&ServerState>, now: &'a ServerState) -> Option<&'a str> {
+    let ServerState::Busy { task, .. } = now else {
+        return None;
+    };
+    if let Some(ServerState::Busy { task: previous, .. }) = before
+        && previous == task
+    {
+        return None;
+    }
+    Some(one_line(task))
+}
+
 impl Editor {
     pub(super) fn open_servers(&mut self) {
         self.overlays.open_servers(&mut self.outputs);
@@ -183,6 +197,7 @@ mod tests {
     }
 
     fn screen(editor: &mut Editor) -> String {
+        editor.finish_sliding();
         let frame = editor.frame();
         let mut text = String::new();
         for row in 0..frame.area().rows {

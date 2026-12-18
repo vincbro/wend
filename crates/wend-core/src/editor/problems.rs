@@ -259,7 +259,11 @@ mod tests {
     /// An editor that follows `settings` of `[diagnostics]`, on a file whose second line has
     /// `items`. The cursor is on the first line.
     fn editor_with(settings: &str, items: Box<[Diagnostic]>) -> Editor {
-        let config = Config::parse(&format!("[diagnostics]\n{settings}")).unwrap();
+        editor_of(&format!("[diagnostics]\n{settings}"), items)
+    }
+
+    fn editor_of(config: &str, items: Box<[Diagnostic]>) -> Editor {
+        let config = Config::parse(config).unwrap();
         let mut editor = Editor::new(Area::new(120, 30), &config).unwrap();
         editor.apply(Input::Theme(Box::new(probe::theme())));
         let path = FilePath::new(Path::new("/a.txt")).unwrap();
@@ -299,6 +303,7 @@ mod tests {
     }
 
     fn screen(editor: &mut Editor) -> String {
+        editor.finish_sliding();
         let frame = editor.frame();
         let mut text = String::new();
         for row in 0..frame.area().rows {
@@ -419,7 +424,7 @@ mod tests {
     fn box_size(settings: &str) -> (usize, usize) {
         let message = "word ".repeat(200);
         let items = [found(0..3, Severity::Error, &message)];
-        let mut editor = editor_with(settings, items.into());
+        let mut editor = editor_of(&format!("[hover]\n{settings}"), items.into());
         press(&mut editor, "gn");
         let shown = screen(&mut editor);
         let rows: Vec<_> = shown.lines().collect();
@@ -433,11 +438,11 @@ mod tests {
 
     #[test]
     fn the_box_is_no_wider_than_the_config_says() {
-        assert_eq!(box_size("hover_max_width = 30").0, 30);
+        assert_eq!(box_size("max_width = 30").0, 30);
     }
 
     #[test]
     fn the_box_is_no_taller_than_the_config_says() {
-        assert_eq!(box_size("hover_max_height = 5").1, 5);
+        assert_eq!(box_size("max_height = 5").1, 5);
     }
 }

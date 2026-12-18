@@ -11,7 +11,8 @@ use wend_core::{
     editor::Editor,
     frame::{Area, CellPosition, Content, Frame},
     input::{
-        Failure, GrammarFiles, Input, Message, Mode, OverlayFiles, PreviewFile, ShellEvent,
+        Failure, GrammarFiles, HoverAnswer, Input, Message, Mode, OverlayFiles, PreviewFile,
+        ShellEvent,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -54,7 +55,13 @@ fn last_frame(outputs: Vec<Output>) -> Frame {
 /// What the screen shows at `at`, by when a message that was told a second before has slid into
 /// place, or out.
 fn frame_at(editor: &mut Editor, at: Duration) -> Frame {
-    last_frame(exchange(editor, Input::Tick(at)))
+    let sent = exchange(editor, Input::Tick(at));
+    // A tick sends nothing when nothing moved, and then what is on the screen is what there was
+    let frame = sent.into_iter().rev().find_map(|output| match output {
+        Output::Frame(frame) => Some(frame),
+        _ => None,
+    });
+    frame.unwrap_or_else(|| editor.frame())
 }
 
 /// The key press `c` stands for, `\u{1b}` being escape and `\n` enter.
@@ -77,14 +84,35 @@ fn press(editor: &mut Editor, keys: &str) -> Frame {
     frame.expect("there is at least one key to press")
 }
 
+/// The part of a config that has no window slide, since a test reads the screen without letting
+/// time pass.
+const NO_SLIDE: &str = "[animation]\nopen = 0\nclose = 0\n";
+
+/// The default config, with no window sliding, and no cover over a preview that is waited for,
+/// which the tests that are about it ask for.
+fn still() -> Config {
+    covering_after(60_000)
+}
+
+/// As `still`, with a preview covered once it has been waited for `milliseconds`.
+fn covering_after(milliseconds: u64) -> Config {
+    Config::parse(&format!("{NO_SLIDE}loading_delay = {milliseconds}\n"))
+        .expect("the animation section is a config")
+}
+
 /// The rows under the view that the status bar takes.
 const STATUS_ROWS: u16 = 1;
 
 /// An editor whose view is `cols` by `rows`, with a status bar under it, that has opened a
 /// plain text file holding `text`.
 fn editor(text: &str, cols: u16, rows: u16) -> Editor {
-    let mut editor = Editor::new(Area::new(cols, rows + STATUS_ROWS), &Config::default())
-        .expect("the wasm engine starts");
+    editor_with(&still(), text, cols, rows)
+}
+
+/// An editor as `editor` makes it, with `config`.
+fn editor_with(config: &Config, text: &str, cols: u16, rows: u16) -> Editor {
+    let mut editor =
+        Editor::new(Area::new(cols, rows + STATUS_ROWS), config).expect("the wasm engine starts");
     exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
     let file = Input::File {
         path: file_path("a.txt"),
@@ -322,7 +350,7 @@ mod tests {
 
     /// The editor with the file `name` open, and the outputs that came of opening it.
     fn opened(name: &str, text: &str, cols: u16) -> (Editor, Vec<Output>) {
-        let mut editor = Editor::new(Area::new(cols, 3 + STATUS_ROWS), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(cols, 3 + STATUS_ROWS), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path(name),
@@ -552,7 +580,7 @@ mod tests {
 
     #[test]
     fn keys_in_frame_out() {
-        let mut editor = Editor::new(Area::new(20, 3), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(20, 3), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path("a.txt"),
@@ -582,7 +610,7 @@ mod tests {
 
     #[test]
     fn highlights_reach_the_frame_once_the_grammar_loads() {
-        let mut editor = Editor::new(Area::new(20, 3), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(20, 3), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path("a.rs"),
@@ -619,8 +647,7 @@ mod tests {
 
     #[test]
     fn the_grammar_is_asked_for_once() {
-        let mut editor =
-            Editor::new(Area::new(20, 3), &Config::default()).expect("the wasm engine starts");
+        let mut editor = Editor::new(Area::new(20, 3), &still()).expect("the wasm engine starts");
         editor.apply(rust_file());
         for c in ['i', 'x', 'y'] {
             editor.apply(Input::Key(Key::new(KeyCode::Char(c))));
@@ -639,8 +666,7 @@ mod tests {
 
     #[test]
     fn a_grammar_that_fails_to_load_leaves_the_text_plain() {
-        let mut editor =
-            Editor::new(Area::new(100, 3), &Config::default()).expect("the wasm engine starts");
+        let mut editor = Editor::new(Area::new(100, 3), &still()).expect("the wasm engine starts");
         let opened = send(&mut editor, rust_file());
         send(
             &mut editor,
@@ -758,7 +784,7 @@ mod tests {
     /// An editor that shows the Markdown text `text` with the grammars of Markdown loaded, and
     /// what it asked for since.
     fn markdown_with(text: &str) -> (Editor, Vec<Output>) {
-        let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(40, 8), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         editor.apply(Input::File {
             path: file_path("a.md"),
@@ -803,7 +829,7 @@ mod tests {
 
     #[test]
     fn a_language_that_is_loaded_already_is_not_asked_for() {
-        let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(40, 8), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         editor.apply(Input::File {
             path: file_path("a.md"),
@@ -839,6 +865,59 @@ mod tests {
         assert_eq!(row_of(&mut editor, 1)[0], Content::Text(Highlight::Raw));
     }
 
+    /// How many cells of the screen are colored as a keyword.
+    fn keywords(editor: &mut Editor) -> usize {
+        let frame = editor.frame();
+        let is_keyword = |cell| probe::content(cell) == Content::Text(Highlight::Keyword);
+        frame.iter().filter(|(_, cell)| is_keyword(cell)).count()
+    }
+
+    #[test]
+    fn the_docs_of_a_server_are_highlighted_as_markdown_and_their_fenced_code_as_its_language() {
+        let mut editor = Editor::new(Area::new(60, 12), &still()).unwrap();
+        exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
+        editor.apply(Input::File {
+            path: file_path("a.txt"),
+            name: Path::new("/").join("a.txt").into(),
+            bytes: b"one two".as_slice().into(),
+            line: None,
+        });
+        editor.apply(Input::Action(
+            Action::parse(Scope::Scratch, "hover").unwrap(),
+        ));
+        let id = editor
+            .drain_outputs()
+            .find_map(|output| match output {
+                Output::Hover { id, .. } => Some(id),
+                _ => None,
+            })
+            .expect("it asks");
+        let text = "```rust\nfn a() {}\n```".into();
+        editor.apply(Input::Hover {
+            id,
+            answer: HoverAnswer::Docs {
+                text,
+                is_markdown: true,
+            },
+        });
+        assert_eq!(
+            keywords(&mut editor),
+            0,
+            "plain until the grammars are there"
+        );
+
+        editor.apply(markdown_language());
+        let outputs: Vec<_> = editor.drain_outputs().collect();
+        assert_eq!(grammars_asked(&outputs), ["rust"], "what the fence names");
+        editor.apply(rust_grammar_answer());
+
+        assert_eq!(
+            keywords(&mut editor),
+            2,
+            "the `fn` of the code in the fence"
+        );
+    }
+
     #[test]
     fn a_broken_fenced_grammar_is_not_asked_for_again() {
         let (mut editor, outputs) = markdown_with("```rust\nfn a() {}\n```\n");
@@ -864,7 +943,7 @@ mod tests {
 
     #[test]
     fn a_language_that_failed_to_load_is_not_asked_for_again_in_a_fence() {
-        let mut editor = Editor::new(Area::new(40, 8), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(40, 8), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         editor.apply(Input::File {
             path: file_path("a.md"),
@@ -927,7 +1006,7 @@ mod tests {
     /// What the cells of row `row` of the text of `a.md` are, from the first column of the text,
     /// once the grammars are loaded.
     fn markdown_row(text: &str, row: u16) -> Vec<Content> {
-        let mut editor = Editor::new(Area::new(40, 6), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(40, 6), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         send(
             &mut editor,
@@ -1022,8 +1101,7 @@ mod tests {
 
     #[test]
     fn a_second_file_of_a_loaded_language_is_highlighted_without_asking_again() {
-        let mut editor =
-            Editor::new(Area::new(20, 3), &Config::default()).expect("the wasm engine starts");
+        let mut editor = Editor::new(Area::new(20, 3), &still()).expect("the wasm engine starts");
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         exchange(&mut editor, rust_file());
         exchange(&mut editor, rust_language());
@@ -1115,6 +1193,53 @@ mod tests {
     }
 
     #[test]
+    fn a_window_rises_from_under_the_screen_and_the_keys_go_to_it_at_once() {
+        let mut editor = editor_with(&Config::default(), "abc", 100, 20);
+
+        let outputs = exchange(&mut editor, key_input(':'));
+        let wake = outputs.iter().find_map(|output| match output {
+            Output::Wake(at) => Some(*at),
+            _ => None,
+        });
+        assert!(wake.is_some(), "it asks for the time of the next step");
+        assert_eq!(
+            typed_command(&last_frame(outputs)),
+            None,
+            "it is under the screen"
+        );
+
+        let frame = press(&mut editor, "w");
+        assert_eq!(typed_command(&frame), None, "no time has passed");
+        assert_eq!(row_text(&frame, 0), "abc", "and the key is not the text's");
+
+        let frame = frame_at(&mut editor, Duration::from_secs(10));
+        assert_eq!(
+            typed_command(&frame).as_deref(),
+            Some("w"),
+            "it has risen, and the key was the window's"
+        );
+    }
+
+    #[test]
+    fn a_window_that_closes_is_seen_going_down_though_the_keys_are_the_editors_at_once() {
+        let mut editor = editor_with(&Config::default(), "abc", 100, 20);
+        press(&mut editor, ":w");
+        let frame = frame_at(&mut editor, Duration::from_secs(10));
+        assert_eq!(typed_command(&frame).as_deref(), Some("w"));
+
+        let frame = press(&mut editor, "\u{1b}\u{1b}");
+        assert_eq!(
+            typed_command(&frame).as_deref(),
+            Some("w"),
+            "it is still there as it leaves"
+        );
+        assert_eq!(editor.mode(), Mode::Normal, "but the keys are the editor's");
+
+        let frame = frame_at(&mut editor, Duration::from_secs(20));
+        assert_eq!(typed_command(&frame), None, "it is gone");
+    }
+
+    #[test]
     fn a_command_runs_the_action_it_names_after_closing_the_command_line() {
         let mut editor = editor("abc", 100, 20);
         press(&mut editor, "l");
@@ -1190,14 +1315,14 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_of_the_selection_keeps_its_color_under_the_terminals_cursor() {
+    fn a_selection_keeps_its_color_up_to_and_under_the_terminals_cursor() {
         let mut editor = with_terminal_cursor();
 
         let frame = press(&mut editor, "vll");
 
         assert_eq!(selected_at(&frame, 0), Some(Mode::Select));
         assert_eq!(selected_at(&frame, 1), Some(Mode::Select));
-        assert_eq!(selected_at(&frame, 2), None, "the head");
+        assert_eq!(selected_at(&frame, 2), Some(Mode::Select), "the head");
     }
 
     #[test]
@@ -1241,7 +1366,7 @@ mod tests {
             ("double", "╔"),
             ("thick", "┏"),
         ] {
-            let config = Config::parse(&format!("border = \"{name}\"")).unwrap();
+            let config = Config::parse(&format!("border = \"{name}\"\n{NO_SLIDE}")).unwrap();
             let mut editor = Editor::new(Area::new(40, 10), &config).unwrap();
             exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
@@ -1337,7 +1462,7 @@ mod tests {
 
     #[test]
     fn a_save_that_has_nowhere_to_go_is_told_and_the_editor_goes_on() {
-        let mut editor = Editor::new(Area::new(80, 4), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(80, 4), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
         press(&mut editor, ":w\n");
@@ -1364,7 +1489,7 @@ mod tests {
 
     #[test]
     fn what_the_frontend_failed_at_is_said_with_its_reason() {
-        let mut editor = Editor::new(Area::new(80, 4), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(80, 4), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let failures = [
             (
@@ -1394,7 +1519,7 @@ mod tests {
 
     #[test]
     fn a_grammar_that_never_comes_may_be_asked_for_again() {
-        let mut editor = Editor::new(Area::new(40, 4), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(40, 4), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let asks = |outputs: Vec<Output>| {
             outputs
@@ -1586,7 +1711,12 @@ mod search {
     /// A search of `kind` on a screen with room for a preview, with `found` as its results, and
     /// the number the preview of the first result was asked for with.
     fn with_results(kind: SearchKind, found: &str) -> (Editor, u64) {
-        let mut editor = editor("abc", 160, 30);
+        with_results_in(&still(), kind, found)
+    }
+
+    /// As `with_results`, with `config`.
+    fn with_results_in(config: &Config, kind: SearchKind, found: &str) -> (Editor, u64) {
+        let mut editor = editor_with(config, "abc", 160, 30);
         let open = Action::Editor(EditorAction::OpenSearch(kind));
         exchange(&mut editor, Input::Action(open));
         let outputs = exchange(
@@ -1634,27 +1764,144 @@ mod search {
     }
 
     #[test]
-    fn a_preview_slides_in_beside_the_search() {
-        let (mut editor, id) = with_results(SearchKind::Files, "one.txt");
+    fn the_preview_is_beside_the_search_before_there_is_a_file_and_the_search_stays_put() {
+        let mut editor = editor("abc", 160, 30);
+        keys(&mut editor, " f");
+        let empty = frame_at(&mut editor, Duration::from_secs(2));
+        let outputs = answer(&mut editor, 1, "");
+        let id = previews(&outputs).pop().unwrap().0;
+        let found = frame_at(&mut editor, Duration::from_secs(3));
 
-        let at_once = last_frame(read_as(&mut editor, id, "one.txt", "inside the file"));
-        assert!(!text(&at_once).contains("inside the file"), "not at once");
+        let read = last_frame(read_as(&mut editor, id, "one.txt", "inside the file"));
 
-        let shown = frame_at(&mut editor, Duration::from_secs(2));
-
-        assert!(text(&shown).contains("inside the file"));
+        let first_corner = |frame: &Frame| {
+            frame
+                .row(2)
+                .iter()
+                .position(|cell| cell.grapheme.as_str_sanitize() == "╭")
+        };
+        let corners = |frame: &Frame| {
+            (0..30)
+                .flat_map(|row| frame.row(row).iter())
+                .filter(|cell| cell.grapheme.as_str_sanitize() == "╭")
+                .count()
+        };
+        assert_eq!(
+            corners(&empty),
+            2,
+            "the box of the search and the box of the preview"
+        );
+        assert_eq!(
+            first_corner(&found),
+            first_corner(&empty),
+            "the search is where it was"
+        );
+        assert_eq!(first_corner(&read), first_corner(&empty));
+        assert!(
+            text(&read).contains("inside the file"),
+            "at once, with nothing to slide"
+        );
     }
 
     #[test]
-    fn a_preview_slides_out_when_nothing_is_found() {
+    fn a_file_that_takes_long_to_read_is_covered_with_a_spinner_until_it_comes() {
+        // Not settled, which would be a second of waiting
+        let mut editor = editor_with(&covering_after(50), "abc", 160, 30);
+        let open = Action::Editor(EditorAction::OpenSearch(SearchKind::Files));
+        exchange(&mut editor, Input::Action(open));
+        let found = Input::SearchResults {
+            id: 1,
+            text: "one.txt".into(),
+        };
+        let outputs = exchange(&mut editor, found);
+        let id = previews(&outputs).pop().expect("a preview is asked for").0;
+        let ms = Duration::from_millis;
+
+        let early = frame_at(&mut editor, ms(30));
+        assert!(
+            !text(&early).contains("Loading"),
+            "not yet, so a quick file flashes nothing"
+        );
+
+        let late = frame_at(&mut editor, ms(100));
+        assert!(text(&late).contains("Loading"), "after the delay");
+
+        let read = last_frame(read_as(&mut editor, id, "one.txt", "inside the file"));
+        assert!(
+            !text(&read).contains("Loading"),
+            "the file takes its place at once"
+        );
+        assert!(text(&read).contains("inside the file"));
+    }
+
+    #[test]
+    fn with_no_delay_the_cover_is_up_as_soon_as_the_file_is_asked_for() {
+        let mut editor = editor_with(&covering_after(0), "abc", 160, 30);
+        let open = Action::Editor(EditorAction::OpenSearch(SearchKind::Files));
+        exchange(&mut editor, Input::Action(open));
+        let found = Input::SearchResults {
+            id: 1,
+            text: "one.txt".into(),
+        };
+
+        let asked = last_frame(exchange(&mut editor, found));
+
+        assert!(text(&asked).contains("Loading"), "with no time passed");
+    }
+
+    #[test]
+    fn a_file_that_comes_before_the_delay_flashes_no_cover() {
+        let mut editor = editor_with(&covering_after(50), "abc", 160, 30);
+        let open = Action::Editor(EditorAction::OpenSearch(SearchKind::Files));
+        exchange(&mut editor, Input::Action(open));
+        let found = Input::SearchResults {
+            id: 1,
+            text: "one.txt".into(),
+        };
+        let id = previews(&exchange(&mut editor, found)).pop().unwrap().0;
+        read_as(&mut editor, id, "one.txt", "inside the file");
+
+        for at in (0..600).step_by(50) {
+            let frame = frame_at(&mut editor, Duration::from_millis(at));
+            assert!(!text(&frame).contains("Loading"), "at {at} ms");
+        }
+    }
+
+    #[test]
+    fn the_file_before_stays_in_sight_until_the_cover_is_due() {
+        let (mut editor, first) =
+            with_results_in(&covering_after(50), SearchKind::Files, "one.txt\ntwo.txt");
+        read_as(&mut editor, first, "one.txt", "the first file");
+        let ms = Duration::from_millis;
+        let start = ms(1000);
+        frame_at(&mut editor, start);
+        let outputs = keys(&mut editor, "\u{1b}j");
+        let second = previews(&outputs).pop().unwrap().0;
+
+        let soon = text(&frame_at(&mut editor, start + ms(30)));
+        assert!(soon.contains("the first file") && !soon.contains("Loading"));
+
+        let covered = text(&frame_at(&mut editor, start + ms(100)));
+        assert!(covered.contains("Loading") && !covered.contains("the first file"));
+
+        let read = text(&last_frame(read_as(
+            &mut editor,
+            second,
+            "two.txt",
+            "the second file",
+        )));
+        assert!(read.contains("the second file") && !read.contains("Loading"));
+    }
+
+    #[test]
+    fn the_preview_is_empty_again_when_nothing_is_found() {
         let (mut editor, id) = with_results(SearchKind::Files, "one.txt");
         read_as(&mut editor, id, "one.txt", "inside the file");
         frame_at(&mut editor, Duration::from_secs(2));
         let outputs = keys(&mut editor, "z");
         let (search, query) = asked(&outputs).pop().unwrap();
 
-        let at_once = last_frame(answer(&mut editor, search, &query));
-        assert!(text(&at_once).contains("inside the file"), "still there");
+        answer(&mut editor, search, &query);
 
         let gone = frame_at(&mut editor, Duration::from_secs(3));
         assert!(!text(&gone).contains("inside the file"));
@@ -1993,7 +2240,7 @@ mod search {
         exchange(&mut editor, language);
         frame_at(&mut editor, Duration::from_secs(2));
 
-        let reload = Input::Config(Config::default().into());
+        let reload = Input::Config(still().into());
         let shown = text(&last_frame(exchange(&mut editor, reload)));
 
         assert!(
@@ -2383,7 +2630,6 @@ mod documents {
     use std::path::Path;
 
     use wend_core::{
-        config::Config,
         editor::Editor,
         frame::Area,
         input::{
@@ -2394,7 +2640,7 @@ mod documents {
         output::Output,
     };
 
-    use super::{editor, exchange, file_path};
+    use super::{editor, exchange, file_path, still};
 
     /// What the frontend was told of documents: the path, the version and the text.
     fn told(outputs: &[Output]) -> Vec<(String, u64, String)> {
@@ -2504,7 +2750,7 @@ mod documents {
 
     #[test]
     fn a_buffer_with_no_path_is_never_told() {
-        let mut editor = Editor::new(Area::new(20, 4), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(20, 4), &still()).unwrap();
         exchange(&mut editor, key('i'));
 
         let outputs = exchange(&mut editor, key('x'));
@@ -2603,7 +2849,7 @@ mod trust {
 
     #[test]
     fn the_folder_is_trusted_only_by_picking_yes() {
-        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(80, 24), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let mut answer = |keys: &str| {
             let start = Input::Start {
@@ -2669,7 +2915,7 @@ mod growable {
 
     #[test]
     fn the_search_grows_and_shrinks_with_what_is_found_and_keeps_its_top() {
-        let mut editor = Editor::new(Area::new(80, 40), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(80, 40), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let empty = last_frame(exchange(
             &mut editor,
@@ -2699,7 +2945,7 @@ mod growable {
 
     #[test]
     fn the_command_line_grows_as_its_text_wraps() {
-        let mut editor = Editor::new(Area::new(20, 20), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(20, 20), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
 
         let short = float(&press(&mut editor, ":abc"));
@@ -2712,7 +2958,7 @@ mod growable {
 
     #[test]
     fn a_long_folder_is_shown_whole_in_the_question_about_it() {
-        let mut editor = Editor::new(Area::new(40, 20), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(40, 20), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let folder = format!("/{}/the-end", "a".repeat(60));
         let start = Input::Start {
@@ -2742,7 +2988,7 @@ mod frames {
 
     #[test]
     fn what_changes_nothing_on_screen_draws_no_frame() {
-        let mut editor = Editor::new(Area::new(20, 5), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(20, 5), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let first = exchange(&mut editor, Input::Resize(Area::new(20, 5)));
         assert!(drawn(&first), "the first frame");
@@ -2911,7 +3157,7 @@ mod servers {
     }
 
     fn started() -> Editor {
-        let mut editor = Editor::new(Area::new(100, 12), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(100, 12), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         let file = Input::File {
             path: file_path("p/a.rs"),

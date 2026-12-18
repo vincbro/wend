@@ -10,7 +10,7 @@ use wend_term::style::Style;
 
 use crate::{
     diagnostics::Severity,
-    frame::{Content, Look},
+    frame::{Content, Look, Selected},
     input::Mode,
     syntax::Highlight,
 };
@@ -65,6 +65,8 @@ pub struct Theme {
     pub hover_warning: Style,
     pub hover_information: Style,
     pub hover_hint: Style,
+    /// What the search's query matches, apart from what of it is selected.
+    pub search_match: Style,
     pub selection: Style,
     /// What select mode changes in the selection, over `selection`.
     #[serde(default)]
@@ -156,6 +158,7 @@ impl Theme {
         hover_warning: Style::NONE,
         hover_information: Style::NONE,
         hover_hint: Style::NONE,
+        search_match: Style::NONE,
         selection: Style::NONE,
         selection_select: Style::NONE,
         selection_insert: Style::NONE,
@@ -184,7 +187,8 @@ impl Theme {
     };
 
     /// Turns what a cell is into how it is drawn: the content over the plain text, then what
-    /// is wrong with it, then the current line, then the selection, then the cursor.
+    /// is wrong with it, then the current line, then the selection or a match of the search,
+    /// then the cursor.
     #[must_use]
     pub fn resolve(&self, look: Look) -> Style {
         let mut style = self.plain.over(self.content(look.content));
@@ -194,9 +198,13 @@ impl Theme {
         if look.line {
             style = style.over(self.current_line);
         }
-        if let Some(mode) = look.selected {
-            let [select, insert] = [self.selection_select, self.selection_insert];
-            style = style.over(in_mode(self.selection, mode, select, insert));
+        match look.selected {
+            Some(Selected::In(mode)) => {
+                let [select, insert] = [self.selection_select, self.selection_insert];
+                style = style.over(in_mode(self.selection, mode, select, insert));
+            }
+            Some(Selected::Match) => style = style.over(self.search_match),
+            None => {}
         }
         if let Some(mode) = look.cursor
             && self.cursor_drawn_by == CursorDrawnBy::Wend
@@ -368,7 +376,7 @@ mod tests {
         );
 
         let selected = theme.resolve(Look {
-            selected: Some(Mode::Normal),
+            selected: Some(Selected::In(Mode::Normal)),
             ..on_line
         });
         assert_eq!(
@@ -381,7 +389,7 @@ mod tests {
     #[test]
     fn a_selected_keyword_keeps_its_color_and_gets_the_selection_background() {
         let style = theme().resolve(Look {
-            selected: Some(Mode::Normal),
+            selected: Some(Selected::In(Mode::Normal)),
             ..keyword()
         });
 
@@ -393,7 +401,7 @@ mod tests {
     #[test]
     fn the_cursor_layers_over_the_selection() {
         let style = theme().resolve(Look {
-            selected: Some(Mode::Normal),
+            selected: Some(Selected::In(Mode::Normal)),
             cursor: Some(Mode::Normal),
             ..keyword()
         });
@@ -430,7 +438,7 @@ mod tests {
         let selection = |mode| {
             theme
                 .resolve(Look {
-                    selected: Some(mode),
+                    selected: Some(Selected::In(mode)),
                     ..Look::default()
                 })
                 .background

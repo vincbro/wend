@@ -14,4 +14,3 @@ pub use place::{Align, Edge, Fit, Layout};
 mod size;
 pub(crate) mod text;
 pub use size::Size;
-pub(crate) mod units;

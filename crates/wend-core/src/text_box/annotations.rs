@@ -443,10 +443,7 @@ impl TextBox {
             let col = cols.saturating_sub(1) + gap;
             text::write(&mut wide, room, number::exact(row), col, &note.text, style);
         }
-        let most = Area::new(
-            self.config.diagnostics.hover_max_width,
-            self.config.diagnostics.hover_max_height,
-        );
+        let most = Area::new(self.config.hover.max_width, self.config.hover.max_height);
         if let (true, Some(cursor), Some(hover)) =
             (is_hovering, cursor, self.annotations.hover.as_deref_mut())
         {

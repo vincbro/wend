@@ -4,15 +4,11 @@ use az::SaturatingAs;
 use wend_ui::{Animator, Easing, Fixed, Id};
 
 use super::{Notice, SHOWN, size};
-use crate::config::Motion;
+use crate::config::{Animation, Motion};
 
 /// The boxes there are to draw with. One that slides out is still on the screen, so there have to
 /// be more of them than have a place.
 const SLOTS: usize = SHOWN * 2;
-
-const SLIDE_IN: Duration = Duration::from_millis(220);
-const SLIDE_OUT: Duration = Duration::from_millis(180);
-const MOVE: Duration = Duration::from_millis(180);
 
 /// What every animated value of the boxes belongs to. They are drawn together.
 const OWNER: Id = Id::new(u32::MAX);
@@ -80,12 +76,13 @@ pub(super) struct Slots {
     animator: Animator,
     boxes: [Slot; SLOTS],
     motion: Motion,
+    animation: Animation,
     /// The columns there are to draw in, which decide how a notice wraps and so how tall it is.
     cols: u16,
 }
 
 impl Slots {
-    pub(super) fn new(motion: Motion) -> Self {
+    pub(super) fn new(motion: Motion, animation: Animation) -> Self {
         let mut animator = Animator::new();
         for index in 0..SLOTS {
             animator.own(slide(index), OWNER);
@@ -95,12 +92,26 @@ impl Slots {
             animator,
             boxes: [const { Slot::Free }; SLOTS],
             motion,
+            animation,
             cols: 0,
         }
     }
 
-    pub(super) fn set_motion(&mut self, motion: Motion) {
+    pub(super) fn set_motion(&mut self, motion: Motion, animation: Animation) {
         self.motion = motion;
+        self.animation = animation;
+    }
+
+    fn slide_in(&self) -> Duration {
+        self.animation.message_in.duration()
+    }
+
+    fn slide_out(&self) -> Duration {
+        self.animation.message_out.duration()
+    }
+
+    fn shift(&self) -> Duration {
+        self.animation.message_move.duration()
     }
 
     /// Takes the motions to `now`.
@@ -146,7 +157,7 @@ impl Slots {
             has_exits |= self.end_or_begin_exit(index, wanted, at);
         }
         let move_after = if has_exits {
-            self.turn(SLIDE_OUT)
+            self.turn(self.slide_out())
         } else {
             Duration::ZERO
         };
@@ -164,7 +175,7 @@ impl Slots {
         }
 
         let enter_after = if has_moves {
-            move_after + self.turn(MOVE)
+            move_after + self.turn(self.shift())
         } else {
             move_after
         };
@@ -259,14 +270,19 @@ impl Slots {
         match &self.boxes[index] {
             Slot::Leaving { until, .. } if *until <= at => self.boxes[index] = Slot::Free,
             Slot::Shown { notice, row } if !is_among(wanted, notice.serial) => {
+                // Nothing slides when it takes no time, so there is nothing to wait for
+                if self.slide_out().is_zero() {
+                    self.boxes[index] = Slot::Free;
+                    return false;
+                }
                 let (notice, row) = (notice.clone(), *row);
                 let off = self.off(&notice);
                 self.animator
-                    .animate(at, slide(index), off, SLIDE_OUT, Easing::EaseIn);
+                    .animate(at, slide(index), off, self.slide_out(), Easing::EaseIn);
                 self.boxes[index] = Slot::Leaving {
                     notice,
                     row,
-                    until: at.saturating_add(SLIDE_OUT),
+                    until: at.saturating_add(self.slide_out()),
                 };
                 return true;
             }
@@ -282,8 +298,9 @@ impl Slots {
             Slot::Free => return false,
             Slot::Shown { notice, row } => (notice.clone(), *row),
             Slot::Leaving { notice, row, .. } => {
+                let length = self.slide_in();
                 self.animator
-                    .animate(at, slide(index), Fixed::ZERO, SLIDE_IN, Easing::EaseOut);
+                    .animate(at, slide(index), Fixed::ZERO, length, Easing::EaseOut);
                 (notice.clone(), *row)
             }
         };
@@ -292,8 +309,9 @@ impl Slots {
             return false;
         }
         let to = Fixed::from_units(row);
+        let length = self.shift();
         self.animator
-            .animate_after(at, after, top(index), to, MOVE, Easing::EaseInOut);
+            .animate_after(at, after, top(index), to, length, Easing::EaseInOut);
         true
     }
 
@@ -313,12 +331,13 @@ impl Slots {
         let (index, _) = spare.expect("there are more slots than boxes that have a place");
         self.animator.set(top(index), Fixed::from_units(row));
         self.animator.set(slide(index), self.off(&notice));
+        let length = self.slide_in();
         self.animator.animate_after(
             at,
             after,
             slide(index),
             Fixed::ZERO,
-            SLIDE_IN,
+            length,
             Easing::EaseOut,
         );
         self.boxes[index] = Slot::Shown { notice, row };

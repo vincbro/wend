@@ -1,6 +1,8 @@
 //! The file shown beside the search: asking the frontend for it, and highlighting what comes.
 
-use super::{Editor, PreviewFile, Result};
+use std::path::Path;
+
+use super::{Editor, PreviewFile, Result, workspace::Dressed};
 use crate::{buffer::Buffer, output::Output};
 
 impl Editor {
@@ -39,10 +41,22 @@ impl Editor {
         let language = self.config.languages.detect(name).cloned();
         let path = self.places.expand(name);
         let tab_width = self.config.text.tab_width;
-        if let Some(tag) = self.workspace.dress(text_box, language, tab_width)? {
+        let dressed =
+            self.workspace
+                .dress(text_box, language, tab_width, &self.config.languages)?;
+        self.ask_about(dressed, path);
+        Ok(())
+    }
+
+    /// Asks the frontend about what a text box was dressed without: the language of a file at
+    /// `path`, and the grammars of the languages in its text.
+    pub(super) fn ask_about(&mut self, dressed: Dressed, path: Box<Path>) {
+        if let Some(tag) = dressed.language {
             self.outputs.push(Output::Language { tag, path });
         }
-        Ok(())
+        let grammars = dressed.grammars.into_iter();
+        self.outputs
+            .extend(grammars.map(|tag| Output::Grammar { tag }));
     }
 }
 

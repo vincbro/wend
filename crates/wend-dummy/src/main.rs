@@ -17,7 +17,6 @@ mod paint;
 mod palette;
 mod scene;
 mod scenes;
-mod units;
 
 fn main() -> io::Result<()> {
     let mut scenes = scene::all();

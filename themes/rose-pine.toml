@@ -6,9 +6,9 @@
 #
 # A cell is drawn from layers, from the bottom: `plain`, then what the text is (a keyword, a
 # string, a line number, ...), then what is wrong with it (the `diagnostic_` rules), then
-# `current_line`, then `selection`, then `cursor`. A layer changes only what it sets. A color it
-# leaves out shows through from the layer below, and modifiers add up. So `selection` can set
-# just a background and keep every text color.
+# `current_line`, then `selection` or `search_match`, then `cursor`. A layer changes only what it
+# sets. A color it leaves out shows through from the layer below, and modifiers add up. So
+# `selection` can set just a background and keep every text color.
 #
 # `cursor` and `selection` also change with the mode of the text they are in. `cursor_select`,
 # `cursor_insert`, `selection_select` and `selection_insert` go over the rule above them, so a mode
@@ -107,6 +107,11 @@ foreground = "#9ccfd8"
 # the same as `plain` turns it off. Example: background = "#2a2a2f".
 [current_line]
 background = "#272531"
+
+# What the search finds, where `n` and `p` will go. The match that is selected is drawn as the
+# selection. Example: background = "#3e3e43", or modifiers = ["underline"].
+[search_match]
+background = "#203142"
 
 # The selected text. Leave the foreground out and the text keeps its colors.
 # Example: background = "#3e3e43".

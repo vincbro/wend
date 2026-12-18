@@ -224,6 +224,11 @@ impl TextBox {
         }
     }
 
+    /// Whether a combo is waiting for its next key.
+    pub(crate) fn is_combo_pending(&self) -> bool {
+        self.keymap.is_pending(self.mode)
+    }
+
     /// Inserts the character `key` types, nothing for a key that types none.
     fn insert_typed(&mut self, key: Key) {
         if let Some(character) = key.character() {
@@ -666,6 +671,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         frame::{Area, Content, Frame},
+        input::key::KeyCode,
         layout::{Canvas, Element},
         probe,
         syntax::{self, LanguageTag},
@@ -799,6 +805,94 @@ pub(crate) mod tests {
             (probe::selected(cell), probe::cursor(cell)),
             (Some(Mode::Insert), Some(Mode::Insert)),
             "a theme colors both by the mode the text box is in"
+        );
+    }
+
+    /// Which columns of the first row are drawn as a match, an `x` for each that is.
+    fn matches_drawn(text_box: &mut TextBox) -> String {
+        let frame = rendered(text_box);
+        let row = frame.row(0).iter();
+        let drawn: String = row
+            .map(|cell| if probe::is_match(cell) { 'x' } else { '.' })
+            .collect();
+        drawn.trim_end_matches('.').to_owned()
+    }
+
+    #[track_caller]
+    fn check_matches(text: &str, query: &str, expected: &str) {
+        let mut text_box = text_box(text, 20, 8);
+        text_box.set_query(query);
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            expected,
+            "{query:?} in {text:?}"
+        );
+    }
+
+    #[test]
+    fn every_match_of_the_query_is_drawn_as_one() {
+        check_matches("- ab ab AB", "ab", "..xx.xx.xx");
+        check_matches("- ab ab AB", "AB", "........xx");
+        check_matches("- aaa", "aa", "..xxx");
+        check_matches("- 字a 字", "字", "..xx..xx");
+        check_matches("- ab", "x", "");
+        check_matches("- ab", "", "");
+    }
+
+    #[test]
+    fn a_match_that_starts_above_the_first_visible_row_is_drawn() {
+        let mut text_box = text_box("aaabcd\nx\ny", 4, 2);
+        text_box.set_query("abcd");
+        text_box.rebuild_at(ScrollOffset { line: 0, row: 1 });
+        text_box.set_selection(Selection::point(5), ColumnPolicy::Sync);
+
+        let frame = rendered(&mut text_box);
+
+        assert!(
+            frame.iter().any(|(_, cell)| probe::is_match(cell)),
+            "the part of it that is on screen"
+        );
+    }
+
+    #[test]
+    fn the_selection_goes_over_a_match() {
+        let mut text_box = text_box("ab ab", 20, 2);
+        text_box.set_query("ab");
+        text_box.set_selection(Selection::new(0, 1), ColumnPolicy::Sync);
+
+        assert_eq!(matches_drawn(&mut text_box), "...xx");
+    }
+
+    #[test]
+    fn matches_follow_the_prompt_as_it_is_typed_and_stay_after_it_is_confirmed() {
+        let mut text_box = text_box("- ab ab\n\n\n\n\n", 20, 8);
+        text_box.set_searchable(true);
+        text_box.perform(TextBoxAction::Find);
+        let mut requests = vec![];
+        for c in "ab".chars() {
+            text_box.key_press(Key::new(KeyCode::Char(c)), &mut requests);
+        }
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            ".....xx",
+            "the first is selected"
+        );
+
+        text_box.key_press(Key::new(KeyCode::Enter), &mut requests);
+        text_box.set_selection(Selection::point(0), ColumnPolicy::Sync);
+        assert_eq!(matches_drawn(&mut text_box), "..xx.xx");
+
+        text_box.perform(TextBoxAction::Find);
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            "",
+            "a new prompt has no query yet"
+        );
+        text_box.key_press(Key::new(KeyCode::Enter), &mut requests);
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            "",
+            "confirming nothing clears it"
         );
     }
 

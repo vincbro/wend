@@ -8,7 +8,12 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use wend_core::{FilePath, Rope, config::Config, input::Input, server::ServerState};
+use wend_core::{
+    FilePath, Rope,
+    config::Config,
+    input::{HoverAnswer, Input},
+    server::ServerState,
+};
 
 use crate::{
     files::testing,
@@ -65,6 +70,27 @@ impl Client {
         };
         let lsp = self.lsp.as_ref().expect("the client isn't stopped");
         lsp.document(self.path(), document);
+    }
+
+    /// Asks about byte `at` of the file, which holds `version`, as the request `id`.
+    pub(super) fn hover(&self, id: u64, version: u64, at: usize) {
+        let lsp = self.lsp.as_ref().expect("the client isn't stopped");
+        lsp.hover(id, self.path(), version, at);
+    }
+
+    /// Takes the trust in the folder of the file away, as the user does with `:trust`.
+    pub(super) fn distrust(&self) {
+        let lsp = self.lsp.as_ref().expect("the client isn't stopped");
+        lsp.trust(self.folder.as_path().into(), false);
+    }
+
+    /// Waits for the answer to hover request `id`.
+    #[track_caller]
+    pub(super) fn hovered(&mut self, id: u64) -> HoverAnswer {
+        self.told("an answer to a hover", |input| match input {
+            Input::Hover { id: of, answer } if *of == id => Some(answer.clone()),
+            _ => None,
+        })
     }
 
     /// Ends the client, waits until the server has exited, and gives everything the server was

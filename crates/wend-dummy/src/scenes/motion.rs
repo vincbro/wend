@@ -10,10 +10,11 @@ use az::SaturatingAs;
 use wend_term::{
     event::{Key, KeyCode},
     frame::Rect as Cells,
+    units,
 };
 use wend_ui::{Animator, Easing, Fixed, Id, Rect, snap};
 
-use crate::{paint::Painter, palette, scene::Scene, units::CELL};
+use crate::{paint::Painter, palette, scene::Scene};
 
 /// The values move from 0 to this, and a position is that share of the room there is.
 const WHOLE: i32 = 100;
@@ -71,7 +72,7 @@ impl Motion {
     }
 
     fn start(&mut self, now: Duration) {
-        self.animator.step(now, CELL);
+        self.animator.step(now, units::CELL);
         self.forward = true;
         self.steps = 0;
         for id in Self::ids() {
@@ -151,7 +152,7 @@ impl Scene for Motion {
                 Fixed::from_units(BOX),
                 Fixed::ONE,
             );
-            let cells = snap(at, CELL);
+            let cells = snap(at, units::CELL);
             let col = left.saturating_add(u16::try_from(cells.left).unwrap_or(0));
             let blank = " ".repeat(usize::try_from(cells.width).unwrap_or(0));
             painter.text(col, row, &blank, palette::CHOSEN);
@@ -193,7 +194,7 @@ impl Motion {
                 first,
                 snap(
                     Rect::new(position(first, room), Fixed::ZERO, Fixed::ONE, Fixed::ONE),
-                    CELL,
+                    units::CELL,
                 )
                 .left
             ),

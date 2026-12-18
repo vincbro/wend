@@ -6,7 +6,7 @@ use wend_ui::Handled;
 
 use super::{Overlay, Result};
 use crate::{
-    config::{Config, Messages},
+    config::{Animation, Config, Messages},
     frame::{Area, Content, Look, Rect},
     input::{action::Action, key::Key},
     layout::{self, Canvas, Element, Layout, text},
@@ -98,10 +98,10 @@ pub(crate) struct Notifications {
 }
 
 impl Notifications {
-    pub(crate) fn new(config: Messages) -> Self {
+    pub(crate) fn new(config: Messages, animation: Animation) -> Self {
         Self {
             history: VecDeque::new(),
-            slots: Slots::new(config.motion),
+            slots: Slots::new(config.motion, animation),
             told: 0,
             config,
             now: Duration::ZERO,
@@ -110,9 +110,9 @@ impl Notifications {
     }
 
     /// Follows `config` from now on. The messages there are keep the time they were given.
-    fn set_messages_config(&mut self, config: Messages) {
+    fn set_messages_config(&mut self, config: Messages, animation: Animation) {
         self.config = config;
-        self.slots.set_motion(config.motion);
+        self.slots.set_motion(config.motion, animation);
         if self.drop_oldest(self.config.history.get()) {
             self.settle();
         }
@@ -261,7 +261,7 @@ impl Overlay for Notifications {
     }
 
     fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.set_messages_config(config.messages);
+        self.set_messages_config(config.messages, config.animation);
         Ok(())
     }
 
@@ -346,7 +346,7 @@ mod tests {
 
     /// Notifications on a screen of 10 columns.
     fn fitted(config: Messages) -> Notifications {
-        let mut notifications = Notifications::new(config);
+        let mut notifications = Notifications::new(config, Config::default().animation);
         notifications.fit(10);
         notifications
     }
@@ -491,7 +491,7 @@ mod tests {
 
     #[test]
     fn the_history_keeps_the_newest_the_config_says() {
-        let mut notifications = Notifications::new(config(2));
+        let mut notifications = Notifications::new(config(2), Config::default().animation);
         for message in ["a", "b", "c"] {
             notifications.push(MessageKind::Info, message);
         }

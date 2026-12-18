@@ -3,11 +3,13 @@
 use std::time::Duration;
 
 use az::SaturatingAs;
+use wend_term::units;
 use wend_ui::{Align, Animator, Easing, Fixed, Id, Insets, Layout, Size, Source, Spec};
 
 use crate::{
+    config::Animation,
     frame::{Area, Rect},
-    layout::{Element, units},
+    layout::Element,
     text_box::{TextBox, search_box::SearchBox},
 };
 
@@ -19,13 +21,6 @@ const RESULTS: Id = Id::new(4);
 /// The rows under the query, which are the line and the results. It is what moves.
 const BODY: Id = Id::new(10);
 const OWNER: Id = Id::new(11);
-const RESIZE: Duration = Duration::from_millis(140);
-
-/// How far left of the middle the search is, and how far right of its place the preview is, in
-/// columns. They are what moves as a preview comes and goes.
-const SHIFT: Id = Id::new(12);
-const SLIDE: Id = Id::new(13);
-const BESIDE: Duration = Duration::from_millis(200);
 
 /// The percent of the screen the search is wide, on one with and without room for a preview.
 const WIDTH: u32 = 60;
@@ -62,8 +57,7 @@ pub(super) struct Parts {
     /// Where the results are once nothing moves. They are laid out here from the start, so a key
     /// acts on them as they will be and not on as much as has been revealed.
     pub(super) results: Rect,
-    /// The preview with its border, part of which may be off the screen while it slides. None
-    /// while all of it is.
+    /// The preview with its border, none on a screen with no room for one.
     pub(super) preview: Option<Rect>,
 }
 
@@ -100,8 +94,8 @@ impl Columns {
     }
 }
 
-/// Lays out the search, and animates how tall it is as results come and go, and where it and the
-/// preview are as the preview does.
+/// Lays out the search, and animates how tall it is as results come and go. On a screen with room
+/// the preview is always beside it, empty until there is a file, so nothing moves sideways.
 ///
 /// It opens at its size, and so does a screen that changed size have it at its new one. Only a
 /// change of the results while it is up is a motion.
@@ -109,25 +103,25 @@ impl Columns {
 pub(super) struct Window {
     layout: Layout,
     animator: Animator,
+    animation: Animation,
     /// The time since the editor started, as last told.
     now: Duration,
     /// The screen it was last laid out on, none until the first time after it opened.
     screen: Option<Area>,
     /// The rows it is at or on its way to under the query.
     target: u16,
-    /// Whether it is beside a preview, or on its way there.
+    /// Whether the screen has room for the preview, which is then beside the search.
     is_beside: bool,
 }
 
 impl Window {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(animation: Animation) -> Self {
         let mut animator = Animator::new();
-        for id in [BODY, SHIFT, SLIDE] {
-            animator.own(id, OWNER);
-        }
+        animator.own(BODY, OWNER);
         Self {
             layout: Layout::new(),
             animator,
+            animation,
             now: Duration::ZERO,
             screen: None,
             target: 0,
@@ -135,7 +129,11 @@ impl Window {
         }
     }
 
-    /// Whether there is a preview beside the search, or one on its way there.
+    pub(super) fn set_animation(&mut self, animation: Animation) {
+        self.animation = animation;
+    }
+
+    /// Whether there is a preview beside the search, which is whenever the screen has room.
     pub(super) fn is_beside(&self) -> bool {
         self.is_beside
     }
@@ -168,7 +166,6 @@ impl Window {
         bounds: Rect,
         query: &mut SearchBox,
         results: &mut TextBox,
-        has_preview: bool,
     ) -> Parts {
         let columns = Columns::of(bounds.area.cols);
         // Once for how wide the query and so the results are, which decides how they wrap
@@ -183,32 +180,19 @@ impl Window {
             // motion
             (1 + rows).min(room)
         };
-        let is_beside = has_preview && target > 0 && columns.preview.is_some();
         let body = units::of(target);
-        let (shift, slide) = match columns.preview {
-            Some((beside, _)) if !is_beside => (0, bounds.area.cols - beside),
-            _ => (columns.shift, 0),
-        };
         if self.screen == Some(bounds.area) {
             if self.target != target {
+                let length = self.animation.resize.duration();
                 self.animator
-                    .animate(self.now, BODY, body, RESIZE, Easing::EaseOut);
-            }
-            if self.is_beside != is_beside {
-                let now = self.now;
-                self.animator
-                    .animate(now, SHIFT, units::of(shift), BESIDE, Easing::EaseOut);
-                self.animator
-                    .animate(now, SLIDE, units::of(slide), BESIDE, Easing::EaseOut);
+                    .animate(self.now, BODY, body, length, Easing::EaseOut);
             }
         } else {
             self.screen = Some(bounds.area);
             self.animator.set(BODY, body);
-            self.animator.set(SHIFT, units::of(shift));
-            self.animator.set(SLIDE, units::of(slide));
         }
         self.target = target;
-        self.is_beside = is_beside;
+        self.is_beside = columns.preview.is_some();
         self.animator.clear_dirty();
         let mut parts = self.solve(bounds, query);
         parts.results = Rect::new(
@@ -216,11 +200,9 @@ impl Window {
             parts.query.row + parts.query.area.rows + 1,
             Area::new(parts.query.area.cols, target.saturating_sub(1)),
         );
-        parts.preview = columns.preview.and_then(|(beside, width)| {
-            let slide = self.animator.value(SLIDE).round().saturating_as::<u16>();
-            let col = bounds.col + beside + slide;
+        parts.preview = columns.preview.map(|(beside, width)| {
             let area = Area::new(width, tallest(bounds.area.rows));
-            (col < bounds.col + bounds.area.cols).then(|| Rect::new(col, parts.window.row, area))
+            Rect::new(bounds.col + beside, parts.window.row, area)
         });
         parts
     }
@@ -228,9 +210,8 @@ impl Window {
     fn solve(&mut self, bounds: Rect, query: &mut SearchBox) -> Parts {
         let body = self.animator.value(BODY);
         // Room on the right of what is centered moves it left by half of it
-        let shift = self.animator.value(SHIFT).round().saturating_as::<u16>();
         let off_middle = Insets {
-            right: units::of(2 * shift),
+            right: units::of(2 * Columns::of(bounds.area.cols).shift),
             ..Insets::all(Fixed::ZERO)
         };
         let width = Size::units(i32::from(Columns::of(bounds.area.cols).width));

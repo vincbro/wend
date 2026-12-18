@@ -13,7 +13,7 @@ use crate::{
     diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
     frame::{Area, Frame},
     input::{
-        Failure, GrammarFiles, Input, Message, ShellEvent,
+        Failure, GrammarFiles, HoverAnswer, Input, Message, ShellEvent,
         action::{Action, EditorAction, ScratchAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -54,6 +54,11 @@ enum Call {
     },
     Key(Key),
     Action(Action),
+    /// Answers a hover request, one that was made or not.
+    Hover {
+        id: u64,
+        answer: usize,
+    },
     Resize(Area),
     File {
         path: usize,
@@ -174,6 +179,9 @@ fn call() -> impl Strategy<Value = Call> {
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenServers))),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenFileDiagnostics))),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenLineDiagnostics))),
+        2 => Just(Call::Action(Action::Editor(EditorAction::ShowHover))),
+        1 => Just(Call::Action(Action::Editor(EditorAction::OpenHover))),
+        2 => (0..4u64, 0..4usize).prop_map(|(id, answer)| Call::Hover { id, answer }),
         1 => Just(Call::Action(Action::Scratch(ScratchAction::NextDiagnostic))),
         1 => Just(Call::Action(Action::Scratch(ScratchAction::PreviousDiagnostic))),
         4 => (0..FRAME_COUNT).prop_map(Call::Drawn),
@@ -244,6 +252,22 @@ fn diagnostics(path: usize, version: Option<u64>, found: &[(u32, u32, u32, u32)]
         unit: Unit::Utf16,
         items,
     }
+}
+
+fn hover(id: u64, answer: usize) -> Input {
+    let answer = match answer {
+        0 => HoverAnswer::Docs {
+            text: "docs\n```rust\nfn it()\n```".into(),
+            is_markdown: true,
+        },
+        3 => HoverAnswer::Docs {
+            text: "docs\nof it".into(),
+            is_markdown: false,
+        },
+        1 => HoverAnswer::Nothing,
+        _ => HoverAnswer::Unavailable("not now".into()),
+    };
+    Input::Hover { id, answer }
 }
 
 /// The line `text` in the log of the server rooted at one of two folders.
@@ -327,6 +351,7 @@ impl Frontend {
         Some(match call {
             Call::Key(key) => Input::Key(key),
             Call::Action(action) => Input::Action(action),
+            Call::Hover { id, answer } => hover(id, answer),
             Call::Resize(area) => {
                 self.area = area;
                 Input::Resize(area)

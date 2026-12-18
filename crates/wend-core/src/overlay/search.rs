@@ -107,7 +107,7 @@ impl SearchOverlay {
             leaving,
             preview: Preview::new(config)?,
             focus: Focus::Search,
-            window: Window::new(),
+            window: Window::new(config.animation),
             latest: 0,
             answer: Answer::Waiting,
             ask: None,
@@ -267,11 +267,15 @@ impl SearchOverlay {
     /// Says it is `now` since the editor started.
     pub(crate) fn tick(&mut self, now: Duration) {
         self.window.tick(now);
+        self.preview.tick(now);
     }
 
     /// When it next looks different with no input, none while nothing moves.
     pub(crate) fn next_wake(&self) -> Option<Duration> {
-        self.window.next_wake()
+        [self.window.next_wake(), self.preview.next_wake()]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
     /// The search `id` failed, so nothing it was asked for is waited for.
@@ -385,6 +389,7 @@ impl Overlay for SearchOverlay {
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.window.set_animation(config.animation);
         self.query.set_config(config)?;
         self.leaving.set_config(config)?;
         self.preview.set_config(config)?;
@@ -437,10 +442,7 @@ impl Element for SearchOverlay {
     /// The search and the preview beside it. Whichever box has the focus is drawn last, since
     /// the cursor is where the last box put it.
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let has_preview = self.preview.is_shown();
-        let parts = self
-            .window
-            .place(rect, &mut self.query, &mut self.results, has_preview);
+        let parts = self.window.place(rect, &mut self.query, &mut self.results);
         if !self.window.is_beside() {
             self.leave_preview();
         }
@@ -466,6 +468,7 @@ impl SearchOverlay {
             return;
         };
         draw_outline(beside, Content::Border, canvas);
+        // The box is there with no file in it, so the search doesn't move when one comes
         self.preview.render(beside.inset(1), canvas);
     }
 

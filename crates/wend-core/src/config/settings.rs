@@ -1,4 +1,4 @@
-use std::num::NonZeroUsize;
+use std::{num::NonZeroUsize, time::Duration};
 
 use serde::Deserialize;
 
@@ -38,6 +38,51 @@ pub enum Motion {
     InTurn,
 }
 
+/// A length of time in milliseconds, in the config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(transparent)]
+pub struct Millis(u64);
+
+impl Millis {
+    #[must_use]
+    pub const fn new(millis: u64) -> Self {
+        Self(millis)
+    }
+
+    #[must_use]
+    pub const fn duration(self) -> Duration {
+        Duration::from_millis(self.0)
+    }
+
+    /// Whether this is none, which turns what it is the time of off.
+    #[must_use]
+    pub const fn is_zero(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// How long the animations take. A time of none turns that animation off, and the thing it is
+/// of is just there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Animation {
+    /// A window coming in.
+    pub open: Millis,
+    /// A window leaving.
+    pub close: Millis,
+    /// What is open changing size, such as the search as its results come.
+    pub resize: Millis,
+    /// A message sliding in.
+    pub message_in: Millis,
+    /// A message sliding out.
+    pub message_out: Millis,
+    /// The other messages making room for one.
+    pub message_move: Millis,
+    /// How long something that is waited for takes before it is covered with a spinner, so what
+    /// comes at once flashes nothing. None covers it at once.
+    pub loading_delay: Millis,
+}
+
 /// How the lines around a floating box are drawn, and the lines inside one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,9 +102,6 @@ pub struct Diagnostics {
     pub inline: Level,
     /// The least severe shown in the box under the cursor.
     pub hover: Level,
-    /// The most columns and rows that box takes, its border included.
-    pub hover_max_width: u16,
-    pub hover_max_height: u16,
     /// The least severe underlined.
     pub underline: Level,
     /// What is in front of the text after a line.
@@ -70,6 +112,16 @@ pub struct Diagnostics {
     pub gap: u16,
     /// Whether a message says who found it, and the code it has.
     pub show_source: bool,
+}
+
+/// The boxes that float next to the cursor, whatever they say.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hover {
+    /// The most columns a box takes, its border included. Zero is as many as what it says needs.
+    pub max_width: u16,
+    /// The most rows a box takes, its border included. Zero is as many as what it says needs.
+    pub max_height: u16,
 }
 
 /// The least severe of what is shown, each taking in the ones worse than it.

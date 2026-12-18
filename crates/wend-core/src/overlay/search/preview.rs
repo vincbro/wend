@@ -1,6 +1,8 @@
-use std::path::Path;
+use std::{num::NonZeroU16, path::Path, time::Duration};
 
-use wend_ui::Handled;
+use az::SaturatingAs;
+use wend_term::cover;
+use wend_ui::{Handled, Loading};
 
 use crate::{
     buffer::Buffer,
@@ -11,7 +13,7 @@ use crate::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element},
+    layout::{Canvas, Element, text},
     overlay::Result,
     text_box::TextBox,
 };
@@ -28,6 +30,9 @@ pub(super) struct Named {
 /// It reads nothing itself. When the file it follows changes it has a request to take, and shows
 /// what it is given for the newest one. Until that comes it goes on showing the file before, so
 /// moving down the results doesn't flash.
+///
+/// While the file is read it is covered, after a short while, with a spinner, so that a file that
+/// comes at once flashes nothing and the one before stays in sight until the cover is due.
 ///
 /// Its text box is frozen until it is given the keys, so it shows no cursor, and keeps its scroll
 /// when it loses them. Only another file starts from the top again.
@@ -48,6 +53,10 @@ pub(super) struct Preview {
     shown: Option<Box<Path>>,
     /// The line to scroll to at the next draw, when the text box knows its size.
     scroll_to: Option<usize>,
+    /// The wait for the file followed, which covers the preview once it takes long.
+    loading: Loading,
+    /// The time since the editor started, as last told.
+    now: Duration,
 }
 
 impl Preview {
@@ -64,11 +73,29 @@ impl Preview {
             has_request: false,
             shown: None,
             scroll_to: None,
+            loading: Loading::new(
+                config.animation.loading_delay.duration(),
+                cover::EACH,
+                NonZeroU16::new(cover::FRAMES.len().saturating_as()).unwrap_or(NonZeroU16::MIN),
+            ),
+            now: Duration::ZERO,
         })
     }
 
+    /// Says it is `now` since the editor started.
+    pub(super) fn tick(&mut self, now: Duration) {
+        self.now = now.max(self.now);
+        self.loading.step(self.now);
+        self.check_invariants();
+    }
+
+    /// When it next looks different with no input, none while it is not waited for.
+    pub(super) fn next_wake(&self) -> Option<Duration> {
+        self.loading.next_wake(self.now)
+    }
+
     /// Shows what `named` names from now on. The same file at another line only scrolls, and no
-    /// file at all asks for nothing and keeps the text, which is still drawn as it leaves.
+    /// file at all asks for nothing and keeps the text, which isn't drawn.
     pub(super) fn follow(&mut self, named: Option<Named>) {
         if named == self.followed {
             return;
@@ -79,6 +106,7 @@ impl Preview {
         } else {
             self.latest += 1;
             self.has_request = named.is_some();
+            self.wait_for_request();
         }
         self.followed = named;
         self.check_invariants();
@@ -88,7 +116,19 @@ impl Preview {
     pub(super) fn refresh(&mut self) {
         self.latest += 1;
         self.has_request = self.followed.is_some();
+        self.wait_for_request();
         self.check_invariants();
+    }
+
+    /// Waits for the answer to the request there is, or for none when there isn't one.
+    fn wait_for_request(&mut self) {
+        if self.has_request {
+            self.loading.start(self.now);
+            // With no delay the cover is up in the draw that follows, before the answer can come
+            self.loading.step(self.now);
+        } else {
+            self.loading.stop();
+        }
     }
 
     /// The file to ask the frontend for and the number to ask with, once.
@@ -112,6 +152,7 @@ impl Preview {
         // A search typed in the file before is no search of this one
         self.text_box.close_find();
         drop(self.text_box.open_buffer(buffer));
+        self.loading.stop();
         self.check_invariants();
         true
     }
@@ -162,16 +203,28 @@ impl Preview {
     /// that may never come, on a screen with no room for a preview, and whatever sets it changes
     /// the text or the cursor of the results too.
     pub(super) fn is_dirty(&self) -> bool {
-        self.text_box.is_dirty()
+        self.text_box.is_dirty() || self.loading.is_dirty()
     }
 
     /// Says it is up to date on screen, for a draw that leaves it out.
     pub(super) fn mark_drawn(&mut self) {
         self.text_box.mark_drawn();
+        self.loading.clear_dirty();
     }
 
-    /// Draws the text in `rect`, scrolled to the line of the result and with that line marked.
+    /// Draws the text in `rect`, scrolled to the line of the result and with that line marked,
+    /// or the cover while the file is read. With no file to show there is nothing in it.
     pub(super) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.loading.clear_dirty();
+        if let Some(frame) = self.loading.frame() {
+            text::cover(canvas, rect, usize::from(frame));
+            self.text_box.mark_drawn();
+            return;
+        }
+        if !self.is_shown() {
+            self.text_box.mark_drawn();
+            return;
+        }
         // Without room there is nowhere to scroll, so the line waits for a draw with some
         if !rect.area.is_empty()
             && let Some(line) = self.scroll_to.take()
@@ -187,6 +240,8 @@ impl Preview {
     }
 
     pub(super) fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.loading
+            .set_delay(config.animation.loading_delay.duration());
         let result = self.text_box.set_config(config);
         self.check_invariants();
         Ok(result?)
@@ -204,6 +259,11 @@ impl Preview {
         assert!(
             !self.has_request || self.followed.is_some(),
             "follow and refresh only make a request for a file that is followed"
+        );
+        self.loading.check_invariants();
+        assert!(
+            !self.loading.is_waiting() || self.followed.is_some(),
+            "only a file that is followed is waited for"
         );
     }
 }

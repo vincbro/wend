@@ -38,6 +38,41 @@ const SETTLE_PASSES: usize = 4;
 /// After every public call every hidden buffer keeps its own invariants, no path is open twice,
 /// a language that is being waited for isn't loaded yet, and a grammar the frontend said it has
 /// none of isn't waited for. `check_invariants` checks them.
+/// What a text box was dressed with, and what its frontend is yet to be asked.
+#[derive(Debug, Default)]
+pub(super) struct Dressed {
+    /// The language of the text, when nobody has asked about it yet.
+    pub(super) language: Option<LanguageTag>,
+    /// The grammars of the languages its text names, when nobody has asked for them yet.
+    pub(super) grammars: Vec<LanguageTag>,
+}
+
+/// Text that names other languages, which the workspace says the meaning of.
+pub(super) trait Injected {
+    fn waiting_injections(&self) -> impl Iterator<Item = &str>;
+    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>);
+}
+
+impl Injected for Scratch {
+    fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+        Self::waiting_injections(self)
+    }
+
+    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+        Self::resolve_injection(self, name, grammar);
+    }
+}
+
+impl Injected for TextBox {
+    fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+        Self::waiting_injections(self)
+    }
+
+    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+        Self::resolve_injection(self, name, grammar);
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Workspace {
     documents: Vec<Document>,
@@ -345,7 +380,7 @@ impl Workspace {
     /// leaves the text to be parsed again.
     fn settle_injections(
         &mut self,
-        scratch: &mut Scratch,
+        scratch: &mut impl Injected,
         languages: &Languages,
         wanted: &mut Vec<LanguageTag>,
     ) -> bool {
@@ -426,33 +461,47 @@ impl Workspace {
     }
 
     /// Gives `text_box`, which shows a file outside the scratch, the highlights and the tab width
-    /// of `language`, and `tab_width` while the language has none. When the frontend was never
-    /// asked about the language, returns it to be asked about, once. A text that fails to parse
+    /// of `language`, and `tab_width` while the language has none. The languages its text names,
+    /// such as a fenced block of Markdown, get theirs as far as they are known. What the
+    /// frontend was never asked about is returned, once, to be asked. A text that fails to parse
     /// goes back to plain text.
     pub(super) fn dress(
         &mut self,
         text_box: &mut TextBox,
         language: Option<LanguageTag>,
         tab_width: NonZeroUsize,
-    ) -> Result<Option<LanguageTag>> {
+        languages: &Languages,
+    ) -> Result<Dressed> {
+        let mut dressed = Dressed::default();
         text_box.set_language(language.clone());
         let settings = language.as_ref().and_then(|tag| self.settings.get(tag));
         let of_language = settings.and_then(|settings| settings.tab_width);
         text_box.set_tab_width(of_language.unwrap_or(tab_width));
         let Some(tag) = language else {
-            return Ok(None);
+            return Ok(dressed);
         };
         if !self.settings.contains_key(&tag) {
-            return Ok(self.requested_languages.insert(tag.clone()).then_some(tag));
+            dressed.language = self.requested_languages.insert(tag.clone()).then_some(tag);
+            return Ok(dressed);
         }
         let Some(grammar) = self.loader.grammar(&tag) else {
-            return Ok(None);
+            return Ok(dressed);
         };
         text_box.attach(grammar);
+        // The text of a language can name another, so what is settled is parsed and looked at
+        // again, but not forever
+        for _ in 0..SETTLE_PASSES {
+            text_box
+                .reparse(&mut self.loader)
+                .inspect_err(|_| text_box.set_language(None))?;
+            if !self.settle_injections(text_box, languages, &mut dressed.grammars) {
+                return Ok(dressed);
+            }
+        }
         text_box
             .reparse(&mut self.loader)
             .inspect_err(|_| text_box.set_language(None))?;
-        Ok(None)
+        Ok(dressed)
     }
 
     /// Records what the frontend said of the language `tag`, gives the grammar to every buffer

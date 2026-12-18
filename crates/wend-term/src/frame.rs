@@ -165,6 +165,14 @@ impl Frame {
         );
     }
 
+    /// Takes the cursor away and leaves the cells, for a frame that is drawn from but has no
+    /// one at the keys any more.
+    pub fn forget_cursor(&mut self) {
+        self.cursor = None;
+        self.cursor_layer = Layer::BOTTOM;
+        self.under_cursor = None;
+    }
+
     /// Blanks every cell and takes the cursor away, so a frame that is drawn again starts with
     /// nothing from the last draw, on any layer.
     pub fn clear(&mut self) {
@@ -250,6 +258,42 @@ impl Frame {
             };
         }
         self.cells[index] = cell;
+        self.check_invariants();
+    }
+
+    /// Draws what `other` has above the bottom layer onto this frame, `down` rows lower than it
+    /// is there, which is a window that is drawn apart and put on the screen where it is now. What
+    /// falls under the last row is cut. The cursor of `other` goes with it, and takes this one's
+    /// away when it is cut, if it is on as high a layer.
+    pub fn lay_over(&mut self, other: &Self, down: u16) {
+        let (cols, rows) = (self.area.cols, self.area.rows);
+        let lower = |at: CellPosition| {
+            let row = at.row.checked_add(down).filter(|&row| row < rows);
+            row.filter(|_| at.col < cols)
+                .map(|row| CellPosition::new(at.col, row))
+        };
+        for (at, cell) in other.iter() {
+            if cell.layer == Layer::BOTTOM {
+                continue;
+            }
+            if let Some(to) = lower(at) {
+                self.write(to, *cell);
+            }
+        }
+        let Some(at) = other.cursor else {
+            return;
+        };
+        let layer = other.cursor_layer;
+        match (lower(at), other.under_cursor) {
+            (Some(to), Some((style, width))) => self.put_cursor_over(to, layer, style, width),
+            (Some(to), None) => self.put_cursor(to, layer),
+            (None, _) if self.takes_cursor(layer) => {
+                self.cursor = None;
+                self.cursor_layer = layer;
+                self.under_cursor = None;
+            }
+            (None, _) => {}
+        }
         self.check_invariants();
     }
 
@@ -353,6 +397,81 @@ mod tests {
             covered: true,
             ..Cell::default()
         }
+    }
+
+    /// A frame of one row of `text` on `layer`, with the cursor on its first cell.
+    fn window(text: &str, rows: u16, layer: Layer) -> Frame {
+        let mut frame = Frame::new(Area::new(4, rows), None);
+        for (col, letter) in (0..).zip(text.chars()) {
+            frame.write(CellPosition::new(col, 0), cell(letter, layer));
+        }
+        frame.put_cursor(CellPosition::new(0, 0), layer);
+        frame
+    }
+
+    fn row_text(frame: &Frame, row: u16) -> String {
+        frame
+            .row(row)
+            .iter()
+            .map(|cell| cell.grapheme.as_str_sanitize())
+            .collect()
+    }
+
+    #[test]
+    fn a_frame_laid_over_another_lower_moves_what_is_above_the_bottom_layer() {
+        let mut under = Frame::new(Area::new(4, 3), None);
+        under.write(CellPosition::new(3, 1), cell('z', Layer::BOTTOM));
+        let mut over = window("ab", 3, Layer::BOTTOM.lift(1));
+        over.write(CellPosition::new(2, 0), cell('x', Layer::BOTTOM));
+
+        under.lay_over(&over, 1);
+
+        assert_eq!(row_text(&under, 0), "    ", "nothing is left where it was");
+        assert_eq!(row_text(&under, 1), "ab z", "the bottom layer isn't taken");
+        assert_eq!(
+            under.cursor(),
+            Some(CellPosition::new(0, 1)),
+            "it goes along"
+        );
+    }
+
+    #[test]
+    fn what_falls_under_the_last_row_is_cut_and_takes_the_cursor_with_it() {
+        let mut under = Frame::new(Area::new(4, 2), Some(CellPosition::new(3, 1)));
+        under.put_cursor(CellPosition::new(3, 1), Layer::BOTTOM);
+        let over = window("ab", 2, Layer::BOTTOM.lift(1));
+
+        under.lay_over(&over, 2);
+
+        assert_eq!(row_text(&under, 0), "    ");
+        assert_eq!(row_text(&under, 1), "    ");
+        assert_eq!(under.cursor(), None, "the cursor under the window is gone");
+    }
+
+    #[test]
+    fn a_frame_laid_over_at_zero_is_the_same_as_drawing_on_it() {
+        let over = window("ab", 1, Layer::BOTTOM.lift(1));
+        let mut direct = Frame::new(Area::new(4, 1), None);
+        direct.write(CellPosition::new(0, 0), cell('a', Layer::BOTTOM.lift(1)));
+        direct.write(CellPosition::new(1, 0), cell('b', Layer::BOTTOM.lift(1)));
+        direct.put_cursor(CellPosition::new(0, 0), Layer::BOTTOM.lift(1));
+        let mut laid = Frame::new(Area::new(4, 1), None);
+
+        laid.lay_over(&over, 0);
+
+        assert!(laid.looks_like(&direct));
+    }
+
+    #[test]
+    fn a_cursor_forgotten_is_not_laid_over() {
+        let mut over = window("ab", 1, Layer::BOTTOM.lift(1));
+        over.forget_cursor();
+        let mut under = Frame::new(Area::new(4, 1), None);
+
+        under.lay_over(&over, 0);
+
+        assert_eq!(under.cursor(), None);
+        assert_eq!(row_text(&under, 0), "ab  ", "the cells stay");
     }
 
     #[test]

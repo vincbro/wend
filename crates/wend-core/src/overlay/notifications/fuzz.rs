@@ -7,7 +7,7 @@ use proptest::{collection, prelude::*};
 
 use super::{MessageKind, Notifications};
 use crate::{
-    config::{Messages, Motion},
+    config::{Animation, Config, Messages, Millis, Motion},
     frame::{Area, Frame, Rect},
     layout::{Canvas, Element},
     text_box::fuzz as text_box_fuzz,
@@ -21,8 +21,19 @@ enum Call {
     Tick(u64),
     Fit(u16),
     TakeWake,
-    SetConfig(Messages),
+    SetConfig(Messages, Box<Animation>),
     Render(Area),
+}
+
+/// Times of the messages, which may be none, and then nothing slides.
+fn animation() -> impl Strategy<Value = Animation> {
+    let millis = || prop_oneof![1 => Just(0u64), 4 => 1..400u64].prop_map(Millis::new);
+    (millis(), millis(), millis()).prop_map(|(message_in, message_out, message_move)| Animation {
+        message_in,
+        message_out,
+        message_move,
+        ..Config::default().animation
+    })
 }
 
 fn config() -> impl Strategy<Value = Messages> {
@@ -50,7 +61,7 @@ fn call() -> impl Strategy<Value = Call> {
         3 => prop_oneof![0..500u64, 0..40_000u64].prop_map(Call::Tick),
         1 => (0..100u16).prop_map(Call::Fit),
         1 => Just(Call::TakeWake),
-        1 => config().prop_map(Call::SetConfig),
+        1 => (config(), animation()).prop_map(|(messages, animation)| Call::SetConfig(messages, Box::new(animation))),
         2 => text_box_fuzz::area().prop_map(Call::Render),
     ]
 }
@@ -59,9 +70,10 @@ proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
         start in config(),
+        times in animation(),
         calls in collection::vec(call(), 0..40),
     ) {
-        let mut notifications = Notifications::new(start);
+        let mut notifications = Notifications::new(start, times);
         let mut kept = start.history.get();
         let mut model: Vec<String> = vec![];
         for call in calls {
@@ -79,9 +91,9 @@ proptest! {
                         prop_assert!(wake > notifications.now, "it asks for a time to come");
                     }
                 }
-                Call::SetConfig(config) => {
+                Call::SetConfig(config, times) => {
                     kept = config.history.get();
-                    notifications.set_messages_config(config);
+                    notifications.set_messages_config(config, *times);
                 }
                 Call::Render(area) => {
                     let mut frame = Frame::new(area, None);

@@ -10,6 +10,7 @@ use wend_term::{
     event::{Key, KeyCode},
     frame::Rect as Cells,
     style::Style,
+    units,
 };
 use wend_ui::{Animator, Changes as Marks, Easing, Fixed, Id, Layout, Rect, Size, Spec};
 
@@ -17,7 +18,6 @@ use crate::{
     paint::{Border, Painter},
     palette,
     scene::Scene,
-    units::{CELL, snapped_to_cells, to_cells, to_units},
 };
 
 const ROOT: Id = Id::new(0);
@@ -53,7 +53,7 @@ impl Changes {
         Self {
             animator,
             layout: Layout::new(),
-            marks: Marks::new(CELL),
+            marks: Marks::new(units::CELL),
             counts: [0; 4],
             dirty: [false; 4],
             is_open: false,
@@ -73,7 +73,7 @@ impl Changes {
         layout.close();
         layout.leaf(PANEL, Spec::row().size(Size::Fixed(panel), Size::GROW));
         layout.close();
-        layout.solve(to_units(area), &mut ());
+        layout.solve(units::to_units(area), &mut ());
     }
 
     fn rect(&self, id: Id) -> Rect {
@@ -94,17 +94,17 @@ impl Changes {
         self.animator.clear_dirty();
 
         for left in self.marks.uncovered() {
-            painter.fill(snapped_to_cells(*left), Style::NONE);
+            painter.fill(units::snapped_to_cells(*left), Style::NONE);
         }
         self.drawn = 0;
         for (at, (_, id)) in TILES.into_iter().enumerate() {
             if self.marks.needs_drawing(id) {
-                draw_tile(painter, to_cells(self.rect(id)), at, self.counts[at]);
+                draw_tile(painter, units::to_cells(self.rect(id)), at, self.counts[at]);
                 self.drawn += 1;
             }
         }
         if self.marks.needs_drawing(PANEL) {
-            draw_panel(painter, to_cells(self.rect(PANEL)));
+            draw_panel(painter, units::to_cells(self.rect(PANEL)));
             self.drawn += 1;
         }
     }
@@ -159,7 +159,7 @@ impl Scene for Changes {
     }
 
     fn step(&mut self, now: Duration, _area: Cells) -> Option<Duration> {
-        self.animator.step(now, CELL)
+        self.animator.step(now, units::CELL)
     }
 
     fn kept(&self, area: Cells) -> Option<Cells> {

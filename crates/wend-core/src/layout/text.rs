@@ -4,10 +4,10 @@ use std::iter;
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-use wend_term::number;
+use wend_term::{cover, number};
 
 use super::Canvas;
-use crate::frame::{Cell, CellPosition, Grapheme, Look, Rect};
+use crate::frame::{Cell, CellPosition, Content, Grapheme, Look, Rect};
 
 /// Writes `text` on the row `row` of `rect` from its column `col`, up to the last grapheme that
 /// fits whole. Returns the column after it.
@@ -42,6 +42,30 @@ pub(crate) fn write(
         col += width;
     }
     col
+}
+
+/// Covers `rect` with what says it is waited for: blank, with the spinner at `frame` and a word
+/// at the middle of it. It is for an element that has nothing to show yet, or whose answer is on
+/// its way, and the whole screen is the same with its own rect.
+pub(crate) fn cover(canvas: &mut Canvas<'_>, rect: Rect, frame: usize) {
+    let blank = Cell {
+        grapheme: Grapheme::from_char(' '),
+        ..Cell::default()
+    };
+    for row in rect.row..rect.row.saturating_add(rect.area.rows) {
+        for col in rect.col..rect.col.saturating_add(rect.area.cols) {
+            canvas.write(CellPosition::new(col, row), blank);
+        }
+    }
+    let words = cover::cover(rect.area, frame);
+    write(
+        canvas,
+        rect,
+        words.row,
+        usize::from(words.col),
+        &words.text,
+        Look::from(Content::Plain),
+    );
 }
 
 /// Cuts `text` into lines of at most `cols` columns, at its line breaks and otherwise at the

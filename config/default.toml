@@ -106,6 +106,8 @@ gN = "last_diagnostic"            # the last diagnostic
 gP = "first_diagnostic"           # the first diagnostic
 "<leader>d" = "line_diagnostics"  # read the diagnostics at the cursor
 "<leader>D" = "file_diagnostics"  # the diagnostics of the file
+"<leader>k" = "hover"             # show the docs of what is at the cursor
+"<leader>K" = "open_hover"        # go into them, to scroll and copy
 
 [keys.scratch.select]
 ":" = "open_command_line"        # type a command
@@ -115,6 +117,8 @@ gN = "last_diagnostic"           # the last diagnostic
 gP = "first_diagnostic"          # the first diagnostic
 "<leader>d" = "line_diagnostics" # read the diagnostics at the cursor
 "<leader>D" = "file_diagnostics" # the diagnostics of the file
+"<leader>k" = "hover"            # show the docs of what is at the cursor
+"<leader>K" = "open_hover"       # go into them, to scroll and copy
 
 # What the test overlay binds over the shared keys.
 [keys.test.normal]
@@ -213,18 +217,22 @@ min_digits = 3
 # The blank columns between the numbers and the text.
 padding = 1
 
+# The boxes that float next to the cursor, with diagnostics or docs. 0 is no most: a box takes
+# the space what it says needs.
+[hover]
+max_width = 80 # the most columns a box takes, its border included
+max_height = 0 # the most rows
+
 # How what the language servers find wrong is shown in the text. A level is the least severe
 # shown, "error", "warning", "info" or "hint", each taking in the worse ones, or "off".
 [diagnostics]
-inline = "hint"       # after the end of its line
-underline = "hint"    # under the text it is of
-hover = "hint"        # in the box under the cursor, when it is on the text one is of
-hover_max_width = 80
-hover_max_height = 10
-marker = "●"          # in front of the text after a line
-show_count = true     # whether that text says how many more the line has, as (+1)
-gap = 4               # the blank columns between a line and its text, at least 1
-show_source = true    # whether a message says who found it, as (rustc E0308)
+inline = "hint"    # after the end of its line
+underline = "hint" # under the text it is of
+hover = "hint"     # in the box under the cursor, when it is on the text one is of
+marker = "●"       # in front of the text after a line
+show_count = true  # whether that text says how many more the line has, as (+1)
+gap = 4            # the blank columns between a line and its text, at least 1
+show_source = true # whether a message says who found it, as (rustc E0308)
 
 [messages]
 # How many messages are kept, at least 1.
@@ -236,6 +244,22 @@ error_seconds = 8
 # How the messages on screen move for one that comes or goes: "together", where they move while
 # it slides, or "in-turn", where they move before it slides in and after it has slid out.
 motion = "together"
+
+[animation]
+# How long each takes, in milliseconds. 0 turns it off, and the thing is just there.
+# A window slides up from under the screen when it opens, and down again when it closes.
+open = 140
+close = 90
+# What is open changing size, such as the search as its results come and go.
+resize = 140
+# A message sliding in, sliding out, and the others making room.
+message_in = 220
+message_out = 180
+message_move = 180
+# How long something that is waited for takes before it is covered with a spinner, such as the
+# preview of a file. What comes sooner flashes nothing, so something like 50 is what to use. It is
+# 0 for now, which covers it at once, so the cover is seen while it is tried.
+loading_delay = 0
 
 # Which language a file is, by the ending of its name. A language is any name, and its
 # table can hold more than the endings (the frontend reads the rest). An ending that starts with a

@@ -8,6 +8,7 @@ use std::time::Duration;
 use wend_term::{
     event::{Key, KeyCode},
     frame::Rect as Cells,
+    units,
 };
 use wend_ui::{Animator, Easing, Fixed, Id, Layout, Rect, Size, Spec};
 
@@ -15,7 +16,6 @@ use crate::{
     paint::{Border, Painter, clipped},
     palette,
     scene::Scene,
-    units::{CELL, to_cells, to_units},
 };
 
 const ROOT: Id = Id::new(0);
@@ -72,7 +72,7 @@ impl LayoutScene {
         layout.leaf(STATUS, Spec::row().size(Size::GROW, Size::units(1)));
         layout.close();
         // Nothing here is measured, every size is a number or what is left
-        layout.solve(to_units(area), &mut ());
+        layout.solve(units::to_units(area), &mut ());
     }
 
     fn rect(&self, id: Id) -> Rect {
@@ -99,7 +99,7 @@ impl Scene for LayoutScene {
     }
 
     fn step(&mut self, now: Duration, _area: Cells) -> Option<Duration> {
-        self.animator.step(now, CELL)
+        self.animator.step(now, units::CELL)
     }
 
     fn draw(&mut self, painter: &mut Painter<'_>, area: Cells) {
@@ -110,10 +110,10 @@ impl Scene for LayoutScene {
         }
         self.solve(area);
 
-        let gutter = to_cells(self.rect(GUTTER));
-        let text = to_cells(self.rect(TEXT));
-        let panel = to_cells(self.rect(PANEL));
-        let status = to_cells(self.rect(STATUS));
+        let gutter = units::to_cells(self.rect(GUTTER));
+        let text = units::to_cells(self.rect(TEXT));
+        let panel = units::to_cells(self.rect(PANEL));
+        let status = units::to_cells(self.rect(STATUS));
 
         painter.boxed(gutter, Border::Square, palette::DIM, "");
         for row in 1..gutter.area.rows.saturating_sub(1) {
@@ -174,9 +174,9 @@ mod tests {
 
         scene.solve(area());
 
-        let widths = [GUTTER, TEXT, PANEL].map(|id| to_cells(scene.rect(id)).area.cols);
+        let widths = [GUTTER, TEXT, PANEL].map(|id| units::to_cells(scene.rect(id)).area.cols);
         assert_eq!(widths, [5, 100 - 5 - 32, 32]);
-        assert_eq!(to_cells(scene.rect(STATUS)).area.rows, 1);
+        assert_eq!(units::to_cells(scene.rect(STATUS)).area.rows, 1);
     }
 
     #[test]
@@ -187,8 +187,8 @@ mod tests {
         scene.step(SLIDE / 2, area());
         scene.solve(area());
 
-        let panel = to_cells(scene.rect(PANEL)).area.cols;
-        let text = to_cells(scene.rect(TEXT)).area.cols;
+        let panel = units::to_cells(scene.rect(PANEL)).area.cols;
+        let text = units::to_cells(scene.rect(TEXT)).area.cols;
         assert!((1..32).contains(&panel), "half way is {panel}");
         assert_eq!(
             u16::from(5_u8) + text + panel,

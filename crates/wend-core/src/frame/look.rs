@@ -1,7 +1,8 @@
 use crate::{diagnostics::Severity, input::Mode, syntax::Highlight};
 
 /// What a cell is, as layers drawn from the bottom up: the content, what is wrong with
-/// it, the line the cursor is on over that, the selection over that, and the cursor over all of it.
+/// it, the line the cursor is on over that, the selection or a match of the search over that, and
+/// the cursor over all of it.
 ///
 /// The elements only say which layers apply. The theme decides what each one changes, so a
 /// selected keyword can keep its color.
@@ -13,11 +14,21 @@ pub struct Look {
     /// Set on every cell of the line the head is on, the blank cells to the end of each of its
     /// rows included.
     pub line: bool,
-    /// The mode of the text box the selection belongs to, so a theme can color it by mode.
-    pub selected: Option<Mode>,
+    pub selected: Option<Selected>,
     /// Set on every cell of the grapheme under the head, while `Frame::cursor` is the one
     /// position where that grapheme starts. It holds the mode of the text box the head is in.
     pub cursor: Option<Mode>,
+}
+
+/// Why the text in a cell is drawn as picked out. It is one or the other, so a match that is
+/// selected is drawn as the selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selected {
+    /// A match of the search, which `n` and `p` would select.
+    Match,
+    /// In the selection, with the mode of the text box it belongs to, so a theme can color it by
+    /// mode.
+    In(Mode),
 }
 
 /// The bottom layer: what the text in a cell is.

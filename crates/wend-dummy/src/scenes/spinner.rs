@@ -10,10 +10,11 @@ use az::SaturatingAs;
 use wend_term::{
     event::{Key, KeyCode},
     frame::Rect,
+    units,
 };
 use wend_ui::{Animator, Id};
 
-use crate::{paint::Painter, palette, scene::Scene, units::CELL};
+use crate::{paint::Painter, palette, scene::Scene};
 
 /// Frames that are shown one after the other, each for as long, over and over.
 struct Spinner {
@@ -122,7 +123,7 @@ impl Scene for SpinnerScene {
         }
         if self.animator.is_moving() {
             // So they stop on the frames of now
-            self.animator.step(now, CELL);
+            self.animator.step(now, units::CELL);
             self.stop();
         } else {
             self.start(now);
@@ -131,7 +132,7 @@ impl Scene for SpinnerScene {
 
     fn step(&mut self, now: Duration, _area: Rect) -> Option<Duration> {
         self.steps += 1;
-        self.animator.step(now, CELL)
+        self.animator.step(now, units::CELL)
     }
 
     fn draw(&mut self, painter: &mut Painter<'_>, area: Rect) {

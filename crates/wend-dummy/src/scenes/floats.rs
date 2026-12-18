@@ -10,6 +10,7 @@ use wend_term::{
     event::{Key, KeyCode},
     frame::Rect as Cells,
     style::Style,
+    units,
 };
 use wend_ui::{Align, Fixed, Float, Id, Insets, Layout, Rect, Size, Source, Spec};
 
@@ -17,7 +18,6 @@ use crate::{
     paint::{Border, Painter, clipped},
     palette,
     scene::Scene,
-    units::{to_cells, to_units},
 };
 
 const TEXT: Id = Id::new(1);
@@ -93,12 +93,12 @@ impl Floats {
             layout.float(FIND, hover, bottom, size);
         }
         let mut source = Cursor((!self.is_scrolled_away).then_some(self.cursor));
-        layout.solve(to_units(area), &mut source);
+        layout.solve(units::to_units(area), &mut source);
     }
 
     /// The cells of the box called `id`, none while it isn't placed.
     fn cells(&self, id: Id) -> Option<Cells> {
-        self.layout.rect(id).map(to_cells)
+        self.layout.rect(id).map(units::to_cells)
     }
 
     fn status(&self) -> String {

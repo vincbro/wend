@@ -81,6 +81,12 @@ impl Router {
                 }
             }
             Output::Close { path } => self.lsp.close(path),
+            Output::Hover {
+                id,
+                path,
+                version,
+                at,
+            } => self.lsp.hover(id, path, version, at),
             Output::Trust { folder, trusted } => self.lsp.trust(folder, trusted),
             Output::Save { to, rope } => self.files.save(to, rope)?,
             Output::Read { path, line } => self.files.read(path, line)?,

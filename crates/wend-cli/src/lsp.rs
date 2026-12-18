@@ -16,7 +16,7 @@ use serde_json::Value;
 use wend_core::{
     FilePath,
     config::{self, Server},
-    input::{Failure, Input, Message as InputMessage},
+    input::{Failure, HoverAnswer, Input, Message as InputMessage},
     server::{ServerKey, ServerState},
 };
 
@@ -54,6 +54,12 @@ enum Message {
     },
     Close {
         path: FilePath,
+    },
+    Hover {
+        id: u64,
+        path: FilePath,
+        version: u64,
+        at: usize,
     },
     Saved {
         path: FilePath,
@@ -114,6 +120,17 @@ impl Lsp {
     }
 
     /// Closes the document at `path` on the server that was told of it.
+    /// Asks the server of the document at `path` what it says of byte `at`, in the text of
+    /// `version`. The answer is an `Input::Hover` with `id`.
+    pub(crate) fn hover(&self, id: u64, path: FilePath, version: u64, at: usize) {
+        drop(self.messages.send(Message::Hover {
+            id,
+            path,
+            version,
+            at,
+        }));
+    }
+
     pub(crate) fn close(&self, path: FilePath) {
         drop(self.messages.send(Message::Close { path }));
     }
@@ -204,6 +221,12 @@ impl Manager {
             match message {
                 Message::Document { path, document } => self.sync(&path, document),
                 Message::Close { path } => self.close(&path),
+                Message::Hover {
+                    id,
+                    path,
+                    version,
+                    at,
+                } => self.hover(id, &path, version, at),
                 Message::Saved { path } => self.saved(path),
                 Message::Trust { folder, trusted } => self.set_trust(&folder, trusted),
                 Message::Heard { server, heard } => self.heard(server, heard),
@@ -285,6 +308,47 @@ impl Manager {
     }
 
     /// The number of the server `name` of `root`, none when it isn't started or was killed.
+    fn hover(&mut self, id: u64, path: &FilePath, version: u64, at: usize) {
+        if let Some(answer) = self.ask_hover(id, path, version, at) {
+            drop(self.input.send(Input::Hover { id, answer }));
+        }
+    }
+
+    /// Sends the request to the server of `path`, or gives the answer when there is nothing to
+    /// send it to.
+    fn ask_hover(
+        &mut self,
+        id: u64,
+        path: &FilePath,
+        version: u64,
+        at: usize,
+    ) -> Option<HoverAnswer> {
+        let cannot = |why: String| Some(HoverAnswer::Unavailable(why.into()));
+        let Some(document) = self.documents.get(path).cloned() else {
+            return cannot("no language server for this file".to_owned());
+        };
+        if document.version != version {
+            return Some(HoverAnswer::Nothing);
+        }
+        let Some((name, server)) = self.languages.server_of(&document.language) else {
+            return cannot("no language server for this file".to_owned());
+        };
+        let root = location::root(path.as_path(), &server.roots);
+        if !self.trust.covers(root) {
+            return cannot("this folder isn't trusted, see :trust".to_owned());
+        }
+        let index = self.slot_of(name, root);
+        let stopped = format!("{name} isn't running, see :lsp");
+        let Some((process, session)) = index.and_then(|index| self.servers[index].running_mut())
+        else {
+            return cannot(stopped);
+        };
+        let mut out = Vec::new();
+        let answer = session.hover(id, &location::uri(path.as_path()), &document, at, &mut out);
+        send(process, out);
+        answer
+    }
+
     fn slot_of(&self, name: &str, root: &Path) -> Option<usize> {
         self.servers
             .iter()
@@ -317,7 +381,10 @@ impl Manager {
         }
         let mut revoked = Vec::new();
         for slot in &mut self.servers {
-            if !self.trust.covers(&slot.root) && slot.is_running() {
+            if !self.trust.covers(&slot.root)
+                && let Some((_, session)) = slot.running_mut()
+            {
+                abandon(session, &slot_stopped(), &self.input);
                 slot.state = SlotState::Revoked;
                 revoked.push((slot.name.clone(), slot.root.clone()));
             }
@@ -407,6 +474,7 @@ impl Manager {
                 state
             }
             Err(reason) => {
+                abandon(session, &slot_stopped(), &self.input);
                 slot.state = SlotState::Failed;
                 ServerState::Failed {
                     reason: reason.into(),
@@ -506,6 +574,18 @@ impl Manager {
 
 /// What a server says, with the file it names resolved, since a server may name one by a link.
 /// A path that can't be resolved stays as the server said it.
+fn slot_stopped() -> String {
+    "the language server stopped before it answered, see :lsp".to_owned()
+}
+
+/// Answers what `session` was asked and will now never answer, since it is given up on.
+fn abandon(session: &mut Session, why: &str, input: &mpsc::Sender<Input>) {
+    for id in session.abandon() {
+        let answer = HoverAnswer::Unavailable(why.into());
+        drop(input.send(Input::Hover { id, answer }));
+    }
+}
+
 fn resolved(mut input: Input) -> Input {
     if let Input::Diagnostics { path, .. } = &mut input
         && let Ok(real) = real_path::resolve(path.as_path())
@@ -602,6 +682,112 @@ mod tests {
             } => reason.into(),
             other => panic!("no failure of a server: {other:?}"),
         }
+    }
+
+    #[test]
+    fn what_a_server_says_of_a_place_comes_back() {
+        let says = json!({"reply": {"contents": {"kind": "plaintext", "value": "a number"}}});
+        let rules = vec![json!({"on": "textDocument/hover", "do": [says]})];
+        let mut client = Client::new("hover", &json!({"hoverProvider": true}), rules);
+        client.document(1, "one\ntwo");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.hover(7, 1, 5);
+
+        let docs = HoverAnswer::Docs {
+            text: "a number".into(),
+            is_markdown: false,
+        };
+        assert_eq!(client.hovered(7), docs);
+        let asked = client.server_got("the request", |message| {
+            message["method"] == "textDocument/hover"
+        });
+        assert_eq!(
+            asked["params"]["position"],
+            json!({"line": 1, "character": 1})
+        );
+    }
+
+    #[test]
+    fn a_server_is_told_it_may_answer_in_markdown() {
+        let mut client = Client::new("hover-markdown", &json!({}), vec![]);
+        client.document(1, "one");
+
+        let asked = client.server_got("initialize", |message| message["method"] == "initialize");
+
+        let formats = &asked["params"]["capabilities"]["textDocument"]["hover"]["contentFormat"];
+        assert_eq!(formats, &json!(["markdown", "plaintext"]));
+    }
+
+    #[test]
+    fn a_server_without_hover_is_not_asked() {
+        let mut client = Client::new("no-hover", &json!({}), vec![]);
+        client.document(1, "one");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.hover(1, 1, 0);
+
+        assert_eq!(
+            client.hovered(1),
+            HoverAnswer::Unavailable("fake has no docs to give".into())
+        );
+    }
+
+    #[test]
+    fn a_server_that_exits_before_it_answers_still_answers_the_editor() {
+        let rules = vec![json!({"on": "textDocument/hover", "do": [{"exit": 1}]})];
+        let mut client = Client::new("hover-exit", &json!({"hoverProvider": true}), rules);
+        client.document(1, "one");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.hover(1, 1, 0);
+
+        assert_eq!(
+            client.hovered(1),
+            HoverAnswer::Unavailable(
+                "the language server stopped before it answered, see :lsp".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_server_that_loses_its_trust_before_it_answers_still_answers_the_editor() {
+        let mut client = Client::new("hover-revoked", &json!({"hoverProvider": true}), vec![]);
+        client.document(1, "one");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+        client.hover(1, 1, 0);
+        client.server_got("the request", |message| {
+            message["method"] == "textDocument/hover"
+        });
+
+        client.distrust();
+
+        assert_eq!(
+            client.hovered(1),
+            HoverAnswer::Unavailable(
+                "the language server stopped before it answered, see :lsp".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_file_no_server_was_told_of_is_answered() {
+        let mut client = Client::new("hover-unknown", &json!({}), vec![]);
+
+        client.hover(1, 1, 0);
+
+        assert_eq!(
+            client.hovered(1),
+            HoverAnswer::Unavailable("no language server for this file".into())
+        );
     }
 
     #[test]

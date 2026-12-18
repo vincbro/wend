@@ -25,6 +25,11 @@ pub enum EditorAction {
     OpenLineDiagnostics,
     /// Opens a window with what is wrong with the whole file, which jumps to the one picked.
     OpenFileDiagnostics,
+    /// Asks the language server what it says of the text at the cursor, and shows the answer
+    /// in a box next to it, which doesn't take the keys.
+    ShowHover,
+    /// Gives the keys to that box, asking for it first when it isn't up.
+    OpenHover,
     /// Opens the list of the language servers.
     OpenServers,
     /// Opens the list that asks whether the folder the editor works in is trusted.
@@ -84,6 +89,8 @@ impl EditorAction {
             Self::OpenSearch(_) => "open_search",
             Self::OpenLineDiagnostics => "line_diagnostics",
             Self::OpenFileDiagnostics => "file_diagnostics",
+            Self::ShowHover => "hover",
+            Self::OpenHover => "open_hover",
             Self::OpenServers => "lsp",
             Self::OpenTrust => "trust",
             Self::Shell(_) => "shell",
@@ -103,6 +110,8 @@ impl EditorAction {
             Self::OpenSearch(SearchKind::Text) => "search for text in the files",
             Self::OpenLineDiagnostics => "read the diagnostics at the cursor",
             Self::OpenFileDiagnostics => "list the diagnostics of the file",
+            Self::ShowHover => "show the docs of what is at the cursor",
+            Self::OpenHover => "go into the docs of what is at the cursor",
             Self::OpenServers => "list the language servers",
             Self::OpenTrust => "choose whether this folder is trusted",
             Self::Shell(_) => "run a command and show its output",
@@ -120,6 +129,8 @@ impl EditorAction {
             "open_search" => Self::OpenSearch(SearchKind::Files),
             "line_diagnostics" => Self::OpenLineDiagnostics,
             "file_diagnostics" => Self::OpenFileDiagnostics,
+            "hover" => Self::ShowHover,
+            "open_hover" => Self::OpenHover,
             "lsp" => Self::OpenServers,
             "trust" => Self::OpenTrust,
             "quit" | "q" => Self::Quit,

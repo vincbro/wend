@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, path::Path, time::Duration, vec::Drain};
 
+use wend_term::units;
 use wend_ui::{Id, Size, Spec};
 
 use crate::{
@@ -8,7 +9,7 @@ use crate::{
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
     input::{Failure, Input, Message, Mode, PreviewFile, ShellEvent, action::Action},
-    layout::{Canvas, units},
+    layout::Canvas,
     output::Output,
     overlay::Overlays,
     places::Places,
@@ -25,6 +26,8 @@ use frame_pool::FramePool;
 pub use crate::overlay::MessageKind;
 mod status_bar;
 use status_bar::{Facts, StatusBar};
+mod docs;
+use docs::Docs;
 mod error;
 mod preview;
 mod problems;
@@ -81,7 +84,8 @@ impl Parts {
 #[derive(Debug)]
 pub struct Editor {
     area: Area,
-    /// Solved again when the area changes, its memory reused.
+    /// What the screen and then the status bar are laid out in, one after the other, so that
+    /// its memory is reused.
     layout: wend_ui::Layout,
     parts: Parts,
     workspace: Workspace,
@@ -95,6 +99,7 @@ pub struct Editor {
     /// Whether the list of the servers may say less than is known. Making it counts over every
     /// file, so it is made once for a run of inputs and not for each.
     is_server_list_stale: bool,
+    docs: Docs,
     /// The annotations being made for the scratch, kept so that their memory is reused.
     annotations: AnnotationList,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
@@ -147,6 +152,7 @@ impl Editor {
             servers: BTreeMap::new(),
             server_logs: ServerLogs::default(),
             is_server_list_stale: false,
+            docs: Docs::default(),
             annotations: AnnotationList::default(),
             status_bar: StatusBar::new(),
             shown_name: String::new(),
@@ -240,6 +246,8 @@ impl Editor {
         if let Err(error) = self.try_apply(input) {
             self.fail(&error);
         }
+        // After every input, so a cursor that moves away and back in one batch takes it away
+        self.drop_stale_docs();
         self.ask_for_preview();
         self.is_stale |= changed;
     }
@@ -410,11 +418,15 @@ impl Editor {
                     self.fail(&error);
                 }
                 self.highlight_preview()?;
+                self.dress_docs()?;
             }
             Input::Grammar { tag, grammar } => {
                 if let Err(error) = self.workspace.load_grammar(tag, grammar) {
                     self.fail(&error);
                 }
+                // What a text names in another language may be this one
+                self.highlight_preview()?;
+                self.dress_docs()?;
             }
             Input::Start { places, is_trusted } => {
                 self.places = places;
@@ -442,6 +454,7 @@ impl Editor {
                 result?;
             }
             Input::ServerLog { key, text } => self.take_server_log(&key, &text),
+            Input::Hover { id, answer } => self.take_docs(id, answer),
             Input::Diagnostics {
                 path,
                 server,
@@ -548,9 +561,15 @@ impl Editor {
         }
     }
 
-    /// Keeps what the server `key` is doing. One that no longer runs takes what it found wrong
-    /// with it, and one that failed is an error.
+    /// Keeps what the server `key` is doing, and tells of a task it wasn't at before. One that no
+    /// longer runs takes what it found wrong with it, and one that failed is an error.
     fn take_server(&mut self, key: &ServerKey, state: ServerState) -> Result<()> {
+        if let Some(task) = servers::new_task(self.servers.get(key), &state) {
+            let message = format!("{}: {task}", key.name);
+            self.overlays
+                .notifications_mut()
+                .push(MessageKind::Info, &message);
+        }
         let error = match &state {
             ServerState::Failed { reason } => Some(Error::Server {
                 name: key.name.clone(),
@@ -674,6 +693,14 @@ impl Editor {
         self.scratch.mode()
     }
 
+    /// Lets the windows that are sliding come in or go, for a test that reads the screen without
+    /// waiting for time. A window starts to slide as it is first drawn.
+    #[cfg(test)]
+    fn finish_sliding(&mut self) {
+        self.frame();
+        self.overlays.finish_sliding();
+    }
+
     /// Builds a new frame of the terminal's size, with the cursor where the head is now.
     pub fn frame(&mut self) -> Frame {
         let mut frame = Frame::new(self.area, None);
@@ -699,7 +726,8 @@ impl Editor {
         let bounds = Rect::new(0, 0, self.area);
         let mut canvas = Canvas::root(frame, &self.theme);
         canvas.set_border(self.config.border);
-        self.status_bar.render(self.parts.status_bar, &mut canvas);
+        self.status_bar
+            .render(self.parts.status_bar, &mut self.layout, &mut canvas);
         self.scratch.render(&mut canvas);
         self.overlays
             .render(bounds, self.parts.scratch, &mut self.scratch, &mut canvas);
@@ -1325,6 +1353,43 @@ mod tests {
 
         editor.apply(server("/p/sub", ServerState::Untrusted));
         assert_eq!(editor.diagnostics().total().errors, 0);
+    }
+
+    #[test]
+    fn each_task_of_a_server_is_told_once() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let mut say = |state| {
+            editor.apply(Input::Server {
+                key: ServerKey {
+                    name: "ra".into(),
+                    root: Path::new("/p").into(),
+                },
+                state,
+            });
+            let told: Vec<_> = editor.messages().map(|(_, text)| text.to_owned()).collect();
+            told
+        };
+        let busy = |task: &str, percent| ServerState::Busy {
+            task: task.into(),
+            percent,
+        };
+
+        assert_eq!(say(ServerState::Starting), [""; 0], "no task yet");
+        assert_eq!(say(busy("indexing", None)), ["ra: indexing"]);
+        assert_eq!(
+            say(busy("indexing", Some(40))),
+            ["ra: indexing"],
+            "only further along"
+        );
+        assert_eq!(
+            say(busy("checking", Some(5))),
+            ["ra: indexing", "ra: checking"]
+        );
+        assert_eq!(
+            say(ServerState::Ready),
+            ["ra: indexing", "ra: checking"],
+            "done with all of them"
+        );
     }
 
     #[test]

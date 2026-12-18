@@ -19,6 +19,7 @@ az.workspace = true
 crossterm.workspace = true
 serde.workspace = true
 unicode-width.workspace = true
+wend-ui.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
