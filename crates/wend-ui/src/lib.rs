@@ -13,7 +13,8 @@
 //! [`Source`].
 //!
 //! A [`Stack`] of layers takes a key from the top down until a layer consumes it, a layer can be
-//! modal, and one can close on escape.
+//! modal, and one can close on escape. A [`Focus`] says which box of a layer has its keys, and
+//! goes through them in the order Tab does.
 //!
 //! A [`Loading`] is the wait for something, which shows a cover after a short while and spins it.
 //! What the cover is drawn over, an element or the whole screen, is for the consumer.
@@ -31,6 +32,7 @@ mod changes;
 mod easing;
 mod fixed;
 mod float;
+mod focus;
 mod id;
 mod layer;
 mod layout;
@@ -43,6 +45,7 @@ pub use changes::Changes;
 pub use easing::Easing;
 pub use fixed::Fixed;
 pub use float::{Float, Side};
+pub use focus::Focus;
 pub use id::Id;
 pub use layer::{Handled, Layer, Press, Stack};
 pub use layout::{Align, Direction, Insets, Layout, Placed, Size, Source, Spec, Target};

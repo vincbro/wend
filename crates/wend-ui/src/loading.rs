@@ -45,12 +45,14 @@ impl Loading {
         self.delay = delay;
     }
 
-    /// Begins to wait at `now`. One that has begun goes on from when it did, so a wait that is
-    /// asked for again, for another thing, doesn't start over and hide the cover or flash it.
+    /// Begins to wait at `now`, and takes it there, so with no delay the cover is up at once. One
+    /// that has begun goes on from when it did, so a wait that is asked for again, for another
+    /// thing, doesn't start over and hide the cover or flash it.
     pub fn start(&mut self, now: Duration) {
         if self.since.is_none() {
             self.since = Some(now);
         }
+        self.step(now);
         self.check_invariants();
     }
 
@@ -171,6 +173,16 @@ mod tests {
         assert_eq!(loading.frame(), None);
         loading.step(ms(1150));
         assert_eq!(loading.frame(), Some(0));
+        assert!(loading.is_dirty());
+    }
+
+    #[test]
+    fn with_no_delay_a_start_shows_the_cover_at_once() {
+        let mut loading = Loading::new(Duration::ZERO, ms(80), NonZeroU16::new(4).unwrap());
+
+        loading.start(ms(500));
+
+        assert_eq!(loading.frame(), Some(0), "with no step after it");
         assert!(loading.is_dirty());
     }
 

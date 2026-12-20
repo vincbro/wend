@@ -174,6 +174,33 @@ stack.finish_closing(|_layer| {});
 assert_eq!(stack.len(), 1);
 ```
 
+## Focus
+
+A layer with more than one box that takes keys owns a `Focus`: the boxes in the order Tab goes through them, and which has the keys. It says who, and the layer sends the key there.
+
+```rust
+use wend_ui::{Focus, Id};
+
+const QUERY: Id = Id::new(1);
+const RESULTS: Id = Id::new(2);
+const PREVIEW: Id = Id::new(3);
+
+let mut focus = Focus::new();
+focus.set_order(&[QUERY, RESULTS, PREVIEW]);
+assert_eq!(focus.current(), None);
+
+// Tab goes round the order, and Shift-Tab goes back
+assert_eq!(focus.focus_next(), Some(QUERY));
+assert_eq!(focus.focus_next(), Some(RESULTS));
+assert_eq!(focus.focus_previous(), Some(QUERY));
+assert_eq!(focus.focus_previous(), Some(PREVIEW));
+
+// A box that can't have the keys is refused, and a box that leaves takes the focus with it
+assert!(!focus.focus(Id::new(9)));
+focus.set_order(&[QUERY, RESULTS]);
+assert_eq!(focus.current(), None);
+```
+
 ## Drawing only what changed
 
 Mark every box from the bottom up with whether it is dirty, and `Changes` says which to draw. A box that moved, appeared or was under one that closed is worked out for you.
