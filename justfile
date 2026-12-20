@@ -17,6 +17,11 @@ setup:
 run *args:
     cargo run -p wend -- {{ args }}
 
+# Run a task on an agent CLI in this folder, through the orchestra: just agent [--model M] [--access read|edit|full] PROMPT
+[positional-arguments]
+agent *args:
+    cargo run -p wend -- agent ${@+"$@"}
+
 # Run the gallery of what wend draws, for trying new features: just dummy [scene]
 dummy *args:
     cargo run -p wend-dummy -- {{ args }}

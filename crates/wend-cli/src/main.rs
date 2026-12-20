@@ -32,6 +32,7 @@ use crate::{
     trust::Trust,
 };
 
+mod agent;
 mod args;
 mod config;
 mod editor_loop;
@@ -69,6 +70,7 @@ fn subcommand(command: &args::Command) -> Result<()> {
         args::Command::CheckConfig => print(&format!("{}\n", config::check()?)),
         args::Command::Theme(name) => print(config::theme::built_in(name)?),
         args::Command::ListThemes => print(&format!("{}\n", config::theme::names().join("\n"))),
+        args::Command::Agent(request) => agent::run(request),
         args::Command::Grammar(task) => {
             let said = grammar::run(task)?;
             if said.is_empty() {

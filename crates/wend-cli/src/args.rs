@@ -5,17 +5,22 @@ use std::{
 };
 
 use anyhow::{Result, bail};
+use wend_harness::Access;
 
-use crate::grammar::{Task, Which};
+use crate::{
+    agent,
+    grammar::{Task, Which},
+};
 
 const HELP: &str = "usage: wend [file]
        wend config default | check
        wend theme <name> | list
        wend grammar build [--all] [--force] [name…] | list | clean
+       wend agent [--model <name>] [--access read|edit|full] <prompt>
        wend --help | --version
 
 A file is opened as it is, and the first word is a subcommand only when it is one of
-`config`, `theme` and `grammar`. To open a file with one of those names, write `wend ./theme`
+`config`, `theme`, `grammar` and `agent`. To open a file with one of those names, write `wend ./theme`
 or `wend -- theme`.";
 
 /// What the command line asks wend to do.
@@ -35,6 +40,8 @@ pub(crate) enum Command {
     ListThemes,
     /// Build, list or clean the grammars.
     Grammar(Task),
+    /// Run a task on an agent CLI and show what it does.
+    Agent(agent::Request),
 }
 
 pub(crate) fn parse_args() -> Result<Command> {
@@ -49,6 +56,7 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
         Some("config") => config(&args[1..]),
         Some("theme") => theme(&args[1..]),
         Some("grammar") => grammar(&args[1..]),
+        Some("agent") => agent(&args[1..]),
         _ => edit(args),
     }
 }
@@ -101,6 +109,40 @@ fn grammar(args: &[OsString]) -> Result<Command> {
         }
         _ => bail!("{usage}"),
     }
+}
+
+fn agent(args: &[OsString]) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let usage = "usage: wend agent [--model <name>] [--access read|edit|full] <prompt>";
+    let mut prompt: Vec<String> = Vec::new();
+    let mut model = None;
+    let mut access = Access::ReadOnly;
+    let mut parser = lexopt::Parser::from_args(args.iter().cloned());
+    while let Some(argument) = parser.next()? {
+        match argument {
+            Long("model") | Short('m') => model = Some(parser.value()?.string()?.into()),
+            Long("access") => {
+                access = match parser.value()?.string()?.as_str() {
+                    "read" => Access::ReadOnly,
+                    "edit" => Access::Edit,
+                    "full" => Access::Full,
+                    _ => bail!("{usage}"),
+                };
+            }
+            // Words to the end are the prompt, so it can be written without quotes
+            Value(word) => prompt.push(word.string()?),
+            _ => bail!("{usage}"),
+        }
+    }
+    if prompt.is_empty() {
+        bail!("{usage}");
+    }
+    Ok(Command::Agent(agent::Request {
+        prompt: prompt.join(" ").into(),
+        model,
+        access,
+    }))
 }
 
 /// The arguments as text, which a subcommand takes no flags among.
@@ -211,6 +253,52 @@ mod tests {
             let error = parsed(args).unwrap_err().to_string();
             assert!(
                 error.starts_with("usage: wend grammar"),
+                "{args:?}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn agent_takes_the_words_after_its_flags_as_the_prompt() {
+        assert_eq!(
+            parsed(&["agent", "what", "does", "main", "do?"]).unwrap(),
+            Command::Agent(agent::Request {
+                prompt: "what does main do?".into(),
+                model: None,
+                access: Access::ReadOnly,
+            })
+        );
+        assert_eq!(
+            parsed(&[
+                "agent",
+                "--model",
+                "haiku",
+                "--access",
+                "edit",
+                "--",
+                "-x is odd"
+            ])
+            .unwrap(),
+            Command::Agent(agent::Request {
+                prompt: "-x is odd".into(),
+                model: Some("haiku".into()),
+                access: Access::Edit,
+            }),
+            "after the dashes even a flag is a word of the prompt"
+        );
+    }
+
+    #[test]
+    fn agent_with_the_wrong_words_says_how_to_use_it() {
+        for args in [
+            &["agent"][..],
+            &["agent", "--access", "root", "hi"],
+            &["agent", "--nope", "hi"],
+            &["agent", "--model"],
+        ] {
+            let error = parsed(args).unwrap_err().to_string();
+            assert!(
+                error.starts_with("usage: wend agent") || error.contains("model"),
                 "{args:?}: {error}"
             );
         }

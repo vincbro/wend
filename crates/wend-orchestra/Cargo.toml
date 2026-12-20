@@ -1,0 +1,24 @@
+[package]
+name = "wend-orchestra"
+description = "The system that runs wend's agents: which runs there are, what each did and what to start, with no process attached."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["agent", "orchestration", "sans-io"]
+categories = ["development-tools"]
+
+[lib]
+# Skip libtest's bench harness, the benches use criterion.
+bench = false
+
+[dependencies]
+wend-harness.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
