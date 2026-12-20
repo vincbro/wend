@@ -81,6 +81,8 @@ pub struct Animation {
     /// How long something that is waited for takes before it is covered with a spinner, so what
     /// comes at once flashes nothing. None covers it at once.
     pub loading_delay: Millis,
+    /// How long a write takes before the status bar says it is being saved.
+    pub saving_delay: Millis,
 }
 
 /// How the lines around a floating box are drawn, and the lines inside one.
@@ -122,6 +124,20 @@ pub struct Hover {
     pub max_width: u16,
     /// The most rows a box takes, its border included. Zero is as many as what it says needs.
     pub max_height: u16,
+}
+
+/// The menu of what a language server offers to complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Completion {
+    /// Whether it asks by itself as words are typed. A key asks either way.
+    pub auto: bool,
+    /// How long after the last key typed it asks, so a run of keys is one request.
+    pub delay: Millis,
+    /// The most rows the menu takes, its border included.
+    pub max_height: u16,
+    /// The most columns the menu takes, its border included.
+    pub max_width: u16,
 }
 
 /// The least severe of what is shown, each taking in the ones worse than it.

@@ -95,6 +95,9 @@ pub struct TextBox {
     open_marks: Vec<(usize, Severity)>,
     /// Scratch space for `word_backward`, kept so that its memory is reused.
     word_scratch: Vec<(usize, WordClass)>,
+    /// Scratch space for building inserted line breaks and indentation, kept so that its memory
+    /// is reused.
+    edit_scratch: String,
 
     desired_col: usize,
 
@@ -131,6 +134,7 @@ impl TextBox {
             next_marks: vec![],
             open_marks: vec![],
             word_scratch: vec![],
+            edit_scratch: String::new(),
 
             desired_col: 0,
 
@@ -264,6 +268,12 @@ impl TextBox {
             TextBoxAction::Revert => self.revert(),
         }
         self.check_invariants();
+    }
+
+    /// The bytes the selection covers, the whole of its last grapheme included.
+    #[must_use]
+    pub(crate) fn selected_range(&self) -> ops::Range<usize> {
+        self.selection_range()
     }
 
     #[must_use]

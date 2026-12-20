@@ -1,10 +1,11 @@
-//! The slide of a window up from under the screen as it opens, and back down as it closes.
+//! The unfolding of a window from its middle row as it opens, and its folding back as it closes.
 //!
-//! A window is drawn apart, onto a frame of its own, and laid over the screen as many rows lower
-//! as it still has to rise. What is drawn apart is kept, so that a window that closes can leave
-//! as it was: the overlay itself is closed at once and may show nothing any more.
+//! A window is drawn apart, onto a frame of its own, and laid over the screen as far as it has
+//! unfolded: the rows around its middle that are shown so far. What is drawn apart is kept, so
+//! that a window that closes can leave as it was: the overlay itself is closed at once and may
+//! show nothing any more.
 
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 
 use az::SaturatingAs;
 use wend_term::units;
@@ -17,33 +18,36 @@ use crate::{
     layout::Canvas,
 };
 
-/// What the values that make a window slide are part of, so that the screen is out of date when
+/// What the values that make a window unfold are part of, so that the screen is out of date when
 /// one changes.
 const OWNER: Id = Id::new(0);
 
-/// A window that is open: what it drew last, and the value that is how far under the screen it is.
+/// A window that is open: what it drew last, and the value that is how many of its rows are still
+/// folded away.
 #[derive(Debug)]
 struct Surface {
     shown: Shown,
     id: Id,
     frame: Frame,
-    /// Whether it has not been drawn yet, so it has not started to rise. The first draw clears it
-    /// whether or not a rise starts, since a time of none starts none.
+    /// Whether it has not been drawn yet, so it has not started to unfold. The first draw clears
+    /// it whether or not an unfolding starts, since a time of none starts none.
     is_new: bool,
 }
 
-/// A window that closed, and is on its way down.
+/// A window that closed, and is on its way to being folded away.
 #[derive(Debug)]
 struct Ghost {
     id: Id,
     frame: Frame,
     /// How many windows that stayed open are under it, which says what it is drawn over.
     depth: usize,
+    /// The rows of it that drew anything, which it folds away from the middle of.
+    span: Range<u16>,
     /// When it is out of sight.
     until: Duration,
 }
 
-/// The windows that are open or on their way down, and where each is in its slide.
+/// The windows that are open or on their way out, and how far each is unfolded.
 ///
 /// After every public call:
 /// - No two surfaces are of the same window, and no id is held by two of the surfaces and ghosts.
@@ -54,7 +58,7 @@ pub(super) struct Slides {
     animation: Animation,
     animator: Animator,
     surfaces: Vec<Surface>,
-    /// The windows on their way down, the lowest first.
+    /// The windows on their way out, the lowest first.
     ghosts: Vec<Ghost>,
     /// The size of the screen they were drawn for.
     area: Area,
@@ -102,7 +106,7 @@ impl Slides {
         for (index, id) in ids.iter().enumerate() {
             assert!(
                 !ids[..index].contains(id),
-                "an id is one window's, or two would slide as one"
+                "an id is one window's, or two would unfold as one"
             );
         }
         assert!(
@@ -144,7 +148,7 @@ impl Slides {
         self.tick(self.now.saturating_add(Duration::from_secs(3600)));
     }
 
-    /// When it next looks different, none while nothing slides.
+    /// When it next looks different, none while nothing unfolds.
     pub(super) fn next_wake(&self) -> Option<Duration> {
         self.animator.next_wake()
     }
@@ -154,7 +158,7 @@ impl Slides {
         self.animator.is_dirty(OWNER)
     }
 
-    /// Starts a draw on a screen of `area`. A window that was on its way down at another size is
+    /// Starts a draw on a screen of `area`. A window that was on its way out at another size is
     /// gone, since it would be drawn where it never was.
     pub(super) fn begin(&mut self, area: Area) {
         if area != self.area {
@@ -171,7 +175,7 @@ impl Slides {
         self.animator.clear_dirty();
     }
 
-    /// Draws `window` apart, and lays it over `canvas` where it is in its slide.
+    /// Draws `window` apart, and lays it over `canvas` how far it has unfolded.
     pub(super) fn draw(
         &mut self,
         shown: Shown,
@@ -207,19 +211,24 @@ impl Slides {
         if surface.is_new {
             surface.is_new = false;
             let open = self.animation.open.duration();
-            if let Some(top) = top_row(&surface.frame).filter(|_| !open.is_zero()) {
-                let hidden = units::of(area.rows - top);
-                self.animator.set(surface.id, hidden);
+            if let Some(span) = rows_of(&surface.frame).filter(|_| !open.is_zero()) {
+                self.animator
+                    .set(surface.id, units::of(span.end - span.start));
                 self.animator
                     .animate(self.now, surface.id, Fixed::ZERO, open, Easing::EaseOut);
             }
         }
-        let down = rows_down(&self.animator, surface.id);
-        canvas.lay_over(&surface.frame, down);
+        let hidden = rows_hidden(&self.animator, surface.id);
+        let shown = if hidden == 0 {
+            0..area.rows
+        } else {
+            rows_of(&surface.frame).map_or(0..0, |span| unfolded(&span, hidden))
+        };
+        canvas.lay_over(&surface.frame, shown);
         self.check_invariants();
     }
 
-    /// Takes what `shown` drew last, if it was drawn, and sends it down. `depth` is how many of
+    /// Takes what `shown` drew last, if it was drawn, and folds it away. `depth` is how many of
     /// the windows that stay open are under it.
     pub(super) fn closed(&mut self, shown: Shown, depth: usize) {
         let Some(index) = self
@@ -231,16 +240,20 @@ impl Slides {
         };
         let Surface { id, mut frame, .. } = self.surfaces.remove(index);
         let close = self.animation.close.duration();
-        let Some(top) = top_row(&frame).filter(|_| !close.is_zero()) else {
+        let Some(span) = rows_of(&frame).filter(|_| !close.is_zero()) else {
             self.animator.remove(id);
             self.check_invariants();
             return;
         };
         // Nobody is at the keys of what has left
         frame.forget_cursor();
-        let hidden = units::of(frame.area().rows - top);
-        self.animator
-            .animate(self.now, id, hidden, close, Easing::EaseIn);
+        self.animator.animate(
+            self.now,
+            id,
+            units::of(span.end - span.start),
+            close,
+            Easing::EaseIn,
+        );
         let at = self.ghosts.partition_point(|ghost| ghost.depth <= depth);
         self.ghosts.insert(
             at,
@@ -248,36 +261,51 @@ impl Slides {
                 id,
                 frame,
                 depth,
+                span,
                 until: self.now.saturating_add(close),
             },
         );
         self.check_invariants();
     }
 
-    /// Draws the windows on their way down that go over `depth` windows or fewer, from the one
+    /// Draws the windows on their way out that go over `depth` windows or fewer, from the one
     /// at `from` on, and returns where the ones left start.
     pub(super) fn draw_ghosts(&self, from: usize, depth: usize, canvas: &mut Canvas<'_>) -> usize {
         let mut next = from;
         while let Some(ghost) = self.ghosts.get(next).filter(|ghost| ghost.depth <= depth) {
-            canvas.lay_over(&ghost.frame, rows_down(&self.animator, ghost.id));
+            let hidden = rows_hidden(&self.animator, ghost.id);
+            canvas.lay_over(&ghost.frame, unfolded(&ghost.span, hidden));
             next += 1;
         }
         next
     }
 }
 
-/// How many rows lower than it is drawn the window of `id` is on the screen.
-fn rows_down(animator: &Animator, id: Id) -> u16 {
+/// How many rows of the window of `id` are folded away.
+fn rows_hidden(animator: &Animator, id: Id) -> u16 {
     animator.value(id).round().max(0).saturating_as()
 }
 
-/// The first row that a window drew on, none when it drew nothing. A window is always above the
-/// bottom layer, which is the text.
-fn top_row(frame: &Frame) -> Option<u16> {
-    frame
+/// The rows of a window of `span` that are shown when `hidden` of them are folded away, which
+/// are the ones around the middle, so a window grows out of its middle row and goes back into it.
+fn unfolded(span: &Range<u16>, hidden: u16) -> Range<u16> {
+    let hidden = hidden.min(span.end - span.start);
+    let above = hidden / 2;
+    let below = hidden - above;
+    span.start + above..span.end - below
+}
+
+/// The rows from the first to the last that a window drew on, none when it drew nothing. A
+/// window is always above the bottom layer, which is the text.
+fn rows_of(frame: &Frame) -> Option<Range<u16>> {
+    let mut rows = frame
         .iter()
-        .find(|(_, cell)| cell.layer != Layer::BOTTOM)
-        .map(|(at, _)| at.row)
+        .filter_map(|(at, cell)| (cell.layer != Layer::BOTTOM).then_some(at.row));
+    let first = rows.next()?;
+    let (first, last) = rows.fold((first, first), |(first, last), row| {
+        (first.min(row), last.max(row))
+    });
+    Some(first..last + 1)
 }
 
 #[cfg(test)]
@@ -289,7 +317,7 @@ mod tests {
     use crate::{
         config::{Config, Millis},
         frame::{Cell, CellPosition, Grapheme, Rect},
-        layout::{Element, Fit, Layout},
+        layout::Element,
         theme::Theme,
     };
 
@@ -301,10 +329,6 @@ mod tests {
     struct Window;
 
     impl Element for Window {
-        fn layout(&self) -> Layout {
-            Layout::Float(Fit::FILL)
-        }
-
         fn is_dirty(&self) -> bool {
             false
         }
@@ -335,29 +359,30 @@ mod tests {
         Duration::from_millis(millis)
     }
 
-    /// Draws the window on a screen and returns what is drawn, as the row the first `w` is on.
-    fn draw(slides: &mut Slides) -> (Frame, Option<u16>) {
+    /// Draws the window on a screen and returns what is drawn, as the rows the `w`s are on.
+    fn draw(slides: &mut Slides) -> (Frame, Option<Range<u16>>) {
         let mut frame = Frame::new(screen(), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         slides.begin(screen());
         slides.draw(Shown::Command, &mut canvas, |canvas| {
-            canvas.child(&mut Window, Rect::new(0, 0, screen()));
+            let all = Rect::new(0, 0, screen());
+            canvas.lifted(all).child(&mut Window, all);
         });
         slides.end();
-        let first = top_row(&frame);
+        let first = rows_of(&frame);
         (frame, first)
     }
 
-    fn ghosts(slides: &Slides) -> (Frame, Option<u16>) {
+    fn ghosts(slides: &Slides) -> (Frame, Option<Range<u16>>) {
         let mut frame = Frame::new(screen(), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         slides.draw_ghosts(0, usize::MAX, &mut canvas);
-        let first = top_row(&frame);
+        let first = rows_of(&frame);
         (frame, first)
     }
 
     #[test]
-    fn a_window_that_has_not_risen_yet_is_under_the_screen() {
+    fn a_window_that_has_not_unfolded_yet_shows_nothing() {
         let mut slides = slides(100, 100);
 
         let (frame, first) = draw(&mut slides);
@@ -367,20 +392,21 @@ mod tests {
     }
 
     #[test]
-    fn a_window_rises_to_where_it_is_drawn_and_stays() {
+    fn a_window_unfolds_from_its_middle_row_to_where_it_is_drawn_and_stays() {
         let mut slides = slides(100, 100);
         draw(&mut slides);
 
-        slides.tick(ms(50));
-        let (_, halfway) = draw(&mut slides);
+        slides.tick(ms(30));
+        let (_, begun) = draw(&mut slides);
         slides.tick(ms(100));
-        let (frame, risen) = draw(&mut slides);
+        let (frame, open) = draw(&mut slides);
 
+        let begun = begun.expect("some of it shows");
         assert!(
-            halfway.is_some_and(|row| row > 2),
-            "on its way: {halfway:?}"
+            begun.len() < 3 && begun.contains(&3),
+            "the middle row first: {begun:?}"
         );
-        assert_eq!(risen, Some(2), "where it is drawn");
+        assert_eq!(open, Some(2..5), "all of it, where it is drawn");
         assert_eq!(frame.cursor(), Some(CellPosition::new(1, 3)));
         assert_eq!(slides.next_wake(), None, "nothing is left to wait for");
     }
@@ -407,26 +433,28 @@ mod tests {
 
         let (frame, first) = draw(&mut slides);
 
-        assert_eq!(first, Some(2));
+        assert_eq!(first, Some(2..5));
         assert_eq!(frame.cursor(), Some(CellPosition::new(1, 3)));
         assert_eq!(slides.next_wake(), None);
     }
 
     #[test]
-    fn a_window_that_closes_goes_down_from_where_it_was_and_then_is_gone() {
+    fn a_window_that_closes_folds_into_its_middle_from_where_it_was_and_then_is_gone() {
         let mut slides = slides(0, 90);
         draw(&mut slides);
 
         slides.closed(Shown::Command, 0);
         let (frame, at_once) = ghosts(&slides);
-        assert_eq!(at_once, Some(2), "it starts where it was");
+        assert_eq!(at_once, Some(2..5), "it starts where it was");
         assert_eq!(frame.cursor(), None, "nothing is at its keys");
 
-        slides.tick(ms(45));
-        let (_, halfway) = ghosts(&slides);
+        slides.tick(ms(80));
+        let (_, folding) = ghosts(&slides);
         assert!(
-            halfway.is_some_and(|row| row > 2),
-            "going down: {halfway:?}"
+            folding
+                .clone()
+                .is_some_and(|rows| rows.len() < 3 && rows.contains(&3)),
+            "going into its middle: {folding:?}"
         );
 
         slides.tick(ms(90));
@@ -457,10 +485,10 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_closes_while_it_rises_goes_down_from_where_it_is() {
+    fn a_window_that_closes_while_it_unfolds_folds_from_where_it_is() {
         let mut slides = slides(100, 100);
         draw(&mut slides);
-        slides.tick(ms(50));
+        slides.tick(ms(30));
         let (_, on_its_way) = draw(&mut slides);
 
         slides.closed(Shown::Command, 0);
@@ -469,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_screen_size_drops_the_windows_on_their_way_down() {
+    fn a_new_screen_size_drops_the_windows_on_their_way_out() {
         let mut slides = slides(0, 90);
         draw(&mut slides);
         slides.closed(Shown::Command, 0);

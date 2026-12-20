@@ -39,7 +39,7 @@ assert!(second.len() < first.len());
 
 ## A window drawn apart
 
-A window can be drawn on a frame of its own and laid over the screen afterwards, as many rows lower as it still has to rise. Only what is above the bottom layer goes, and the cursor goes with it.
+A window can be drawn on a frame of its own and laid over the screen afterwards, only the rows of it that are shown so far, which is how it unfolds from its middle. Only what is above the bottom layer goes, and the cursor goes with it.
 
 ```rust
 use wend_term::frame::{Area, Cell, CellPosition, Frame, Grapheme, Layer};
@@ -55,14 +55,14 @@ window.write(CellPosition::new(0, 0), cell);
 window.put_cursor(CellPosition::new(0, 0), window_layer);
 
 let mut screen = Frame::new(Area::new(4, 3), None);
-screen.lay_over(&window, 2);
+screen.lay_over(&window, 0..2);
 
-assert_eq!(screen.get(CellPosition::new(0, 2)).grapheme.as_str_sanitize(), "w");
-assert_eq!(screen.cursor(), Some(CellPosition::new(0, 2)));
+assert_eq!(screen.get(CellPosition::new(0, 0)).grapheme.as_str_sanitize(), "w");
+assert_eq!(screen.cursor(), Some(CellPosition::new(0, 0)));
 
-// What falls under the last row is cut, and takes the cursor with it
+// What is in the rows left out is cut, and takes the cursor with it
 let mut cut = Frame::new(Area::new(4, 3), None);
-cut.lay_over(&window, 3);
+cut.lay_over(&window, 1..3);
 assert_eq!(cut.cursor(), None);
 ```
 

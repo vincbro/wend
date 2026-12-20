@@ -2,6 +2,7 @@
 
 use std::{
     env, fs,
+    ops::Range,
     path::PathBuf,
     sync::mpsc,
     time::{Duration, Instant},
@@ -10,6 +11,8 @@ use std::{
 use serde_json::{Value, json};
 use wend_core::{
     FilePath, Rope,
+    actions::ActionsAnswer,
+    completion::{CompletionAnswer, Trigger},
     config::Config,
     input::{HoverAnswer, Input},
     server::ServerState,
@@ -78,6 +81,20 @@ impl Client {
         lsp.hover(id, self.path(), version, at);
     }
 
+    /// Asks what can be done about the bytes `range` of the file, which holds `version`, as the
+    /// request `id`, with nothing wrong in it.
+    pub(super) fn code_actions(&self, id: u64, version: u64, range: Range<usize>) {
+        let lsp = self.lsp.as_ref().expect("the client isn't stopped");
+        lsp.code_actions(id, self.path(), version, range, Box::default());
+    }
+
+    /// Asks what to complete at byte `at` of the file, which holds `version`, as the request
+    /// `id`.
+    pub(super) fn complete(&self, id: u64, version: u64, at: usize, trigger: Trigger) {
+        let lsp = self.lsp.as_ref().expect("the client isn't stopped");
+        lsp.completion(id, self.path(), version, at, trigger);
+    }
+
     /// Takes the trust in the folder of the file away, as the user does with `:trust`.
     pub(super) fn distrust(&self) {
         let lsp = self.lsp.as_ref().expect("the client isn't stopped");
@@ -91,6 +108,27 @@ impl Client {
             Input::Hover { id: of, answer } if *of == id => Some(answer.clone()),
             _ => None,
         })
+    }
+
+    /// Waits for the answer to completion request `id`.
+    #[track_caller]
+    pub(super) fn completed(&mut self, id: u64) -> CompletionAnswer {
+        self.told("an answer to a completion", |input| match input {
+            Input::Completion { id: of, answer } if *of == id => Some(answer.clone()),
+            _ => None,
+        })
+    }
+
+    /// Waits for the answer to code action request `id`.
+    #[track_caller]
+    pub(super) fn acted(&mut self, id: u64) -> ActionsAnswer {
+        self.told(
+            "an answer to a request for code actions",
+            |input| match input {
+                Input::CodeActions { id: of, answer } if *of == id => Some(answer.clone()),
+                _ => None,
+            },
+        )
     }
 
     /// Ends the client, waits until the server has exited, and gives everything the server was

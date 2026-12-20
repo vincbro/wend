@@ -47,6 +47,7 @@ proptest! {
                 mode: Mode::Normal,
                 name: &name,
                 is_unsaved,
+                saving: (millis % 2 == 0).then(|| u16::try_from(millis % 30).unwrap_or(0)),
                 language: language.as_deref(),
                 line,
                 column,

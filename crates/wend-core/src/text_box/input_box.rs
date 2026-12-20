@@ -8,7 +8,7 @@ use crate::{
     config::{Config, Target},
     frame::{Area, Cell, CellPosition, Grapheme, Rect},
     input::{Mode, action::Action, key::Key},
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element},
     text_box::{Result, TextBox},
 };
 
@@ -112,10 +112,6 @@ impl InputBox {
 impl Element for InputBox {
     fn is_dirty(&self) -> bool {
         self.text_box.is_dirty()
-    }
-
-    fn layout(&self) -> Layout {
-        Layout::FILL
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {

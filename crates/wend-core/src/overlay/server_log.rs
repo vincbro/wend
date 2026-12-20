@@ -1,6 +1,9 @@
 use wend_ui::Handled;
 
-use super::{Overlay, Result, window::Share};
+use super::{
+    Overlay, Result,
+    window::{Shape, Share},
+};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -10,7 +13,7 @@ use crate::{
         action::{Action, OverlayAction, OverlayKind, ServersAction},
         key::Key,
     },
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element},
     output::Output,
     server::ServerKey,
     text_box::TextBox,
@@ -115,8 +118,8 @@ impl Overlay for ServerLogOverlay {
         Ok(self.log.set_config(config)?)
     }
 
-    fn share(&self) -> Option<Share> {
-        Some(Share { cols: 80, rows: 70 })
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Share(Share { cols: 80, rows: 70 }))
     }
 
     fn check_invariants(&self) {
@@ -135,10 +138,6 @@ impl Overlay for ServerLogOverlay {
 impl Element for ServerLogOverlay {
     fn is_dirty(&self) -> bool {
         self.is_filled || self.log.is_dirty()
-    }
-
-    fn layout(&self) -> Layout {
-        Layout::FILL
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {

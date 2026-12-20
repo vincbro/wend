@@ -4,9 +4,11 @@
 //! `[{"on": "initialize", "do": [{"reply": {"capabilities": {}}}]}]`. When a message with the
 //! method `on` comes, each action of `do` is done in order:
 //!
-//! - `{"reply": result}` answers the message, with its id.
+//! - `{"reply": result}` answers the message, with its id. `$FILE` in it is the URI of the file
+//!   the message is about.
 //! - `{"send": message}` sends `message` as it is.
 //! - `{"print": text}` writes `text` with no framing, as a server that prints to its output.
+//! - `{"sleep": milliseconds}` waits, as a server that is slow to start.
 //! - `{"exit": code}` ends the process.
 //!
 //! Every message it is sent is written down, one per line, in two places: on its error output,
@@ -20,6 +22,8 @@ use std::{
     fs::File,
     io::{self, Write},
     process::ExitCode,
+    thread,
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -44,6 +48,10 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             .filter_map(|rule| rule["do"].as_array())
             .flatten();
         for action in actions {
+            if let Some(millis) = action["sleep"].as_u64() {
+                thread::sleep(Duration::from_millis(millis));
+                continue;
+            }
             if let Some(code) = action["exit"].as_u64() {
                 return Ok(u8::try_from(code)?.into());
             }
@@ -57,6 +65,11 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
 /// What `action` writes, as the answer to `message` when it is one.
 fn bytes_of(action: &Value, message: &Value) -> Result<Vec<u8>, String> {
     if let Some(result) = action.get("reply") {
+        let uri = message["params"]["textDocument"]["uri"]
+            .as_str()
+            .unwrap_or_default();
+        let result: Value = serde_json::from_str(&result.to_string().replace("$FILE", uri))
+            .map_err(|err| err.to_string())?;
         let answer = json!({"jsonrpc": "2.0", "id": message["id"], "result": result});
         return Ok(framing::frame(&answer));
     }

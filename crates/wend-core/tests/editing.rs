@@ -1850,6 +1850,39 @@ mod search {
     }
 
     #[test]
+    fn with_no_delay_the_results_are_covered_from_the_key_until_they_come() {
+        let mut editor = editor_with(&covering_after(0), "abc", 100, 30);
+        let opened = last_frame(keys(&mut editor, " f"));
+        assert!(text(&opened).contains("Loading"), "from the key");
+
+        let found = Input::SearchResults {
+            id: 1,
+            text: "one.txt\ntwo.txt".into(),
+        };
+        exchange(&mut editor, found);
+        let shown = frame_at(&mut editor, Duration::from_secs(1));
+
+        assert!(text(&shown).contains("two.txt"), "they pop in");
+        assert!(!text(&shown).contains("Loading"), "and the cover is gone");
+    }
+
+    #[test]
+    fn with_no_delay_typing_covers_the_results_there_were_until_the_new_ones_come() {
+        let mut editor = editor_with(&covering_after(0), "abc", 100, 30);
+        keys(&mut editor, " f");
+        let found = Input::SearchResults {
+            id: 1,
+            text: "one.txt\ntwo.txt".into(),
+        };
+        exchange(&mut editor, found);
+        assert!(!text(&frame_at(&mut editor, Duration::from_secs(1))).contains("Loading"));
+
+        let typed = last_frame(keys(&mut editor, "o"));
+
+        assert!(text(&typed).contains("Loading"), "answered at once");
+    }
+
+    #[test]
     fn a_file_that_comes_before_the_delay_flashes_no_cover() {
         let mut editor = editor_with(&covering_after(50), "abc", 160, 30);
         let open = Action::Editor(EditorAction::OpenSearch(SearchKind::Files));

@@ -1,4 +1,4 @@
-use std::{ops::Range, path::Path, time::Duration};
+use std::{mem, ops::Range, path::Path, time::Duration};
 
 use wend_ui::{Handled, Layer, Press, Stack};
 
@@ -6,12 +6,13 @@ use crate::{
     FilePath,
     buffer::Buffer,
     config::Config,
-    frame::{Content, Rect},
+    diagnostics::Severity,
+    frame::{Cell, CellPosition, Content, Grapheme, Look, Rect},
     input::{
         action::{Action, OverlayAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{self, Canvas, Element, Layout, Pane},
+    layout::{self, Canvas, Element},
     output::Output,
     scratch::Scratch,
     server::ServerKey,
@@ -19,13 +20,17 @@ use crate::{
     text_box::{TextBox, hover_box::HoverBox},
 };
 
+mod actions;
+pub(crate) use actions::{ActionsOverlay, extend_diff_tints};
 mod command_line;
 pub(crate) use command_line::CommandLine;
 mod diagnostics;
 pub(crate) use diagnostics::{DiagnosticsOverlay, Entry};
 mod error;
 pub(crate) use error::{Error, Result};
+mod floats;
 mod hover;
+use floats::Floating;
 use hover::HoverOverlay;
 mod keymap;
 mod notifications;
@@ -47,7 +52,7 @@ mod trust;
 pub(crate) use trust::TrustOverlay;
 
 mod window;
-use window::Share;
+use window::Shape;
 
 /// What every window that floats over the editor does. What it is opened with differs, so
 /// each has a method of its own for that.
@@ -69,9 +74,9 @@ pub(crate) trait Overlay: Element {
         None
     }
 
-    /// The share of the screen its window takes, for one that is laid out with `wend-ui`. None
-    /// for one that still says where it is with `Element::layout`.
-    fn share(&self) -> Option<Share> {
+    /// How big its window is. None for one that draws itself, as the search, the hover box and
+    /// the messages do.
+    fn shape(&self) -> Option<Shape> {
         None
     }
 
@@ -81,7 +86,7 @@ pub(crate) trait Overlay: Element {
 
 /// A place in a text as it was at one time. What is said about it holds only for as long as all
 /// of it does.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Place {
     pub(crate) path: FilePath,
     pub(crate) version: u64,
@@ -95,6 +100,8 @@ enum Shown {
     Command,
     Search,
     Diagnostics,
+    /// What a language server offers to do, with a preview of each.
+    Actions,
     /// The box that reads what is wrong at the cursor.
     Hover,
     /// The box that reads what a language server says of the text at the cursor.
@@ -106,6 +113,28 @@ enum Shown {
     Trust,
     /// The messages, which are always there and aren't a window.
     Notifications,
+}
+
+/// Whether the completion menu is shown, keeping the suggestion buffer across updates so its
+/// memory is reused.
+#[derive(Debug)]
+enum MenuState {
+    Hidden(String),
+    /// The menu is drawn, with the inline suggestion text (empty when there is none).
+    Shown(String),
+}
+
+impl MenuState {
+    const fn is_shown(&self) -> bool {
+        matches!(self, Self::Shown(_))
+    }
+
+    fn suggestion(&self) -> Option<&str> {
+        match self {
+            Self::Shown(text) if !text.is_empty() => Some(text),
+            Self::Hidden(_) | Self::Shown(_) => None,
+        }
+    }
 }
 
 /// The layers over the editor's text: the windows that float over it, and the messages, which
@@ -131,6 +160,10 @@ pub(crate) struct Overlays {
     /// What the box of docs is about while it is drawn next to the cursor without being a layer,
     /// so it takes no keys. None while there is no such box, and always while a window is open.
     peeked: Option<Place>,
+    /// The menu of completions, which is next to the cursor and takes no keys, so it is not a
+    /// layer. It is drawn while `menu_state` is `Shown`.
+    menu: Box<HoverOverlay>,
+    menu_state: MenuState,
     /// What each window is laid out in as it is drawn, so that the memory of one is reused.
     layout: wend_ui::Layout,
     /// The windows on their way up or down.
@@ -146,6 +179,7 @@ struct Windows {
     command: Box<CommandLine>,
     search: Box<SearchOverlay>,
     diagnostics: Box<DiagnosticsOverlay>,
+    actions: Box<ActionsOverlay>,
     hover: Box<HoverOverlay>,
     docs: Box<HoverOverlay>,
     servers: Box<ServersOverlay>,
@@ -162,6 +196,7 @@ impl Windows {
             command: Box::new(CommandLine::new(config)?),
             search: Box::new(SearchOverlay::new(config)?),
             diagnostics: Box::new(DiagnosticsOverlay::new(config)?),
+            actions: Box::new(ActionsOverlay::new(config)?),
             hover: Box::new(HoverOverlay::new(config)?),
             docs: Box::new(HoverOverlay::new(config)?),
             servers: Box::new(ServersOverlay::new(config)?),
@@ -178,6 +213,7 @@ impl Windows {
             Shown::Command => &*self.command,
             Shown::Search => &*self.search,
             Shown::Diagnostics => &*self.diagnostics,
+            Shown::Actions => &*self.actions,
             Shown::Hover => &*self.hover,
             Shown::Docs => &*self.docs,
             Shown::Servers => &*self.servers,
@@ -194,6 +230,7 @@ impl Windows {
             Shown::Command => &mut *self.command,
             Shown::Search => &mut *self.search,
             Shown::Diagnostics => &mut *self.diagnostics,
+            Shown::Actions => &mut *self.actions,
             Shown::Hover => &mut *self.hover,
             Shown::Docs => &mut *self.docs,
             Shown::Servers => &mut *self.servers,
@@ -204,12 +241,13 @@ impl Windows {
         }
     }
 
-    fn all(&self) -> [&dyn Overlay; 11] {
+    fn all(&self) -> [&dyn Overlay; 12] {
         [
             &*self.test,
             &*self.command,
             &*self.search,
             &*self.diagnostics,
+            &*self.actions,
             &*self.hover,
             &*self.docs,
             &*self.servers,
@@ -220,12 +258,13 @@ impl Windows {
         ]
     }
 
-    fn all_mut(&mut self) -> [&mut dyn Overlay; 11] {
+    fn all_mut(&mut self) -> [&mut dyn Overlay; 12] {
         [
             &mut *self.test,
             &mut *self.command,
             &mut *self.search,
             &mut *self.diagnostics,
+            &mut *self.actions,
             &mut *self.hover,
             &mut *self.docs,
             &mut *self.servers,
@@ -247,6 +286,8 @@ impl Overlays {
             open,
             is_dirty: false,
             peeked: None,
+            menu: Box::new(HoverOverlay::sized_by(config, hover::menu_most)?),
+            menu_state: MenuState::Hidden(String::new()),
             layout: wend_ui::Layout::new(),
             slides: Slides::new(config.animation),
             windows: Windows::new(config)?,
@@ -265,6 +306,7 @@ impl Overlays {
     pub(crate) fn tick(&mut self, now: Duration) {
         self.windows.notifications.tick(now);
         self.windows.search.tick(now);
+        self.windows.shell.tick(now);
         self.slides.tick(now);
     }
 
@@ -281,9 +323,14 @@ impl Overlays {
             .contains(Shown::Search)
             .then(|| self.windows.search.next_wake())
             .flatten();
+        let shell = self
+            .contains(Shown::Shell)
+            .then(|| self.windows.shell.next_wake())
+            .flatten();
         [
             self.windows.notifications.next_wake(),
             search,
+            shell,
             self.slides.next_wake(),
         ]
         .into_iter()
@@ -302,6 +349,7 @@ impl Overlays {
         self.is_dirty
             || self.slides.is_dirty()
             || (self.peeked.is_some() && self.windows.docs.is_dirty())
+            || (self.menu_state.is_shown() && self.menu.is_dirty())
             || self
                 .open
                 .layers()
@@ -414,6 +462,24 @@ impl Overlays {
         self.windows.diagnostics.take_wanted()
     }
 
+    /// Opens the window of code actions, which is empty until the editor fills it.
+    pub(crate) fn open_actions(&mut self, outputs: &mut Vec<Output>) {
+        self.close_all(outputs);
+        self.windows.actions.open();
+        self.show(Shown::Actions);
+    }
+
+    /// The window of code actions, none while it is closed.
+    pub(crate) fn actions_mut(&mut self) -> Option<&mut ActionsOverlay> {
+        self.contains(Shown::Actions)
+            .then_some(&mut *self.windows.actions)
+    }
+
+    /// What was picked in the window of code actions, which may have closed by now.
+    pub(crate) fn take_picked_action(&mut self) -> Option<usize> {
+        self.windows.actions.take_wanted()
+    }
+
     /// Opens the box that reads what is wrong at the cursor of `scratch`, if anything is.
     /// Returns whether it opened.
     pub(crate) fn open_hover(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) -> bool {
@@ -442,6 +508,59 @@ impl Overlays {
         self.peeked = Some(of);
         self.is_dirty = true;
         self.check_invariants();
+    }
+
+    /// Shows the box of docs with `text`, which says they are on their way, as the box that
+    /// doesn't take the keys. What is open is left as it is, since it is whatever the user went on
+    /// to.
+    pub(crate) fn show_wait(&mut self, text: &str, of: Place) {
+        if self.is_open() {
+            return;
+        }
+        let hover = self.windows.docs.hover_box();
+        hover.set(text, &[], Content::Border);
+        hover.set_language(None);
+        hover.set_focused(false);
+        self.peeked = Some(of);
+        self.is_dirty = true;
+        self.check_invariants();
+    }
+
+    /// Shows the menu of completions with `text`, a line to each entry, and the line `marked`
+    /// picked out, next to the cursor. Its stretches are drawn as `tints` say, and `suggestion`
+    /// is what the entry picked adds after the cursor.
+    pub(crate) fn show_menu(
+        &mut self,
+        text: &str,
+        tints: &[(Range<usize>, Content)],
+        marked: usize,
+        suggestion: Option<&str>,
+    ) {
+        let hover = self.menu.hover_box();
+        hover.set(text, tints, Content::Border);
+        hover.text_box_mut().set_marked_line(Some(marked));
+        let mut suggestion_buf =
+            match mem::replace(&mut self.menu_state, MenuState::Hidden(String::new())) {
+                MenuState::Hidden(buf) | MenuState::Shown(buf) => buf,
+            };
+        suggestion_buf.clear();
+        if let Some(suggestion) = suggestion {
+            suggestion_buf.push_str(suggestion);
+        }
+        self.menu_state = MenuState::Shown(suggestion_buf);
+        self.is_dirty = true;
+        self.check_invariants();
+    }
+
+    /// Takes the menu of completions away, if it is shown.
+    pub(crate) fn hide_menu(&mut self) {
+        if let MenuState::Shown(mut buf) =
+            mem::replace(&mut self.menu_state, MenuState::Hidden(String::new()))
+        {
+            buf.clear();
+            self.menu_state = MenuState::Hidden(buf);
+            self.is_dirty = true;
+        }
     }
 
     /// The box of docs, while it is shown or open.
@@ -655,6 +774,7 @@ impl Overlays {
         for overlay in self.windows.all_mut() {
             overlay.set_config(config)?;
         }
+        self.menu.set_config(config)?;
         Ok(())
     }
 
@@ -673,39 +793,58 @@ impl Overlays {
         let Self {
             open,
             peeked,
+            menu,
+            menu_state,
             layout,
             slides,
             windows,
             ..
         } = self;
-        if peeked.is_some() {
-            windows.docs.set_anchor(scratch.hover_anchor());
-            canvas.child(&mut *windows.docs, bounds);
+        // Every box next to the cursor has its place before any is drawn
+        let anchor = scratch.hover_anchor();
+        let has = |shown| open.layers().iter().any(|layer| *layer.content() == shown);
+        let is_docs_shown = peeked.is_some() || has(Shown::Docs);
+        let placed = floats::place(
+            layout,
+            anchor,
+            &mut [
+                (Floating::Docs, is_docs_shown, &mut *windows.docs),
+                (Floating::Hover, has(Shown::Hover), &mut *windows.hover),
+                (Floating::Menu, menu_state.is_shown(), &mut **menu),
+            ],
+        );
+        if peeked.is_some()
+            && let Some(rect) = placed.docs
+        {
+            canvas.child(&mut *windows.docs, rect);
+        }
+        if menu_state.is_shown() {
+            if let (Some(text), Some((at, rect))) = (menu_state.suggestion(), anchor) {
+                draw_suggestion(text, at, rect, canvas);
+            }
+            if let Some(rect) = placed.menu {
+                canvas.child(&mut **menu, rect);
+            }
         }
         let mut ghost = 0;
         for index in 0..open.len() {
             ghost = slides.draw_ghosts(ghost, index, canvas);
             let shown = *open.layers()[index].content();
             match shown {
-                Shown::Hover => {
-                    windows.hover.set_anchor(scratch.hover_anchor());
-                    canvas.child(&mut *windows.hover, bounds);
-                }
-                Shown::Docs => {
-                    windows.docs.set_anchor(scratch.hover_anchor());
-                    canvas.child(&mut *windows.docs, bounds);
-                }
+                Shown::Hover => draw_placed(&mut *windows.hover, placed.hover, canvas),
+                Shown::Docs => draw_placed(&mut *windows.docs, placed.docs, canvas),
                 Shown::Notifications => {
                     // On the top layer of the cells too, so nothing is ever over a message
                     canvas.on_top().child(&mut *windows.notifications, free);
                 }
                 // It draws its own border, since its window moves inside what it is given
                 Shown::Search => slides.draw(shown, canvas, |canvas| {
-                    canvas.child(&mut *windows.search, bounds);
+                    canvas.lifted(bounds).child(&mut *windows.search, bounds);
                 }),
                 Shown::Test
                 | Shown::Command
                 | Shown::Diagnostics
+                | Shown::Actions
                 | Shown::Servers
                 | Shown::ServerLog
                 | Shown::Shell
@@ -727,6 +866,7 @@ impl Overlays {
         for overlay in self.windows.all() {
             overlay.check_invariants();
         }
+        self.menu.check_invariants();
         let layers = self.open.layers();
         let on_top: Option<Shown> = layers
             .last()
@@ -769,20 +909,32 @@ impl Overlays {
     }
 }
 
-/// Draws `overlay` as a window, in its share of `bounds` if it has one, and otherwise in the pane
-/// its layout makes.
+/// Draws `element` if the float layout gave it a rectangle.
+fn draw_placed(element: &mut impl Element, rect: Option<Rect>, canvas: &mut Canvas<'_>) {
+    if let Some(rect) = rect {
+        canvas.child(element, rect);
+    }
+}
+
+/// Draws `overlay` as a window of the size it says in `bounds`.
 fn render_window(
     overlay: &mut dyn Overlay,
     layout: &mut wend_ui::Layout,
     bounds: Rect,
     canvas: &mut Canvas<'_>,
 ) {
-    let Some(share) = overlay.share() else {
-        let mut pane = Pane::new(overlay.layout(), Filling(overlay));
-        canvas.child(&mut pane, bounds);
+    let Some(size) = overlay.shape() else {
+        debug_assert!(false, "only an overlay with a shape is drawn as a window");
         return;
     };
-    let parts = window::Parts::of(layout, bounds, share);
+    let parts = match size {
+        Shape::Share(share) => window::Parts::of(layout, bounds, share),
+        Shape::Content(content) => {
+            window::Parts::fitted(layout, bounds, content, &mut |cols, most| {
+                overlay.rows(cols, most)
+            })
+        }
+    };
     let mut canvas = canvas.lifted(parts.window);
     layout::draw_outline(parts.window, Content::Border, &mut canvas);
     canvas.child(&mut Filling(overlay), parts.inside);
@@ -796,15 +948,38 @@ impl Element for Filling<'_> {
         self.0.is_dirty()
     }
 
-    fn layout(&self) -> Layout {
-        Layout::FILL
-    }
-
     fn rows(&mut self, cols: u16, max: u16) -> u16 {
         self.0.rows(cols, max)
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         self.0.render(rect, canvas);
+    }
+}
+
+/// Draws `text` dim from `at`, the cursor, as far as `rect` goes, for what taking a completion
+/// would put there.
+fn draw_suggestion(text: &str, at: CellPosition, rect: Rect, canvas: &mut Canvas<'_>) {
+    let end = rect.col.saturating_add(rect.area.cols);
+    // A hint, drawn as the language servers' are: dim, and underlined
+    let look = Look {
+        content: Content::InlineHint,
+        diagnostic: Some(Severity::Hint),
+        ..Look::default()
+    };
+    let glyphs = text.chars().take_while(|&glyph| glyph != '\n');
+    for (col, glyph) in (at.col..end).zip(glyphs) {
+        // A glyph that isn't one cell wide would have to be told to its tails
+        if unicode_width::UnicodeWidthChar::width(glyph) != Some(1) {
+            break;
+        }
+        canvas.write(
+            CellPosition::new(col, at.row),
+            Cell {
+                grapheme: Grapheme::from_char(glyph),
+                look,
+                ..Cell::default()
+            },
+        );
     }
 }

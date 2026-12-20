@@ -4,17 +4,12 @@ use super::{Selection, Slot, SlotPosition, Spans, TextBox, Wrap};
 use crate::{
     frame::{Area, Cell, Content, Grapheme, Look, Rect, Selected},
     input::Mode,
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element},
 };
 
 impl Element for TextBox {
     fn is_dirty(&self) -> bool {
         self.is_dirty
-    }
-
-    /// Takes all the room it is given.
-    fn layout(&self) -> Layout {
-        Layout::FILL
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {

@@ -20,6 +20,18 @@ enum PendingChanges {
     Edits(Vec<Change>),
 }
 
+/// What a file that changed on disk means for the buffer of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reload {
+    /// The disk holds the clean text already, as after the buffer's own save.
+    Same,
+    /// The buffer has no unsaved edits, so `update` replaces its text.
+    Replaced,
+    /// The buffer has unsaved edits, and `update` would leave them standing on a clean text
+    /// they weren't made against.
+    Kept,
+}
+
 /// Holds a text, plus its clean state. Where it came from is not its business, a document
 /// pairs it with a path.
 ///
@@ -141,6 +153,19 @@ impl Buffer {
         }
         self.check_invariants();
         Ok(())
+    }
+
+    /// Says what `bytes`, the file as it is on disk now, would mean for this buffer. Nothing
+    /// changes, so a buffer with unsaved edits can be left alone.
+    pub(crate) fn reload_of(&self, bytes: &[u8]) -> Result<Reload> {
+        let content = Self::content(bytes)?;
+        Ok(if self.clean_rope == content {
+            Reload::Same
+        } else if self.is_dirty {
+            Reload::Kept
+        } else {
+            Reload::Replaced
+        })
     }
 
     /// Returns `bytes` as text, or says why it can't be: too long for the wrap's `u32`

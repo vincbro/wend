@@ -255,10 +255,15 @@ impl Model {
     fn perform(&mut self, action: TextBoxAction, selection: Selection) {
         match action {
             TextBoxAction::Insert(c) => {
-                let mut buf = [0; 4];
-                let inserted = c.encode_utf8(&mut buf);
                 let at = selection.start();
-                self.replace_within_limit(at, at, inserted);
+                if c == '\n' {
+                    let broken = broken_line(&self.text, at);
+                    self.replace_within_limit(at, at, &broken);
+                } else {
+                    let mut buf = [0; 4];
+                    let inserted = c.encode_utf8(&mut buf);
+                    self.replace_within_limit(at, at, inserted);
+                }
             }
             TextBoxAction::Delete => {
                 let to = selection.start();
@@ -276,11 +281,13 @@ impl Model {
             }
             TextBoxAction::OpenLine => {
                 let end = line_end(&self.text, selection.head());
-                self.replace_within_limit(end, end, "\n");
+                let opened = format!("\n{}", indent_after(&self.text, end));
+                self.replace_within_limit(end, end, &opened);
             }
             TextBoxAction::OpenLineAbove => {
                 let start = line_start(&self.text, selection.head());
-                self.replace_within_limit(start, start, "\n");
+                let opened = format!("{}\n", indent_of(&self.text, start));
+                self.replace_within_limit(start, start, &opened);
             }
             TextBoxAction::Revert => {
                 let clean = self.clean.clone();
@@ -307,6 +314,50 @@ impl Model {
         // Buffer::edit marks dirty without O(N) comparison against clean_rope
         self.dirty = true;
     }
+}
+
+/// What breaking the line at `at` puts there: the break, the blanks of the next line, and a
+/// closer's line when the break is between an opener and its closer.
+fn broken_line(text: &str, at: usize) -> String {
+    let indent = indent_after(text, at);
+    let own = indent_of(text, at);
+    let is_closer_next = text[at..]
+        .chars()
+        .next()
+        .is_some_and(|c| matches!(c, '}' | ')' | ']'));
+    if is_closer_next && indent.len() > own.len() {
+        format!("\n{indent}\n{own}")
+    } else {
+        format!("\n{indent}")
+    }
+}
+
+/// The blanks of the line byte `at` is on, at its start.
+fn indent_of(text: &str, at: usize) -> String {
+    let start = line_start(text, at);
+    let end = line_end(text, at);
+    text[start..end]
+        .chars()
+        .take_while(|&c| c == ' ' || c == '\t')
+        .collect()
+}
+
+/// The blanks a line started at `at` has: its own, and one step more after an opener.
+fn indent_after(text: &str, at: usize) -> String {
+    let mut indent = indent_of(text, at);
+    let opens = text[line_start(text, at)..at]
+        .chars()
+        .rev()
+        .find(|c| !c.is_whitespace())
+        .is_some_and(|c| matches!(c, '{' | '(' | '['));
+    if opens {
+        indent.push_str(if indent.starts_with(' ') {
+            "    "
+        } else {
+            "\t"
+        });
+    }
+    indent
 }
 
 fn line_count(text: &str) -> usize {

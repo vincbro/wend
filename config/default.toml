@@ -108,6 +108,7 @@ gP = "first_diagnostic"           # the first diagnostic
 "<leader>D" = "file_diagnostics"  # the diagnostics of the file
 "<leader>k" = "hover"             # show the docs of what is at the cursor
 "<leader>K" = "open_hover"        # go into them, to scroll and copy
+"<leader>a" = "code_actions"      # what the language server can do here
 
 [keys.scratch.select]
 ":" = "open_command_line"        # type a command
@@ -119,6 +120,18 @@ gP = "first_diagnostic"          # the first diagnostic
 "<leader>D" = "file_diagnostics" # the diagnostics of the file
 "<leader>k" = "hover"            # show the docs of what is at the cursor
 "<leader>K" = "open_hover"       # go into them, to scroll and copy
+"<leader>a" = "code_actions"     # what the language server can do about the selection
+
+# Keys in insert mode, for what the editor does and not the text box.
+[keys.scratch.insert]
+"<C-space>" = "complete"        # ask the language server what to complete
+"<tab>" = "tab"                 # the next of the completions when they are open, a tab if not
+"<S-tab>" = "complete_previous" # the previous of the completions
+"<enter>" = "enter"             # put the completion picked in the text, or break the line
+"<C-n>" = "complete_next"       # the next of the completions, which are asked for when there are none
+"<C-p>" = "complete_previous"   # the previous of the completions
+"<C-y>" = "complete_accept"     # put the completion picked in the text
+"<C-e>" = "complete_close"      # close the completions
 
 # What the test overlay binds over the shared keys.
 [keys.test.normal]
@@ -181,6 +194,13 @@ gP = "first_diagnostic"          # the first diagnostic
 # What the window that shows what a command prints binds over the shared keys.
 [keys.shell.normal]
 
+# What the window of code actions binds over the shared keys.
+[keys.actions.normal]
+"<enter>" = "pick_action" # do the action the cursor is on
+
+[keys.actions.select]
+"<enter>" = "pick_action" # do the action the cursor is on
+
 # What the list that asks whether a folder is trusted binds over the shared keys.
 [keys.trust.normal]
 "<enter>" = "pick_trust" # choose the line the cursor is on
@@ -223,6 +243,14 @@ padding = 1
 max_width = 80 # the most columns a box takes, its border included
 max_height = 0 # the most rows
 
+# The menu of what a language server offers to complete, which opens in insert mode. It is
+# picked from with the keys of `[keys.scratch.insert]`.
+[completion]
+auto = true     # whether it asks by itself as words are typed, and not only for a key
+delay = 80      # the milliseconds after the last key typed that it asks, so a run of keys is one request
+max_height = 10 # the most rows the menu takes, its border included
+max_width = 60  # the most columns
+
 # How what the language servers find wrong is shown in the text. A level is the least severe
 # shown, "error", "warning", "info" or "hint", each taking in the worse ones, or "off".
 [diagnostics]
@@ -247,19 +275,23 @@ motion = "together"
 
 [animation]
 # How long each takes, in milliseconds. 0 turns it off, and the thing is just there.
-# A window slides up from under the screen when it opens, and down again when it closes.
-open = 140
-close = 90
+# A window unfolds from its middle row when it opens, and folds back into it when it closes.
+open = 100
+close = 80
 # What is open changing size, such as the search as its results come and go.
-resize = 140
+resize = 100
 # A message sliding in, sliding out, and the others making room.
-message_in = 220
-message_out = 180
-message_move = 180
+message_in = 100
+message_out = 100
+message_move = 100
 # How long something that is waited for takes before it is covered with a spinner, such as the
-# preview of a file. What comes sooner flashes nothing, so something like 50 is what to use. It is
-# 0 for now, which covers it at once, so the cover is seen while it is tried.
+# results of a search or the preview of a file. 0 covers it at once, so a key is answered at once
+# and what it asks for pops in when it is there, which may flash for what comes quickly. Something
+# like 50 flashes nothing for what comes sooner than that.
 loading_delay = 0
+# How long a write takes before the status bar shows a spinner for it. It covers nothing, so a
+# short wait is better left unseen.
+saving_delay = 150
 
 # Which language a file is, by the ending of its name. A language is any name, and its
 # table can hold more than the endings (the frontend reads the rest). An ending that starts with a

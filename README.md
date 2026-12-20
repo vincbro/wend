@@ -27,10 +27,11 @@ wend config check        # read your config and say what is wrong with it
 wend theme <name>        # print a built-in theme
 wend theme list          # the names of the themes you can use
 wend grammar build       # build the grammars your languages use (also: list, clean)
+wend agent "prompt"      # run a task on an agent CLI (Claude Code) and watch it work
 wend --help              # and --version
 ```
 
-A file is opened as it is, so `EDITOR=wend` works for `git commit` and the like. The first word is a subcommand only when it is `config`, `theme` or `grammar`. To open a file with one of those names, write `wend ./theme` or `wend -- theme`.
+A file is opened as it is, so `EDITOR=wend` works for `git commit` and the like. The first word is a subcommand only when it is `config`, `theme`, `grammar` or `agent`. To open a file with one of those names, write `wend ./theme` or `wend -- theme`.
 
 ## What works today
 
@@ -42,10 +43,10 @@ A file is opened as it is, so `EDITOR=wend` works for `git commit` and the like.
 - **Shell commands.** `:sh ls | wc -l` runs a command and shows what it prints in a window as it comes in, with the same keys as the text, so it can be searched and scrolled. Closing the window with `Esc` stops the command.
 - **Search the project.** `<leader>f` lists the files that match a query and `<leader>/` the lines that do, and `Enter` opens the result.
 - **Config and themes.** One file for every setting and key, and eleven built-in themes.
-- **Language server diagnostics.** Configured language servers start for trusted project roots, report diagnostics inline, underlined, in a hover box, and in a diagnostics list, and show their status and logs. `<space>k` shows what the server says of the text under the cursor, such as its type and docs, and `<space>K` goes into it to scroll and copy.
+- **Language server diagnostics.** Configured language servers start for trusted project roots, report diagnostics inline, underlined, in a hover box, and in a diagnostics list, and show their status and logs. `<space>k` shows what the server says of the text under the cursor, such as its type and docs, and `<space>K` goes into it to scroll and copy. `<space>a` lists what the server can do about the selection, with a preview of the change each one makes, and `Enter` does it. In insert mode, completions come up as you type words, each with a mark of its kind and what the server says it is. `Tab` and `Shift-Tab` go through them, `Enter` takes the one picked (the rest of its word shows dim in the text, and what it imports shows under the list), and `Esc` closes them. A new line, with `Enter`, `o` or `O`, starts at the depth of the line it comes from, one deeper after `{`, `(` or `[`.
 - **Fast drawing.** Only the cells that changed since the last frame are written to the terminal.
 
-Not yet: waypoints, LSP requests (go to definition, completion, rename), live file watching, remote editing. [TODO.md](TODO.md) has the order they come in.
+Not yet: waypoints, more LSP requests (go to definition, rename), merging a change on disk into unsaved edits (a warning says so for now), remote editing. [TODO.md](TODO.md) has the order they come in.
 
 ## Keys
 
@@ -174,6 +175,9 @@ The code is split into crates, each with a README that shows how it is used:
 | [`wend-cli`](crates/wend-cli/README.md) | the terminal frontend, the `wend` binary |
 | [`wend-term`](crates/wend-term/README.md) | a frame of cells, and drawing the ones that changed |
 | [`wend-ui`](crates/wend-ui/README.md) | layout, layers and animation, with no idea of a terminal |
+| [`wend-harness`](crates/wend-harness/README.md) | what wend asks of an agent CLI and what comes back, with no process attached |
+| [`wend-claude`](crates/wend-claude/README.md) | Claude Code as a `wend-harness` driver |
+| [`wend-orchestra`](crates/wend-orchestra/README.md) | which agent runs there are and what each did, with no process attached |
 | [`wend-dummy`](crates/wend-dummy/README.md) | a gallery for trying what wend draws without the editor |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the module layout.

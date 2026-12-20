@@ -4,6 +4,8 @@ use crop::Rope;
 
 use crate::{
     FilePath,
+    actions::ActionsAnswer,
+    completion::{CompletionAnswer, Resolved},
     config::{Config, LanguageSettings},
     diagnostics::{Diagnostic, Unit},
     frame::{Area, Frame},
@@ -83,7 +85,7 @@ pub enum Input {
     Action(Action),
     Resize(Area),
     Key(Key),
-    /// What the file at `path` holds now, whether the editor asked for it or it changed. `name`
+    /// What the file at `path` holds, which the editor asked for with `Output::Read`. `name`
     /// is what it was asked for by, which differs from `path` when a link was followed: it is
     /// what the user is shown, and which language the file is written in is the editor's to say
     /// from its ending. `line` is the one `Output::Read` carried, which the frontend sends back
@@ -93,6 +95,14 @@ pub enum Input {
         name: Box<Path>,
         bytes: Box<[u8]>,
         line: Option<usize>,
+    },
+    /// What the open file at `path` holds now, after it changed on the disk. A file without
+    /// unsaved edits follows it, and one with them is left as it is and the user is told. What
+    /// the editor wrote itself comes back this way too, and is no change. A file that isn't
+    /// open is ignored.
+    Changed {
+        path: FilePath,
+        bytes: Box<[u8]>,
     },
     /// The file at `path` does not exist on disk. Opening a new path starts an empty buffer;
     /// reopening a path that is already open keeps its existing text.
@@ -181,6 +191,22 @@ pub enum Input {
     Hover {
         id: u64,
         answer: HoverAnswer,
+    },
+    /// The answer to `Output::CodeActions` with the same `id`.
+    CodeActions {
+        id: u64,
+        answer: ActionsAnswer,
+    },
+    /// The answer to `Output::Completion` with the same `id`.
+    Completion {
+        id: u64,
+        answer: CompletionAnswer,
+    },
+    /// The answer to `Output::ResolveCompletion` with the same `id`, none when it couldn't be
+    /// answered.
+    CompletionResolved {
+        id: u64,
+        resolved: Option<Resolved>,
     },
     /// Everything the language server `server` now finds wrong with the file at `path`, which
     /// replaces what it said before, so an empty list clears it. `version` is the one of

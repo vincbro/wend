@@ -53,6 +53,9 @@ pub(crate) fn theme() -> Theme {
         error: foreground(Content::Error),
         info: foreground(Content::Info),
         warning: foreground(Content::Warning),
+        diff_removed: foreground(Content::DiffRemoved),
+        diff_added: foreground(Content::DiffAdded),
+        diff_hunk: foreground(Content::DiffHunk),
         current_line: modifiers(Modifiers::DIM),
         diagnostic_error: underline(Underline::Line),
         diagnostic_warning: underline(Underline::Double),
@@ -128,6 +131,9 @@ fn foreground(content: Content) -> Option<Color> {
         Content::Error => 19,
         Content::Info => 20,
         Content::Warning => 21,
+        Content::DiffRemoved => 22,
+        Content::DiffAdded => 23,
+        Content::DiffHunk => 24,
     };
     Some(Color::indexed(index))
 }
@@ -252,6 +258,9 @@ const PLAIN_AND_NAMED: &[Content] = &[
     Content::Error,
     Content::Info,
     Content::Warning,
+    Content::DiffRemoved,
+    Content::DiffAdded,
+    Content::DiffHunk,
 ];
 
 const HIGHLIGHTS: &[Highlight] = &[

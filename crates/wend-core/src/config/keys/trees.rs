@@ -81,6 +81,7 @@ impl Keys {
             Target::Overlay(OverlayKind::Servers),
             Target::Overlay(OverlayKind::Shell),
             Target::Overlay(OverlayKind::Trust),
+            Target::Overlay(OverlayKind::Actions),
         ] {
             self.trees(target)?;
         }
@@ -116,6 +117,7 @@ impl Keys {
             Target::Overlay(OverlayKind::Servers) => Some(&self.servers),
             Target::Overlay(OverlayKind::Shell) => Some(&self.shell),
             Target::Overlay(OverlayKind::Trust) => Some(&self.trust),
+            Target::Overlay(OverlayKind::Actions) => Some(&self.actions),
         }
     }
 }

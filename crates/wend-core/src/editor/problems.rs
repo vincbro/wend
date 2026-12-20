@@ -4,6 +4,7 @@ use std::{fmt::Write, ops::Range};
 
 use super::{Editor, MessageKind};
 use crate::{
+    actions,
     diagnostics::{Item, Ranges, Severity},
     input::action::ScratchAction,
     overlay::Entry,
@@ -44,6 +45,25 @@ impl Editor {
             )
         });
         problems
+    }
+
+    /// What is wrong at `range`, or touching it, for a language server to see what the user is
+    /// looking at.
+    pub(super) fn problems_in(&self, range: &Range<usize>) -> Box<[actions::Problem]> {
+        self.problems()
+            .into_iter()
+            .filter_map(|problem| {
+                (problem.range.start <= range.end && range.start <= problem.range.end).then(|| {
+                    actions::Problem {
+                        range: problem.range,
+                        severity: problem.item.severity,
+                        message: problem.item.message.clone(),
+                        source: problem.item.source.clone(),
+                        code: problem.item.code.clone(),
+                    }
+                })
+            })
+            .collect()
     }
 
     /// Hands the scratch everything that is wrong with the file shown.

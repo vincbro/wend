@@ -50,6 +50,7 @@ mod search;
 mod shell;
 mod theme;
 mod trust;
+mod watch;
 
 fn main() -> Result<()> {
     let command = args::parse_args()?;
@@ -120,6 +121,7 @@ fn edit(file: Option<Box<Path>>) -> Result<()> {
         shell::Shell::new(input_tx.clone()),
         lsp,
         languages,
+        watch::Watch::new(input_tx.clone()),
         input_tx.clone(),
     );
 

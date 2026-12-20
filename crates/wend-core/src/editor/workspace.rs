@@ -11,7 +11,7 @@ use crop::Rope;
 use super::{Error, Result};
 use crate::{
     FilePath,
-    buffer::{Buffer, Change},
+    buffer::{Buffer, Change, Reload},
     config::{LanguageSettings, Languages},
     diagnostics::Store,
     input::GrammarFiles,
@@ -156,6 +156,33 @@ impl Workspace {
         let hidden_file = self.shown.replace(file);
         self.documents.push(Document::new(hidden_file, hidden));
         Ok(())
+    }
+
+    /// Takes in what the file at `path` holds now, which it didn't change by being shown. A
+    /// document without unsaved edits follows the disk, and one with them is left as it is.
+    /// Returns none for a file that isn't open.
+    pub(super) fn changed(
+        &mut self,
+        scratch: &mut Scratch,
+        path: &FilePath,
+        bytes: &[u8],
+    ) -> Result<Option<Reload>> {
+        if self.shown_path() == Some(path) {
+            let reload = scratch.buffer().reload_of(bytes)?;
+            if reload == Reload::Replaced {
+                scratch.update(bytes)?;
+            }
+            return Ok(Some(reload));
+        }
+        let Some(index) = self.hidden_index(path) else {
+            return Ok(None);
+        };
+        let document = &mut self.documents[index];
+        let reload = document.buffer().reload_of(bytes)?;
+        if reload == Reload::Replaced {
+            document.update(bytes)?;
+        }
+        Ok(Some(reload))
     }
 
     /// Shows `file` when nothing exists at its path on disk. An already-open document at that

@@ -19,6 +19,9 @@ pub(super) struct Facts<'a> {
     pub(super) mode: Mode,
     pub(super) name: &'a str,
     pub(super) is_unsaved: bool,
+    /// The frame of the spinner that takes the place of the dot while the file is written, none
+    /// while it isn't, or isn't taking long.
+    pub(super) saving: Option<u16>,
     pub(super) language: Option<&'a str>,
     /// Counted from 1, as `column` is.
     pub(super) line: usize,
@@ -126,6 +129,7 @@ pub(super) struct StatusBar {
     mode: Mode,
     name: String,
     is_unsaved: bool,
+    saving: Option<u16>,
     /// Empty for plain text.
     language: String,
     line: usize,
@@ -162,6 +166,7 @@ impl StatusBar {
             mode: Mode::Normal,
             name: String::new(),
             is_unsaved: false,
+            saving: None,
             language: String::new(),
             // No document has these, so the first facts are written
             line: 0,
@@ -199,9 +204,13 @@ impl StatusBar {
     /// Makes `facts` what the row says.
     pub(super) fn update(&mut self, facts: &Facts<'_>) {
         let language = facts.language.unwrap_or_default();
-        if self.mode != facts.mode || self.is_unsaved != facts.is_unsaved {
+        if self.mode != facts.mode
+            || self.is_unsaved != facts.is_unsaved
+            || self.saving != facts.saving
+        {
             self.mode = facts.mode;
             self.is_unsaved = facts.is_unsaved;
+            self.saving = facts.saving;
             self.is_dirty = true;
         }
         if self.name != facts.name || self.language != language {
@@ -355,9 +364,15 @@ impl StatusBar {
             .find(|&least| taken + self.right_cols(least) <= cols)
     }
 
+    /// Whether a dot stands after the name: for unsaved changes, and as a spinner while the file
+    /// is written.
+    fn has_dot(&self) -> bool {
+        self.is_unsaved || self.saving.is_some()
+    }
+
     /// The columns of the name, with the dot of unsaved changes after it.
     fn name_cols(&self) -> usize {
-        self.name.width() + if self.is_unsaved { 2 } else { 0 }
+        self.name.width() + if self.has_dot() { 2 } else { 0 }
     }
 
     /// Adds the pieces of the right side to `layout`, each after its gap, and the column after
@@ -466,7 +481,11 @@ impl StatusBar {
         if let Some(name) = layout.rect(NAME).map(units::to_cells) {
             let style = Look::from(Content::Status);
             let end = text::write(&mut canvas, name, 0, 0, &self.name, style);
-            if self.is_unsaved {
+            if let Some(frame) = self.saving {
+                let frame = spinner::FRAMES[usize::from(frame) % spinner::FRAMES.len()];
+                let after = text::write(&mut canvas, name, 0, end, " ", style);
+                text::write(&mut canvas, name, 0, after, frame, style);
+            } else if self.is_unsaved {
                 text::write(&mut canvas, name, 0, end, " ●", style);
             }
         }
@@ -574,6 +593,7 @@ mod tests {
             mode: Mode::Normal,
             name,
             is_unsaved: false,
+            saving: None,
             language: Some("rust"),
             line: 3,
             column: 7,
@@ -750,6 +770,26 @@ mod tests {
         };
 
         assert!(row(&unsaved, 50).contains("a.rs ●"));
+    }
+
+    #[test]
+    fn a_spinner_takes_the_place_of_the_dot_while_the_file_is_written() {
+        let saving = Facts {
+            is_unsaved: true,
+            saving: Some(1),
+            ..facts("a.rs")
+        };
+        let written = Facts {
+            saving: Some(2),
+            ..facts("a.rs")
+        };
+
+        assert!(row(&saving, 50).contains("a.rs ⠙"));
+        assert!(!row(&saving, 50).contains('●'));
+        assert!(
+            row(&written, 50).contains("a.rs ⠹"),
+            "also when it is clean"
+        );
     }
 
     #[test]

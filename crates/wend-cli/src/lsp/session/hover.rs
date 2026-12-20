@@ -1,28 +1,7 @@
 //! What a hover request says and how its answer is read.
 
-use az::SaturatingAs;
-use lsp_types::Position;
 use serde_json::Value;
-use wend_core::{Rope, diagnostics::Unit, input::HoverAnswer};
-
-/// Where byte `at` of `rope` is, as a server that counts in `unit` says it. None when `at` isn't
-/// the start of a character or the end of the text.
-pub(super) fn position(rope: &Rope, unit: Unit, at: usize) -> Option<Position> {
-    if at > rope.byte_len() || !rope.is_char_boundary(at) {
-        return None;
-    }
-    let line = rope.line_of_byte(at);
-    let start = rope.byte_of_line(line);
-    let before = rope.byte_slice(start..at);
-    let column = match unit {
-        Unit::Utf8 => before.byte_len(),
-        Unit::Utf16 => before.chars().map(char::len_utf16).sum(),
-    };
-    Some(Position::new(
-        line.saturating_as::<u32>(),
-        column.saturating_as::<u32>(),
-    ))
-}
+use wend_core::input::HoverAnswer;
 
 /// Reads the response to a hover request.
 pub(super) fn answer(message: &Value) -> HoverAnswer {
@@ -72,29 +51,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-
-    fn at(text: &str, unit: Unit, at: usize) -> Option<(u32, u32)> {
-        position(&Rope::from(text), unit, at).map(|at| (at.line, at.character))
-    }
-
-    #[test]
-    fn a_column_is_counted_in_the_unit_of_the_server() {
-        let text = "a\né😀x";
-        assert_eq!(at(text, Unit::Utf8, 8), Some((1, 6)));
-        assert_eq!(at(text, Unit::Utf16, 8), Some((1, 3)));
-    }
-
-    #[test]
-    fn the_end_of_the_text_has_a_position() {
-        assert_eq!(at("", Unit::Utf16, 0), Some((0, 0)));
-        assert_eq!(at("a\n", Unit::Utf16, 2), Some((1, 0)));
-    }
-
-    #[test]
-    fn a_byte_inside_a_character_or_past_the_text_has_none() {
-        assert_eq!(at("é", Unit::Utf8, 1), None);
-        assert_eq!(at("a", Unit::Utf8, 2), None);
-    }
 
     fn of(result: &Value) -> HoverAnswer {
         answer(&json!({"id": 3, "result": result}))

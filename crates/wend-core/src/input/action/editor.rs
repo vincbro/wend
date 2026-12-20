@@ -30,6 +30,25 @@ pub enum EditorAction {
     ShowHover,
     /// Gives the keys to that box, asking for it first when it isn't up.
     OpenHover,
+    /// Asks the language server what it can do about the selection, and lists what it offers
+    /// with a preview of what each would change.
+    OpenActions,
+    /// Asks the language server what to complete at the cursor, and opens the menu with what it
+    /// offers.
+    Complete,
+    /// Moves to the next entry of the menu of completions, which is open.
+    CompleteNext,
+    /// What `Tab` does: the next entry of the completions when they are open, and a tab when
+    /// they are not.
+    CompleteNextOrTab,
+    CompletePrevious,
+    /// Puts the entry of the menu the cursor is on in the text.
+    CompleteAccept,
+    /// What `Enter` does: puts the entry of the completions in the text when they are open, and
+    /// breaks the line when they are not.
+    CompleteAcceptOrNewline,
+    /// Closes the menu of completions.
+    CompleteClose,
     /// Opens the list of the language servers.
     OpenServers,
     /// Opens the list that asks whether the folder the editor works in is trusted.
@@ -91,6 +110,14 @@ impl EditorAction {
             Self::OpenFileDiagnostics => "file_diagnostics",
             Self::ShowHover => "hover",
             Self::OpenHover => "open_hover",
+            Self::OpenActions => "code_actions",
+            Self::Complete => "complete",
+            Self::CompleteNext => "complete_next",
+            Self::CompleteNextOrTab => "tab",
+            Self::CompletePrevious => "complete_previous",
+            Self::CompleteAccept => "complete_accept",
+            Self::CompleteAcceptOrNewline => "enter",
+            Self::CompleteClose => "complete_close",
             Self::OpenServers => "lsp",
             Self::OpenTrust => "trust",
             Self::Shell(_) => "shell",
@@ -112,6 +139,16 @@ impl EditorAction {
             Self::OpenFileDiagnostics => "list the diagnostics of the file",
             Self::ShowHover => "show the docs of what is at the cursor",
             Self::OpenHover => "go into the docs of what is at the cursor",
+            Self::OpenActions => "list what the language server can do here",
+            Self::Complete => "ask the language server what to complete",
+            Self::CompleteNext => "the next entry of the completions",
+            Self::CompleteNextOrTab => "the next entry of the completions, or a tab",
+            Self::CompletePrevious => "the previous entry of the completions",
+            Self::CompleteAccept => "put the entry of the completions in the text",
+            Self::CompleteAcceptOrNewline => {
+                "put the entry of the completions in the text, or break the line"
+            }
+            Self::CompleteClose => "close the completions",
             Self::OpenServers => "list the language servers",
             Self::OpenTrust => "choose whether this folder is trusted",
             Self::Shell(_) => "run a command and show its output",
@@ -131,6 +168,14 @@ impl EditorAction {
             "file_diagnostics" => Self::OpenFileDiagnostics,
             "hover" => Self::ShowHover,
             "open_hover" => Self::OpenHover,
+            "code_actions" => Self::OpenActions,
+            "complete" => Self::Complete,
+            "complete_next" => Self::CompleteNext,
+            "tab" => Self::CompleteNextOrTab,
+            "complete_previous" => Self::CompletePrevious,
+            "complete_accept" => Self::CompleteAccept,
+            "enter" => Self::CompleteAcceptOrNewline,
+            "complete_close" => Self::CompleteClose,
             "lsp" => Self::OpenServers,
             "trust" => Self::OpenTrust,
             "quit" | "q" => Self::Quit,

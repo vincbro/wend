@@ -32,4 +32,8 @@ pub enum Failure {
     /// What the user picked about trust could not be saved, so it only holds until the end.
     #[error("cannot save what is trusted: {reason}")]
     Trust { reason: Box<str> },
+    /// The frontend can't watch the open files for changes, so the ones that change on the
+    /// disk stay as they were until they are read again.
+    #[error("cannot watch for changes: {reason}")]
+    Watch { reason: Box<str> },
 }

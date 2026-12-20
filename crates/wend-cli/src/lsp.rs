@@ -6,6 +6,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    ops::Range,
     path::Path,
     sync::mpsc,
     thread,
@@ -15,8 +16,10 @@ use std::{
 use serde_json::Value;
 use wend_core::{
     FilePath,
+    actions::Problem,
+    completion::Trigger,
     config::{self, Server},
-    input::{Failure, HoverAnswer, Input, Message as InputMessage},
+    input::{Failure, Input, Message as InputMessage},
     server::{ServerKey, ServerState},
 };
 
@@ -24,7 +27,7 @@ use crate::{
     language::Languages,
     lsp::{
         process::{Heard, Process},
-        session::Session,
+        session::{Ask, Session},
     },
     real_path,
     trust::Trust,
@@ -55,11 +58,11 @@ enum Message {
     Close {
         path: FilePath,
     },
-    Hover {
+    Ask {
         id: u64,
         path: FilePath,
         version: u64,
-        at: usize,
+        ask: Ask,
     },
     Saved {
         path: FilePath,
@@ -119,18 +122,55 @@ impl Lsp {
         }
     }
 
-    /// Closes the document at `path` on the server that was told of it.
     /// Asks the server of the document at `path` what it says of byte `at`, in the text of
     /// `version`. The answer is an `Input::Hover` with `id`.
     pub(crate) fn hover(&self, id: u64, path: FilePath, version: u64, at: usize) {
-        drop(self.messages.send(Message::Hover {
+        self.ask(id, path, version, Ask::Hover { at });
+    }
+
+    /// Asks the server of the document at `path` what it offers to complete at byte `at`, in the
+    /// text of `version`. The answer is an `Input::Completion` with `id`.
+    pub(crate) fn completion(
+        &self,
+        id: u64,
+        path: FilePath,
+        version: u64,
+        at: usize,
+        trigger: Trigger,
+    ) {
+        self.ask(id, path, version, Ask::Completion { at, trigger });
+    }
+
+    /// Asks the server of the document at `path` to fill in what it left out of the completion
+    /// item `raw`. The answer is an `Input::CompletionResolved` with `id`.
+    pub(crate) fn resolve_completion(&self, id: u64, path: FilePath, version: u64, raw: Box<str>) {
+        self.ask(id, path, version, Ask::ResolveCompletion { raw });
+    }
+
+    /// Asks the server of the document at `path` what it can do about the bytes of `range`, in
+    /// the text of `version`, with `problems` being what is wrong there. The answer is an
+    /// `Input::CodeActions` with `id`.
+    pub(crate) fn code_actions(
+        &self,
+        id: u64,
+        path: FilePath,
+        version: u64,
+        range: Range<usize>,
+        problems: Box<[Problem]>,
+    ) {
+        self.ask(id, path, version, Ask::CodeActions { range, problems });
+    }
+
+    fn ask(&self, id: u64, path: FilePath, version: u64, ask: Ask) {
+        drop(self.messages.send(Message::Ask {
             id,
             path,
             version,
-            at,
+            ask,
         }));
     }
 
+    /// Closes the document at `path` on the server that was told of it.
     pub(crate) fn close(&self, path: FilePath) {
         drop(self.messages.send(Message::Close { path }));
     }
@@ -221,12 +261,12 @@ impl Manager {
             match message {
                 Message::Document { path, document } => self.sync(&path, document),
                 Message::Close { path } => self.close(&path),
-                Message::Hover {
+                Message::Ask {
                     id,
                     path,
                     version,
-                    at,
-                } => self.hover(id, &path, version, at),
+                    ask,
+                } => self.ask(id, &path, version, ask),
                 Message::Saved { path } => self.saved(path),
                 Message::Trust { folder, trusted } => self.set_trust(&folder, trusted),
                 Message::Heard { server, heard } => self.heard(server, heard),
@@ -308,43 +348,37 @@ impl Manager {
     }
 
     /// The number of the server `name` of `root`, none when it isn't started or was killed.
-    fn hover(&mut self, id: u64, path: &FilePath, version: u64, at: usize) {
-        if let Some(answer) = self.ask_hover(id, path, version, at) {
-            drop(self.input.send(Input::Hover { id, answer }));
+    fn ask(&mut self, id: u64, path: &FilePath, version: u64, ask: Ask) {
+        if let Some(answer) = self.ask_of(id, path, version, ask) {
+            drop(self.input.send(answer));
         }
     }
 
     /// Sends the request to the server of `path`, or gives the answer when there is nothing to
     /// send it to.
-    fn ask_hover(
-        &mut self,
-        id: u64,
-        path: &FilePath,
-        version: u64,
-        at: usize,
-    ) -> Option<HoverAnswer> {
-        let cannot = |why: String| Some(HoverAnswer::Unavailable(why.into()));
+    fn ask_of(&mut self, id: u64, path: &FilePath, version: u64, ask: Ask) -> Option<Input> {
+        let cannot = |why: &str| Some(ask.unavailable(id, why));
         let Some(document) = self.documents.get(path).cloned() else {
-            return cannot("no language server for this file".to_owned());
+            return cannot("no language server for this file");
         };
         if document.version != version {
-            return Some(HoverAnswer::Nothing);
+            return Some(ask.nothing(id));
         }
         let Some((name, server)) = self.languages.server_of(&document.language) else {
-            return cannot("no language server for this file".to_owned());
+            return cannot("no language server for this file");
         };
         let root = location::root(path.as_path(), &server.roots);
         if !self.trust.covers(root) {
-            return cannot("this folder isn't trusted, see :trust".to_owned());
+            return cannot("this folder isn't trusted, see :trust");
         }
         let index = self.slot_of(name, root);
         let stopped = format!("{name} isn't running, see :lsp");
         let Some((process, session)) = index.and_then(|index| self.servers[index].running_mut())
         else {
-            return cannot(stopped);
+            return cannot(&stopped);
         };
         let mut out = Vec::new();
-        let answer = session.hover(id, &location::uri(path.as_path()), &document, at, &mut out);
+        let answer = session.ask(id, &location::uri(path.as_path()), &document, ask, &mut out);
         send(process, out);
         answer
     }
@@ -467,6 +501,9 @@ impl Manager {
         let state = match said {
             Ok(input) => {
                 let state = session.state();
+                for input in session.take_answers() {
+                    drop(self.input.send(input));
+                }
                 if let Some(input) = input {
                     // The editor is gone when this fails, and nobody is left to hear it
                     drop(self.input.send(resolved(input)));
@@ -580,9 +617,8 @@ fn slot_stopped() -> String {
 
 /// Answers what `session` was asked and will now never answer, since it is given up on.
 fn abandon(session: &mut Session, why: &str, input: &mpsc::Sender<Input>) {
-    for id in session.abandon() {
-        let answer = HoverAnswer::Unavailable(why.into());
-        drop(input.send(Input::Hover { id, answer }));
+    for answer in session.abandon(why) {
+        drop(input.send(answer));
     }
 }
 
@@ -624,7 +660,14 @@ mod tests {
     use std::{fs, os::unix::fs::symlink};
 
     use serde_json::json;
-    use wend_core::{Rope, config::Config, diagnostics::Unit};
+    use wend_core::{
+        Rope,
+        actions::{ActionsAnswer, Change},
+        completion::CompletionAnswer,
+        config::Config,
+        diagnostics::Unit,
+        input::HoverAnswer,
+    };
 
     use super::{fake::Client, *};
     use crate::files::testing::folder;
@@ -719,6 +762,201 @@ mod tests {
 
         let formats = &asked["params"]["capabilities"]["textDocument"]["hover"]["contentFormat"];
         assert_eq!(formats, &json!(["markdown", "plaintext"]));
+    }
+
+    #[test]
+    fn docs_asked_while_the_server_starts_are_asked_of_it_once_it_has() {
+        let says = json!({"reply": {"contents": {"kind": "plaintext", "value": "a number"}}});
+        let slow = json!({"on": "initialize", "do": [{"sleep": 400}]});
+        let rules = vec![slow, json!({"on": "textDocument/hover", "do": [says]})];
+        let mut client = Client::new("hover-slow", &json!({"hoverProvider": true}), rules);
+        client.document(1, "one\ntwo");
+
+        client.hover(7, 1, 5);
+
+        let docs = HoverAnswer::Docs {
+            text: "a number".into(),
+            is_markdown: false,
+        };
+        assert_eq!(client.hovered(7), docs, "the answer waited for the server");
+    }
+
+    #[test]
+    fn what_a_server_offers_to_do_comes_back_as_edits_of_bytes() {
+        let offered = json!({"reply": [{
+            "title": "Shout",
+            "kind": "quickfix",
+            "edit": {"changes": {"$FILE": [{
+                "range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 3}},
+                "newText": "TWO",
+            }]}},
+        }]});
+        let rules = vec![json!({"on": "textDocument/codeAction", "do": [offered]})];
+        let mut client = Client::new("actions", &json!({"codeActionProvider": true}), rules);
+        client.document(1, "one\ntwo");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.code_actions(7, 1, 5..6);
+
+        let ActionsAnswer::Actions(actions) = client.acted(7) else {
+            panic!("it offers one");
+        };
+        assert_eq!(&*actions[0].title, "Shout");
+        assert!(
+            matches!(&actions[0].change, Change::Edits(edits) if edits.len() == 1),
+            "{:?}",
+            actions[0].change
+        );
+        let asked = client.server_got("the request", |message| {
+            message["method"] == "textDocument/codeAction"
+        });
+        assert_eq!(
+            asked["params"]["range"],
+            json!({"start": {"line": 1, "character": 1}, "end": {"line": 1, "character": 2}})
+        );
+    }
+
+    #[test]
+    fn what_a_server_offers_to_complete_comes_back_as_items_of_bytes() {
+        let offered = json!({"reply": {"isIncomplete": false, "items": [
+            {"label": "push", "detail": "fn(&mut self)"},
+        ]}});
+        let rules = vec![json!({"on": "textDocument/completion", "do": [offered]})];
+        let provider = json!({"completionProvider": {"triggerCharacters": ["."]}});
+        let mut client = Client::new("complete", &provider, rules);
+        client.document(1, "v.pu");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.complete(3, 1, 4, Trigger::Typed('.'));
+
+        let CompletionAnswer::Items { items, .. } = client.completed(3) else {
+            panic!("it offers one");
+        };
+        assert_eq!(
+            items[0].edit.range,
+            2..4,
+            "the name typed is what it replaces"
+        );
+        let asked = client.server_got("the request", |message| {
+            message["method"] == "textDocument/completion"
+        });
+        assert_eq!(asked["params"]["context"]["triggerKind"], 2);
+        assert_eq!(asked["params"]["context"]["triggerCharacter"], ".");
+    }
+
+    #[test]
+    fn a_character_the_server_does_not_trigger_on_is_answered_with_nothing_offered() {
+        let mut client = Client::new("no-trigger", &json!({"completionProvider": {}}), vec![]);
+        client.document(1, "v(");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.complete(1, 1, 2, Trigger::Typed('('));
+
+        assert_eq!(client.completed(1), CompletionAnswer::Nothing);
+        let received = client.stop();
+        assert!(
+            received
+                .iter()
+                .all(|message| message["method"] != "textDocument/completion"),
+            "it was not asked"
+        );
+    }
+
+    #[test]
+    fn a_server_that_cannot_act_is_not_asked() {
+        let mut client = Client::new("no-actions", &json!({"hoverProvider": true}), vec![]);
+        client.document(1, "one");
+        client.server_got("the file", |message| {
+            message["method"] == "textDocument/didOpen"
+        });
+
+        client.code_actions(1, 1, 0..0);
+
+        assert_eq!(
+            client.acted(1),
+            ActionsAnswer::Unavailable("fake has no code actions to give".into())
+        );
+        let received = client.stop();
+        assert!(
+            received
+                .iter()
+                .all(|message| message["method"] != "textDocument/codeAction"),
+            "nothing was sent"
+        );
+    }
+
+    #[test]
+    fn a_server_is_told_the_actions_it_may_offer() {
+        let mut client = Client::new("actions-caps", &json!({}), vec![]);
+        client.document(1, "one");
+
+        let asked = client.server_got("initialize", |message| message["method"] == "initialize");
+
+        let actions = &asked["params"]["capabilities"]["textDocument"]["codeAction"];
+        assert_eq!(actions["isPreferredSupport"], true);
+        assert_eq!(actions["disabledSupport"], true);
+        assert!(
+            actions["codeActionLiteralSupport"]["codeActionKind"]["valueSet"]
+                .as_array()
+                .is_some_and(|kinds| kinds.iter().any(|kind| kind == "quickfix")),
+            "it says it reads actions that are literals, not only commands"
+        );
+    }
+
+    #[test]
+    fn actions_asked_while_the_server_dies_are_answered() {
+        let dies = json!({"on": "initialize", "do": [{"sleep": 200}, {"exit": 1}]});
+        let mut client = Client::new(
+            "actions-dies",
+            &json!({"codeActionProvider": true}),
+            vec![dies],
+        );
+        client.document(1, "one");
+
+        client.code_actions(1, 1, 0..0);
+
+        assert_eq!(
+            client.acted(1),
+            ActionsAnswer::Unavailable(
+                "the language server stopped before it answered, see :lsp".into()
+            )
+        );
+    }
+
+    #[test]
+    fn docs_asked_while_the_server_starts_are_answered_if_it_never_has() {
+        let dies = json!({"on": "initialize", "do": [{"sleep": 200}, {"exit": 1}]});
+        let mut client = Client::new("hover-dies", &json!({"hoverProvider": true}), vec![dies]);
+        client.document(1, "one");
+
+        client.hover(1, 1, 0);
+
+        assert_eq!(
+            client.hovered(1),
+            HoverAnswer::Unavailable(
+                "the language server stopped before it answered, see :lsp".into()
+            )
+        );
+    }
+
+    #[test]
+    fn docs_asked_while_the_server_starts_of_one_that_cannot_give_them_are_answered_then() {
+        let slow = json!({"on": "initialize", "do": [{"sleep": 200}]});
+        let mut client = Client::new("hover-slow-none", &json!({}), vec![slow]);
+        client.document(1, "one");
+
+        client.hover(1, 1, 0);
+
+        assert_eq!(
+            client.hovered(1),
+            HoverAnswer::Unavailable("fake has no docs to give".into())
+        );
     }
 
     #[test]

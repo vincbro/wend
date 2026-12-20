@@ -5,11 +5,12 @@ use wend_ui::{Id, Size, Spec};
 
 use crate::{
     FilePath,
+    buffer::Reload,
     config::Config,
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
     input::{Failure, Input, Message, Mode, PreviewFile, ShellEvent, action::Action},
-    layout::Canvas,
+    layout::{Canvas, text},
     output::Output,
     overlay::Overlays,
     places::Places,
@@ -26,8 +27,13 @@ use frame_pool::FramePool;
 pub use crate::overlay::MessageKind;
 mod status_bar;
 use status_bar::{Facts, StatusBar};
+mod actions;
+mod completion;
+use actions::Offered;
 mod docs;
 use docs::Docs;
+mod pending;
+use pending::Pending;
 mod error;
 mod preview;
 mod problems;
@@ -100,6 +106,15 @@ pub struct Editor {
     /// file, so it is made once for a run of inputs and not for each.
     is_server_list_stale: bool,
     docs: Docs,
+    /// What the language server offered to do, while the window that lists it is open.
+    offered: Option<Offered>,
+    /// What is asked of the language server to complete, and what it offered.
+    completion: completion::Completion,
+    /// The files asked for that haven't come, which cover the text while they are waited for.
+    reads: Pending,
+    /// The writes asked for that haven't been answered, which the status bar says once they take
+    /// long.
+    saves: Pending,
     /// The annotations being made for the scratch, kept so that their memory is reused.
     annotations: AnnotationList,
     /// The revision of the diagnostics and the file the scratch's marks were last made from.
@@ -152,7 +167,11 @@ impl Editor {
             servers: BTreeMap::new(),
             server_logs: ServerLogs::default(),
             is_server_list_stale: false,
-            docs: Docs::default(),
+            docs: Docs::new(config),
+            offered: None,
+            completion: completion::Completion::new(),
+            reads: Pending::new(config.animation.loading_delay.duration()),
+            saves: Pending::new(config.animation.saving_delay.duration()),
             annotations: AnnotationList::default(),
             status_bar: StatusBar::new(),
             shown_name: String::new(),
@@ -210,10 +229,17 @@ impl Editor {
     /// already asked for. None while nothing on screen is waiting for time. The frontend keeps
     /// only the last time it was asked for, so this is the first of what everything waits for.
     fn take_wake(&mut self) -> Option<Duration> {
-        let next = [self.overlays.next_wake(), self.status_bar.next_wake()]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = [
+            self.overlays.next_wake(),
+            self.status_bar.next_wake(),
+            self.docs.next_wake(),
+            self.completion.next_wake(),
+            self.reads.next_wake(),
+            self.saves.next_wake(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if next == self.asked {
             return None;
         }
@@ -225,6 +251,10 @@ impl Editor {
     fn tick(&mut self, now: Duration) {
         self.overlays.tick(now);
         self.status_bar.tick(now);
+        self.tick_docs(now);
+        self.tick_completion(now);
+        self.reads.tick(now);
+        self.saves.tick(now);
         self.asked = self.asked.filter(|&asked| asked > now);
     }
 
@@ -249,6 +279,7 @@ impl Editor {
         // After every input, so a cursor that moves away and back in one batch takes it away
         self.drop_stale_docs();
         self.ask_for_preview();
+        self.follow_completion();
         self.is_stale |= changed;
     }
 
@@ -284,6 +315,7 @@ impl Editor {
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
+            || self.reads.is_dirty()
             || self.overlays.is_dirty();
         if !is_stale {
             self.check_nothing_to_draw();
@@ -351,6 +383,7 @@ impl Editor {
             mode: self.scratch.mode(),
             name: &self.shown_name,
             is_unsaved: buffer.is_dirty(),
+            saving: self.saves.frame(),
             language: buffer.language().map(LanguageTag::as_str),
             line,
             column,
@@ -388,14 +421,22 @@ impl Editor {
                 name,
                 bytes,
                 line,
-            } => self.take_file(path, name, &bytes, line)?,
-            Input::Missing { path, name, line } => self.take_missing(path, name, line),
+            } => {
+                self.reads.answered();
+                self.take_file(path, name, &bytes, line)?;
+            }
+            Input::Changed { path, bytes } => self.take_changed(&path, &bytes)?,
+            Input::Missing { path, name, line } => {
+                self.reads.answered();
+                self.take_missing(path, name, line);
+            }
             Input::Saved {
                 path,
                 name,
                 from,
                 rope,
             } => {
+                self.saves.answered();
                 let message = format!("saved {}", self.places.shown(&name));
                 self.overlays
                     .notifications_mut()
@@ -455,6 +496,9 @@ impl Editor {
             }
             Input::ServerLog { key, text } => self.take_server_log(&key, &text),
             Input::Hover { id, answer } => self.take_docs(id, answer),
+            Input::Completion { id, answer } => self.take_completion(id, answer),
+            Input::CompletionResolved { id, resolved } => self.take_resolved(id, resolved),
+            Input::CodeActions { id, answer } => self.take_actions(id, answer),
             Input::Diagnostics {
                 path,
                 server,
@@ -502,6 +546,27 @@ impl Editor {
         let file = Named { path, name };
         self.workspace.show_file(&mut self.scratch, file, bytes)?;
         self.finish_open(&asked_path, line);
+        Ok(())
+    }
+
+    /// Follows the open file at `path` to what the disk holds now, or says it can't because of
+    /// the edits that aren't saved. A file that isn't open is none of the editor's business.
+    fn take_changed(&mut self, path: &FilePath, bytes: &[u8]) -> Result<()> {
+        let Some(reload) = self.workspace.changed(&mut self.scratch, path, bytes)? else {
+            return Ok(());
+        };
+        let name = self.places.shown(path.as_path());
+        let (kind, message) = match reload {
+            // The editor's own save, or a touch that changed nothing
+            Reload::Same => return Ok(()),
+            Reload::Replaced => (MessageKind::Info, format!("reloaded {name}")),
+            Reload::Kept => (
+                MessageKind::Warning,
+                format!("{name} changed on disk, and you have unsaved edits"),
+            ),
+        };
+        self.overlays.notifications_mut().push(kind, &message);
+        self.refresh_diagnostics();
         Ok(())
     }
 
@@ -609,6 +674,12 @@ impl Editor {
         if let Error::Frontend(Failure::Language { tag, .. }) = &error {
             self.workspace.language_failed(tag);
         }
+        // What was asked for is answered, though not with what it was asked for
+        if let Error::Frontend(Failure::Read { .. }) = error {
+            self.reads.answered();
+        } else if let Error::Frontend(Failure::Write { .. }) = error {
+            self.saves.answered();
+        }
         if let Error::Frontend(Failure::Search { id, .. }) = error {
             self.overlays.search_failed(*id);
         }
@@ -655,6 +726,11 @@ impl Editor {
         self.scratch.set_config(config)?;
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
+        self.docs.set_config(config);
+        self.reads
+            .set_delay(config.animation.loading_delay.duration());
+        self.saves
+            .set_delay(config.animation.saving_delay.duration());
         self.config.clone_from(config);
         // The config has one tab width, and the file in the preview may have its language's
         self.highlight_preview()?;
@@ -694,7 +770,7 @@ impl Editor {
     }
 
     /// Lets the windows that are sliding come in or go, for a test that reads the screen without
-    /// waiting for time. A window starts to slide as it is first drawn.
+    /// waiting for time. A window starts to unfold as it is first drawn.
     #[cfg(test)]
     fn finish_sliding(&mut self) {
         self.frame();
@@ -728,7 +804,15 @@ impl Editor {
         canvas.set_border(self.config.border);
         self.status_bar
             .render(self.parts.status_bar, &mut self.layout, &mut canvas);
-        self.scratch.render(&mut canvas);
+        if let Some(frame) = self.reads.frame() {
+            // The text is as the cover leaves it, until the file is shown
+            text::cover(&mut canvas, self.parts.scratch, usize::from(frame));
+            self.scratch.mark_drawn();
+        } else {
+            self.scratch.render(&mut canvas);
+        }
+        self.reads.mark_drawn();
+        self.saves.mark_drawn();
         self.overlays
             .render(bounds, self.parts.scratch, &mut self.scratch, &mut canvas);
         frame.finish_cursor();
@@ -781,6 +865,10 @@ impl Editor {
         }
 
         self.scratch.check_invariants();
+        self.docs.check_invariants();
+        self.completion.check_invariants();
+        self.reads.check_invariants();
+        self.saves.check_invariants();
         self.overlays.check_invariants();
         self.workspace.check_invariants();
         self.diagnostics.check_invariants();
@@ -1165,6 +1253,103 @@ mod tests {
             unit: Unit::Utf8,
             items: vec![diagnostic; found].into(),
         }
+    }
+
+    /// An editor with `/a.txt` open and holding `one`, and what says that file changed.
+    fn open_a() -> (Editor, FilePath, impl Fn(&FilePath, &[u8]) -> Input) {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let path = FilePath::new(Path::new("/a.txt")).unwrap();
+        editor.apply(Input::File {
+            path: path.clone(),
+            name: path.as_path().into(),
+            bytes: b"one".as_slice().into(),
+            line: None,
+        });
+        let changed = |path: &FilePath, bytes: &[u8]| Input::Changed {
+            path: path.clone(),
+            bytes: bytes.into(),
+        };
+        (editor, path, changed)
+    }
+
+    fn last_message(editor: &Editor) -> Option<(MessageKind, String)> {
+        editor
+            .messages()
+            .last()
+            .map(|(kind, text)| (kind, text.to_owned()))
+    }
+
+    #[test]
+    fn a_file_changed_on_disk_without_unsaved_edits_is_followed() {
+        let (mut editor, path, changed) = open_a();
+        editor.apply(changed(&path, b"two"));
+        assert_eq!(text(&editor), "two");
+        assert!(!editor.scratch.buffer().is_dirty());
+        assert_eq!(last_message(&editor).unwrap().0, MessageKind::Info);
+    }
+
+    #[test]
+    fn a_file_changed_on_disk_under_unsaved_edits_is_left_and_the_user_is_told() {
+        let (mut editor, path, changed) = open_a();
+        press(&mut editor, "ix\u{1b}");
+        editor.apply(changed(&path, b"two"));
+        assert_eq!(text(&editor), "xone", "the edits stand");
+        assert!(editor.scratch.buffer().is_dirty());
+        let (kind, message) = last_message(&editor).unwrap();
+        assert_eq!(kind, MessageKind::Warning);
+        assert!(message.contains("unsaved"), "{message}");
+    }
+
+    #[test]
+    fn a_change_that_is_the_text_already_says_nothing() {
+        let (mut editor, path, changed) = open_a();
+        let told = editor.messages().count();
+        let version = editor.scratch.buffer().version();
+        editor.apply(changed(&path, b"one"));
+        assert_eq!(editor.messages().count(), told, "the editor's own save");
+        assert_eq!(
+            editor.scratch.buffer().version(),
+            version,
+            "nothing replaced"
+        );
+
+        press(&mut editor, "ix\u{1b}");
+        let told = editor.messages().count();
+        editor.apply(changed(&path, b"one"));
+        assert_eq!(editor.messages().count(), told, "unsaved edits are no news");
+    }
+
+    #[test]
+    fn a_file_that_is_not_open_is_not_followed() {
+        let (mut editor, _, changed) = open_a();
+        let other = FilePath::new(Path::new("/b.txt")).unwrap();
+        let told = editor.messages().count();
+        editor.apply(changed(&other, b"two"));
+        assert_eq!(editor.messages().count(), told);
+        assert_eq!(text(&editor), "one");
+    }
+
+    #[test]
+    fn a_hidden_file_that_changed_follows_the_disk_and_stays_hidden() {
+        let (mut editor, path, changed) = open_a();
+        let second = FilePath::new(Path::new("/b.txt")).unwrap();
+        editor.apply(Input::File {
+            path: second.clone(),
+            name: second.as_path().into(),
+            bytes: b"bee".as_slice().into(),
+            line: None,
+        });
+        editor.apply(changed(&path, b"two"));
+        assert_eq!(text(&editor), "bee", "b is still shown");
+        let buffer = editor.workspace.buffer_of(&editor.scratch, &path).unwrap();
+        assert_eq!(buffer.rope().to_string(), "two");
+    }
+
+    #[test]
+    fn a_change_that_is_not_text_is_an_error_and_leaves_the_file() {
+        let (mut editor, path, changed) = open_a();
+        editor.apply(changed(&path, &[0xff, 0xfe]));
+        assert_eq!(text(&editor), "one");
     }
 
     #[test]

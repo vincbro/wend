@@ -80,6 +80,8 @@ pub struct Keys {
     pub shell: Overrides,
     /// What the list that asks about trust binds, which is its own actions and the editor's.
     pub trust: Overrides,
+    /// What the window of code actions binds, which is its own actions and the editor's.
+    pub actions: Overrides,
 }
 
 /// What a target binds over the shared keys, for each mode. A combo bound to no actions is one
@@ -108,6 +110,7 @@ struct Merged {
     servers: ModeNames,
     shell: ModeNames,
     trust: ModeNames,
+    actions: ModeNames,
 }
 
 /// What a file binds in a target's table of each mode.
@@ -204,6 +207,7 @@ impl TryFrom<Merged> for Keys {
             servers: overrides(Scope::Overlay(OverlayKind::Servers), &merged.servers)?,
             shell: overrides(Scope::Overlay(OverlayKind::Shell), &merged.shell)?,
             trust: overrides(Scope::Overlay(OverlayKind::Trust), &merged.trust)?,
+            actions: overrides(Scope::Overlay(OverlayKind::Actions), &merged.actions)?,
         };
         // A file that collides is refused here, while it can still be reported
         keys.trees(Target::TextBox)?;
@@ -218,6 +222,7 @@ impl TryFrom<Merged> for Keys {
             ("servers", OverlayKind::Servers),
             ("shell", OverlayKind::Shell),
             ("trust", OverlayKind::Trust),
+            ("actions", OverlayKind::Actions),
         ] {
             keys.check_way_out(name, kind)?;
         }

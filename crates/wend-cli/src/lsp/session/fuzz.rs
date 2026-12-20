@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use proptest::prelude::*;
 use serde_json::{Value, json};
-use wend_core::{Rope, input::Input};
+use wend_core::{Rope, completion::Trigger, input::Input};
 
-use super::{Document, INITIALIZE_ID, SHUTDOWN_ID, Session};
+use super::{Ask, Document, INITIALIZE_ID, SHUTDOWN_ID, Session};
 
 #[derive(Debug, Clone)]
 enum Call {
@@ -17,6 +17,9 @@ enum Call {
     Progress(u8, u8),
     Shutdown,
     Hover(u8),
+    Actions(u8),
+    Completion(u8),
+    ResolveCompletion(u8),
 }
 
 fn call() -> impl Strategy<Value = Call> {
@@ -31,6 +34,9 @@ fn call() -> impl Strategy<Value = Call> {
         2 => (0..3_u8, 0..3_u8).prop_map(|(token, kind)| Call::Progress(token, kind)),
         1 => Just(Call::Shutdown),
         3 => (0..3_u8).prop_map(Call::Hover),
+        2 => (0..3_u8).prop_map(Call::Actions),
+        2 => (0..3_u8).prop_map(Call::Completion),
+        2 => (0..3_u8).prop_map(Call::ResolveCompletion),
     ]
 }
 
@@ -122,10 +128,20 @@ proptest! {
                     let answer = if fails {
                         json!({"id": id, "error": {"message": "no"}})
                     } else {
-                        json!({"id": id, "result": {"capabilities": {"hoverProvider": true}}})
+                        json!({"id": id, "result": {"capabilities": {
+                            "hoverProvider": true,
+                            "codeActionProvider": true,
+                            "completionProvider": {"resolveProvider": true},
+                        }}})
                     };
                     let received = session.receive(&answer, &mut out);
-                    if let Ok(Some(Input::Hover { id, .. })) = &received {
+                    if let Ok(Some(
+                        Input::Hover { id, .. }
+                        | Input::CodeActions { id, .. }
+                        | Input::Completion { id, .. }
+                        | Input::CompletionResolved { id, .. },
+                    )) = &received
+                    {
                         answered.push(*id);
                     }
                     let refused = received.is_err();
@@ -166,11 +182,62 @@ proptest! {
                         rope: Rope::new(),
                     };
                     asked.push(version);
-                    if session.hover(version, &uri, &document, 0, &mut out).is_some() {
+                    if session
+                        .ask(version, &uri, &document, Ask::Hover { at: 0 }, &mut out)
+                        .is_some()
+                    {
+                        answered.push(version);
+                    }
+                }
+                Call::Actions(file) => {
+                    let uri = format!("file:///p/{file}").parse().unwrap();
+                    let document = Document {
+                        language: "x".into(),
+                        version,
+                        rope: Rope::new(),
+                    };
+                    let ask = Ask::CodeActions {
+                        range: 0..0,
+                        problems: Box::default(),
+                    };
+                    asked.push(version);
+                    if session.ask(version, &uri, &document, ask, &mut out).is_some() {
+                        answered.push(version);
+                    }
+                }
+                Call::Completion(file) => {
+                    let uri = format!("file:///p/{file}").parse().unwrap();
+                    let document = Document {
+                        language: "x".into(),
+                        version,
+                        rope: Rope::new(),
+                    };
+                    let ask = Ask::Completion {
+                        at: 0,
+                        trigger: Trigger::Manual,
+                    };
+                    asked.push(version);
+                    if session.ask(version, &uri, &document, ask, &mut out).is_some() {
+                        answered.push(version);
+                    }
+                }
+                Call::ResolveCompletion(file) => {
+                    let uri = format!("file:///p/{file}").parse().unwrap();
+                    let document = Document {
+                        language: "x".into(),
+                        version,
+                        rope: Rope::new(),
+                    };
+                    let ask = Ask::ResolveCompletion {
+                        raw: r#"{"label":"x"}"#.into(),
+                    };
+                    asked.push(version);
+                    if session.ask(version, &uri, &document, ask, &mut out).is_some() {
                         answered.push(version);
                     }
                 }
             }
+            answered.extend(held_answers(&mut session));
             for message in out.drain(..) {
                 server.take(&message);
             }
@@ -178,8 +245,25 @@ proptest! {
                 prop_assert_eq!(&server.documents, &model);
             }
         }
-        answered.extend(session.abandon());
+        answered.extend(session.abandon("gone").iter().map(id_of));
+        answered.extend(held_answers(&mut session));
         answered.sort_unstable();
         prop_assert_eq!(answered, asked, "every request is answered once, or given up on");
+    }
+}
+
+/// The ids of the requests that were held while the session started and are answered now.
+fn held_answers(session: &mut Session) -> Vec<u64> {
+    session.take_answers().iter().map(id_of).collect()
+}
+
+/// The id of the request an answer is to.
+fn id_of(input: &Input) -> u64 {
+    match input {
+        Input::Hover { id, .. }
+        | Input::CodeActions { id, .. }
+        | Input::Completion { id, .. }
+        | Input::CompletionResolved { id, .. } => *id,
+        other => panic!("only answers to requests are held: {other:?}"),
     }
 }

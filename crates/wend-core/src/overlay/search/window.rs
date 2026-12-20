@@ -31,6 +31,9 @@ const WIDTH_OF_BOTH: u32 = 92;
 const PREVIEW_FROM: u16 = 120;
 const BORDER: u16 = 1;
 
+/// The rows under the query while the results are waited for, the line and three for the cover.
+const WAITING_ROWS: u16 = 4;
+
 /// The percent of the screen the search is tall at most, and the preview is tall.
 const HEIGHT: u32 = 80;
 
@@ -160,12 +163,14 @@ impl Window {
     }
 
     /// Where the parts are in `bounds` now. `results` are what there is to show, and a change in
-    /// how many rows they take starts a motion towards it.
+    /// how many rows they take starts a motion towards it. While they are `waiting` and covered
+    /// there are at least `WAITING_ROWS` rows for them, so what covers them has room to be seen.
     pub(super) fn place(
         &mut self,
         bounds: Rect,
         query: &mut SearchBox,
         results: &mut TextBox,
+        waiting: bool,
     ) -> Parts {
         let columns = Columns::of(bounds.area.cols);
         // Once for how wide the query and so the results are, which decides how they wrap
@@ -179,6 +184,11 @@ impl Window {
             // Rows there is no room for aren't moved to, or it would sit still for part of the
             // motion
             (1 + rows).min(room)
+        };
+        let target = if waiting {
+            target.max(WAITING_ROWS.min(room))
+        } else {
+            target
         };
         let body = units::of(target);
         if self.screen == Some(bounds.area) {

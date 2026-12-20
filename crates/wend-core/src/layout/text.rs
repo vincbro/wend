@@ -1,10 +1,11 @@
 //! Text written straight to a canvas, for what is too small to be a text box.
 
-use std::iter;
+use std::{iter, num::NonZeroU16, time::Duration};
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use wend_term::{cover, number};
+use wend_ui::Loading;
 
 use super::Canvas;
 use crate::frame::{Cell, CellPosition, Content, Grapheme, Look, Rect};
@@ -42,6 +43,16 @@ pub(crate) fn write(
         col += width;
     }
     col
+}
+
+/// A wait that covers what it is of with the spinner of `cover` once `delay` has passed.
+pub(crate) fn loading(delay: Duration) -> Loading {
+    let frames = u16::try_from(cover::FRAMES.len()).unwrap_or(u16::MAX);
+    Loading::new(
+        delay,
+        cover::EACH,
+        NonZeroU16::new(frames).unwrap_or(NonZeroU16::MIN),
+    )
 }
 
 /// Covers `rect` with what says it is waited for: blank, with the spinner at `frame` and a word

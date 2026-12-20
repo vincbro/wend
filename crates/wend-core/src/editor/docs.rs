@@ -1,37 +1,100 @@
 //! The docs of what is at the cursor: asking a language server for them, and showing what it
 //! answers.
 
-use std::path::Path;
+use std::{path::Path, time::Duration};
+
+use wend_term::cover;
+use wend_ui::Loading;
 
 use super::{Editor, MessageKind, Result};
 use crate::{
+    config::Config,
+    frame::Area,
     input::{
         HoverAnswer, Mode,
         key::{Key, KeyCode},
     },
+    layout::text,
     output::Output,
     overlay::Place,
 };
 
 /// What the editor last asked a language server about.
-#[derive(Debug, Default)]
+///
+/// After every public call it waits for the answer exactly when a request is waiting, which
+/// `check_invariants` checks.
+#[derive(Debug)]
 pub(super) struct Docs {
     /// The id of the last request. Ids are never used again, so a late answer to an older one
     /// is told apart.
     last_id: u64,
     /// The last request, until it is answered.
     waiting: Option<Request>,
+    /// The wait for the answer, which shows a box that says so at the cursor while it lasts.
+    loading: Loading,
+    /// The time since the editor started, as last told.
+    now: Duration,
+}
+
+impl Docs {
+    pub(super) fn new(config: &Config) -> Self {
+        Self {
+            last_id: 0,
+            waiting: None,
+            loading: text::loading(config.animation.loading_delay.duration()),
+            now: Duration::ZERO,
+        }
+    }
+
+    pub(super) fn set_config(&mut self, config: &Config) {
+        self.loading
+            .set_delay(config.animation.loading_delay.duration());
+    }
+
+    /// When the wait next looks different, none while nothing is waited for.
+    pub(super) fn next_wake(&self) -> Option<Duration> {
+        self.loading.next_wake(self.now)
+    }
+
+    pub(super) fn check_invariants(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        self.loading.check_invariants();
+        assert_eq!(
+            self.loading.is_waiting(),
+            self.waiting.is_some(),
+            "the wait goes on exactly while a request is waited for"
+        );
+    }
+}
+
+/// What the user waits for, which shows the same box at the cursor while it is on its way.
+#[derive(Debug)]
+pub(super) struct Request {
+    pub(super) place: Place,
+    pub(super) wants: Wants,
 }
 
 #[derive(Debug)]
-struct Request {
+pub(super) enum Wants {
+    /// The docs of what is at the cursor.
+    Docs {
+        /// Whether the box is to open with the keys.
+        is_focused: bool,
+    },
+    /// What can be done about the selection.
+    Actions,
+}
+
+/// What the answer to a request for docs is about.
+struct Asked {
     place: Place,
-    /// Whether the box is to open with the keys.
     is_focused: bool,
 }
 
 impl Editor {
-    fn cursor_place(&self) -> Option<Place> {
+    pub(super) fn cursor_place(&self) -> Option<Place> {
         Some(Place {
             path: self.workspace.shown_path()?.clone(),
             version: self.scratch.buffer().version(),
@@ -39,10 +102,33 @@ impl Editor {
         })
     }
 
+    /// Says it is `now` since the editor started, and shows the box that says the docs are on
+    /// their way once it is due and as the spinner turns.
+    pub(super) fn tick_docs(&mut self, now: Duration) {
+        self.docs.now = now.max(self.docs.now);
+        self.docs.loading.step(self.docs.now);
+        self.docs.loading.clear_dirty();
+        self.show_wait();
+    }
+
+    /// Shows the box of the wait at the cursor, as the spinner is now, if the wait shows.
+    fn show_wait(&mut self) {
+        let (Some(request), Some(frame)) = (&self.docs.waiting, self.docs.loading.frame()) else {
+            return;
+        };
+        let words = cover::cover(Area::new(0, 0), usize::from(frame));
+        self.overlays.show_wait(&words.text, request.place.clone());
+    }
+
     /// Gives the keys to the box of docs that is up, or asks for one that opens with them.
     pub(super) fn focus_docs(&mut self) {
         self.drop_stale_docs();
-        if self.overlays.peeked().is_some() {
+        if let Some(Wants::Docs { is_focused }) =
+            self.docs.waiting.as_mut().map(|request| &mut request.wants)
+        {
+            // They are asked for already, and open with the keys when they come
+            *is_focused = true;
+        } else if self.docs.waiting.is_none() && self.overlays.peeked().is_some() {
             self.overlays.focus_docs();
         } else {
             self.ask(true);
@@ -58,12 +144,18 @@ impl Editor {
     /// Takes the box of docs away once it is no longer about what is at the cursor, or
     /// something else has the keys or the user types.
     pub(super) fn drop_stale_docs(&mut self) {
-        let Some(place) = self.overlays.peeked() else {
+        let Some(place) = self
+            .docs
+            .waiting
+            .as_ref()
+            .map(|request| &request.place)
+            .or_else(|| self.overlays.peeked())
+        else {
             return;
         };
         let is_current = self.mode() != Mode::Insert && self.cursor_place().as_ref() == Some(place);
         if !is_current {
-            self.overlays.hide_docs();
+            self.drop_docs();
         }
     }
 
@@ -73,13 +165,21 @@ impl Editor {
         self.drop_stale_docs();
         // A combo being typed has the escape first, which cancels it
         let is_for_box = key == Key::new(KeyCode::Esc)
-            && self.overlays.peeked().is_some()
+            && (self.docs.waiting.is_some() || self.overlays.peeked().is_some())
             && !self.scratch.is_combo_pending();
         if !is_for_box {
             return false;
         }
-        self.overlays.hide_docs();
+        self.drop_docs();
         true
+    }
+
+    /// Takes the box of docs away, whether it holds them or says they are on their way, and wants
+    /// no answer to the request that is waited for.
+    pub(super) fn drop_docs(&mut self) {
+        self.overlays.hide_docs();
+        self.docs.waiting = None;
+        self.docs.loading.stop();
     }
 
     fn ask(&mut self, is_focused: bool) {
@@ -92,14 +192,36 @@ impl Editor {
                 .push(MessageKind::Info, "no language server for this file");
             return;
         };
-        self.docs.last_id += 1;
+        let (path, version, at) = (place.path.clone(), place.version, place.at);
+        let id = self.begin_request(place, Wants::Docs { is_focused });
         self.outputs.push(Output::Hover {
-            id: self.docs.last_id,
-            path: place.path.clone(),
-            version: place.version,
-            at: place.at,
+            id,
+            path,
+            version,
+            at,
         });
-        self.docs.waiting = Some(Request { place, is_focused });
+    }
+
+    /// Starts waiting for the answer to a request about `place`, which replaces the one that was
+    /// waited for, and returns the id to ask with.
+    pub(super) fn begin_request(&mut self, place: Place, wants: Wants) -> u64 {
+        self.docs.last_id += 1;
+        self.docs.waiting = Some(Request { place, wants });
+        self.docs.loading.start(self.docs.now);
+        self.docs.loading.clear_dirty();
+        self.show_wait();
+        self.docs.last_id
+    }
+
+    /// Takes the request that is waited for if `id` is the one of the newest, and stops the wait
+    /// and its box. An answer to an older request is none.
+    pub(super) fn finish_request(&mut self, id: u64) -> Option<Request> {
+        if id != self.docs.last_id {
+            return None;
+        }
+        let asked = self.docs.waiting.take()?;
+        self.docs.loading.stop();
+        Some(asked)
     }
 
     /// Gives the box of docs the highlights of the language its text is written in, asking the
@@ -128,13 +250,19 @@ impl Editor {
         if id != self.docs.last_id {
             return;
         }
-        let Some(asked) = self.docs.waiting.take() else {
+        let Some(Request {
+            place,
+            wants: Wants::Docs { is_focused },
+        }) = self.finish_request(id)
+        else {
             return;
         };
+        let asked = Asked { place, is_focused };
         let is_wanted = !self.overlays.is_open()
             && self.mode() != Mode::Insert
             && self.cursor_place().as_ref() == Some(&asked.place);
         if !is_wanted {
+            self.drop_docs();
             return;
         }
         let said = match answer {
@@ -154,6 +282,7 @@ impl Editor {
             HoverAnswer::Nothing => "no docs for this".into(),
             HoverAnswer::Unavailable(why) => why,
         };
+        self.drop_docs();
         self.overlays
             .notifications_mut()
             .push(MessageKind::Info, &said);
@@ -494,6 +623,86 @@ mod tests {
         assert_eq!(editor.message(), Some("ra is still starting"));
     }
 
+    fn screen(editor: &mut Editor) -> String {
+        let frame = editor.frame();
+        (0..frame.area().rows)
+            .flat_map(|row| {
+                frame
+                    .row(row)
+                    .iter()
+                    .map(|cell| cell.grapheme.as_str_sanitize())
+                    .chain(Some("\n"))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_box_says_the_docs_are_on_their_way_from_the_key_and_the_answer_takes_its_place() {
+        let mut editor = editor();
+        let id = ask(&mut editor);
+
+        assert!(screen(&mut editor).contains("Loading"), "from the key");
+
+        let shown = answer(&mut editor, id, docs());
+        assert!(shown.contains("a number"));
+        assert!(!shown.contains("Loading"));
+    }
+
+    #[test]
+    fn an_answer_of_nothing_takes_the_wait_away() {
+        let mut editor = editor();
+        let id = ask(&mut editor);
+
+        let shown = answer(&mut editor, id, HoverAnswer::Nothing);
+
+        assert!(!shown.contains("Loading"));
+    }
+
+    #[test]
+    fn escape_ends_the_wait_and_the_answer_that_comes_after_is_dropped() {
+        let mut editor = editor();
+        let id = ask(&mut editor);
+
+        press(&mut editor, "\u{1b}");
+        assert!(!screen(&mut editor).contains("Loading"));
+
+        let shown = answer(&mut editor, id, docs());
+        assert!(!shown.contains("a number"), "nobody wants it");
+        assert_eq!(editor.docs.next_wake(), None, "nothing is waited for");
+    }
+
+    #[test]
+    fn going_in_while_the_docs_are_on_their_way_opens_them_with_the_keys() {
+        let mut editor = editor();
+        let id = ask(&mut editor);
+        drop(editor.drain_outputs());
+
+        press(&mut editor, " K");
+        assert!(
+            !editor
+                .drain_outputs()
+                .any(|output| matches!(output, Output::Hover { .. })),
+            "they are not asked for twice"
+        );
+        answer(&mut editor, id, docs());
+
+        assert!(editor.overlays.is_open(), "the box has the keys");
+    }
+
+    #[test]
+    fn the_wait_turns_while_it_lasts_and_asks_for_no_wake_after() {
+        let mut editor = editor();
+        let id = ask(&mut editor);
+        let first = editor.docs.next_wake().expect("the spinner turns");
+
+        editor.apply(Input::Tick(first));
+        assert!(editor.docs.next_wake().is_some_and(|next| next > first));
+
+        answer(&mut editor, id, docs());
+        assert_eq!(editor.docs.next_wake(), None);
+    }
+
     #[test]
     fn an_answer_to_an_older_request_is_dropped() {
         let mut editor = editor();
@@ -550,5 +759,37 @@ mod tests {
                 .drain_outputs()
                 .any(|output| matches!(output, Output::Hover { .. }))
         );
+    }
+
+    #[test]
+    fn moving_or_escaping_during_the_loading_delay_cancels_the_wait() {
+        let config = Config::parse("[animation]\nloading_delay = 200\n").unwrap();
+        let mut moved = editor();
+        moved.apply(Input::Config(Box::new(config.clone())));
+        drop(moved.frame());
+
+        let id = ask(&mut moved);
+        assert!(
+            !screen(&mut moved).contains("Loading"),
+            "still in the delay"
+        );
+        press(&mut moved, "l");
+        moved.apply(Input::Tick(Duration::from_millis(250)));
+        assert!(
+            !screen(&mut moved).contains("Loading"),
+            "moving canceled the wait"
+        );
+        assert!(!answer(&mut moved, id, docs()).contains("a number"));
+
+        let mut escaped = editor();
+        escaped.apply(Input::Config(Box::new(config)));
+        let id = ask(&mut escaped);
+        press(&mut escaped, "\u{1b}");
+        escaped.apply(Input::Tick(Duration::from_millis(250)));
+        assert!(
+            !screen(&mut escaped).contains("Loading"),
+            "escape canceled the wait"
+        );
+        assert!(!answer(&mut escaped, id, docs()).contains("a number"));
     }
 }

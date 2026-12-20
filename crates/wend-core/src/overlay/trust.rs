@@ -2,7 +2,10 @@ use std::path::Path;
 
 use wend_ui::Handled;
 
-use super::{Overlay, Result};
+use super::{
+    Overlay, Result,
+    window::{Fitted, Shape},
+};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -12,7 +15,7 @@ use crate::{
         action::{Action, OverlayAction, OverlayKind, TrustAction},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size, divider},
+    layout::{Canvas, Element, divider},
     output::Output,
     text_box::TextBox,
 };
@@ -26,6 +29,9 @@ const PROMPT_ROWS: u16 = 8;
 /// The tallest the overlay gets: the question, a line, the choices, which may wrap in a narrow
 /// terminal, and the border.
 const MAX_HEIGHT: u16 = PROMPT_ROWS + 1 + 4 + 2;
+
+/// How wide the window is, in percent of the editor.
+const WIDTH: u8 = 80;
 
 /// The list, one choice to a line. The lines are short and leave the folder out, since a line
 /// that wrapped would take more than one step down to leave.
@@ -128,6 +134,13 @@ impl Overlay for TrustOverlay {
         self.answer.take()
     }
 
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Content(Fitted {
+            cols: WIDTH,
+            rows: MAX_HEIGHT,
+        }))
+    }
+
     /// Checks the rules of both boxes. Debug builds only.
     fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
@@ -148,13 +161,6 @@ impl Overlay for TrustOverlay {
 impl Element for TrustOverlay {
     fn is_dirty(&self) -> bool {
         self.prompt.is_dirty() || self.choices.is_dirty()
-    }
-
-    fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(
-            Size::Percent(80),
-            Size::Content { max: MAX_HEIGHT },
-        ))
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {

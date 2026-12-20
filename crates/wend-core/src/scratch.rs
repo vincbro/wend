@@ -5,6 +5,7 @@ use wend_term::units;
 use wend_ui::{Align, Id, Layout, Size, Spec};
 
 use crate::{
+    actions::TextEdit,
     buffer::{Buffer, Change, Changes},
     config::{Config, LineNumbers, Target},
     frame::{CellPosition, Rect},
@@ -167,6 +168,13 @@ impl Scratch {
         self.check_invariants();
     }
 
+    /// Makes `edits` to the text, see `TextBox::apply_edits`.
+    pub(crate) fn apply_edits(&mut self, edits: &[TextEdit]) {
+        self.text_box.apply_edits(edits);
+        self.fit();
+        self.check_invariants();
+    }
+
     /// Replaces what is said of the text, see `TextBox::set_annotations`.
     pub(crate) fn set_annotations(&mut self, list: &mut AnnotationList) {
         self.text_box.set_annotations(list);
@@ -243,6 +251,11 @@ impl Scratch {
         self.text_box.select_range(range);
         self.fit();
         self.check_invariants();
+    }
+
+    /// The bytes the selection covers, see `TextBox::selected_range`.
+    pub(crate) fn selected_range(&self) -> Range<usize> {
+        self.text_box.selected_range()
     }
 
     /// The bytes of the grapheme the selection starts on.
@@ -408,6 +421,11 @@ impl Scratch {
     /// Whether what it shows changed since it was last drawn.
     pub(crate) fn is_dirty(&self) -> bool {
         self.text_box.is_dirty()
+    }
+
+    /// Says what it shows is drawn, for a draw that covers it.
+    pub(crate) fn mark_drawn(&mut self) {
+        self.text_box.mark_drawn();
     }
 
     /// Writes the gutter and the text into its rect of `canvas`, and puts the cursor where the

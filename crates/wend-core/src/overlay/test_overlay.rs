@@ -1,18 +1,25 @@
 use wend_ui::Handled;
 
-use super::{Overlay, Result, keymap::Keymap};
+use super::{
+    Overlay, Result,
+    keymap::Keymap,
+    window::{Shape, Share},
+};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
+    frame::{Area, Content, Rect},
     input::{
         action::{Action, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Edge, Element, Fit, Layout, Pane, Size},
+    layout::{self, Canvas, Element},
     output::Output,
     text_box::TextBox,
 };
+
+/// How much of the window, in percent, the left pane takes.
+const LEFT_SHARE: u16 = 40;
 
 /// What the view in the left window shows.
 const LEFT: &str = "the left window\nwith its own line numbers";
@@ -30,20 +37,16 @@ const RIGHT: &str = "the right window\nnext to the left one";
 /// it.
 #[derive(Debug)]
 pub(crate) struct TestOverlay {
-    left: Pane<TextBox>,
-    right: Pane<TextBox>,
+    left: TextBox,
+    right: TextBox,
     keymap: Keymap,
 }
 
 impl TestOverlay {
     pub(crate) fn new(config: &Config) -> Result<Self> {
-        let left = Layout::Dock {
-            edge: Edge::Left,
-            size: Size::Percent(40),
-        };
         Ok(Self {
-            left: Pane::new(left, view(LEFT, config)?),
-            right: Pane::new(Layout::FILL, view(RIGHT, config)?),
+            left: view(LEFT, config)?,
+            right: view(RIGHT, config)?,
             keymap: Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?),
         })
     }
@@ -66,7 +69,8 @@ impl Overlay for TestOverlay {
                     | OverlayAction::Find(_)
                     | OverlayAction::Diagnostics(_)
                     | OverlayAction::Servers(_)
-                    | OverlayAction::Trust(_),
+                    | OverlayAction::Trust(_)
+                    | OverlayAction::Actions(_),
                 )
                 | Action::Scratch(_)
                 | Action::TextBox(_) => {}
@@ -86,19 +90,22 @@ impl Overlay for TestOverlay {
     /// Follows `config` from now on: the keys of the overlay and of both windows.
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.keymap = Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?);
-        self.left.inner_mut().set_config(config)?;
-        Ok(self.right.inner_mut().set_config(config)?)
+        self.left.set_config(config)?;
+        Ok(self.right.set_config(config)?)
     }
 
-    /// Checks the rules of both windows. Debug builds only.
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Share(Share { cols: 80, rows: 60 }))
+    }
+
     fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
 
         self.keymap.check_invariants();
-        self.left.inner().check_invariants();
-        self.right.inner().check_invariants();
+        self.left.check_invariants();
+        self.right.check_invariants();
     }
 }
 
@@ -107,14 +114,13 @@ impl Element for TestOverlay {
         self.left.is_dirty() || self.right.is_dirty()
     }
 
-    fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(Size::Percent(80), Size::Percent(60)))
-    }
-
-    /// The left window takes its part first, so the right one gets what is left.
+    /// The left pane takes its part first, so the right one gets what is left.
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let free = canvas.child(&mut self.left, rect);
-        canvas.child(&mut self.right, free);
+        let (left, right) = rect.split_left(rect.area.cols * LEFT_SHARE / 100);
+        for (pane, text_box) in [(left, &mut self.left), (right, &mut self.right)] {
+            layout::draw_outline(pane, Content::Border, canvas);
+            canvas.child(text_box, pane.inset(1));
+        }
     }
 }
 
@@ -135,7 +141,8 @@ mod tests {
         let mut frame = Frame::new(Area::new(cols, rows), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(cols, rows));
-        canvas.child(&mut TestOverlay::new(&Config::default()).unwrap(), all);
+        let mut overlay = TestOverlay::new(&Config::default()).unwrap();
+        super::super::render_window(&mut overlay, &mut wend_ui::Layout::new(), all, &mut canvas);
         frame
     }
 

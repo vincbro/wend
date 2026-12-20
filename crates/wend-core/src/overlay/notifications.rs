@@ -9,7 +9,7 @@ use crate::{
     config::{Animation, Config, Messages},
     frame::{Area, Content, Look, Rect},
     input::{action::Action, key::Key},
-    layout::{self, Canvas, Element, Layout, text},
+    layout::{self, Canvas, Element, text},
     output::Output,
 };
 
@@ -232,10 +232,6 @@ impl Notifications {
 }
 
 impl Element for Notifications {
-    fn layout(&self) -> Layout {
-        Layout::FILL
-    }
-
     fn is_dirty(&self) -> bool {
         self.is_dirty || self.slots.is_dirty()
     }
@@ -410,11 +406,11 @@ mod tests {
         notifications.push(MessageKind::Info, "one");
 
         assert_eq!(rows(&mut notifications, 10, 3)[1], "          ");
-        notifications.tick(ms(100));
+        notifications.tick(ms(40));
         let on_its_way = rows(&mut notifications, 10, 3);
         assert!(on_its_way[1].contains('│'), "{on_its_way:?}");
         assert!(!on_its_way[1].contains("one │"), "{on_its_way:?}");
-        notifications.tick(ms(220));
+        notifications.tick(ms(100));
         assert_eq!(rows(&mut notifications, 10, 3)[1], "   │ one │");
     }
 
@@ -428,7 +424,7 @@ mod tests {
         notifications.tick(seconds(1));
         notifications.push(MessageKind::Info, "two");
 
-        notifications.tick(ms(1180));
+        notifications.tick(ms(1100));
         let room_made = rows(&mut notifications, 10, 6);
         assert_eq!(room_made[1], "          ");
         assert_eq!(room_made[4], "   │ one │");
@@ -481,7 +477,7 @@ mod tests {
     fn a_screen_that_only_changes_height_leaves_a_message_sliding() {
         let mut notifications = fitted(config(10));
         notifications.push(MessageKind::Info, "one");
-        notifications.tick(ms(100));
+        notifications.tick(ms(40));
         let on_its_way = rows(&mut notifications, 10, 3);
 
         notifications.fit(10);

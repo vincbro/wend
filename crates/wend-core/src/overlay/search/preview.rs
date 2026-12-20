@@ -1,7 +1,5 @@
-use std::{num::NonZeroU16, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
-use az::SaturatingAs;
-use wend_term::cover;
 use wend_ui::{Handled, Loading};
 
 use crate::{
@@ -73,11 +71,7 @@ impl Preview {
             has_request: false,
             shown: None,
             scroll_to: None,
-            loading: Loading::new(
-                config.animation.loading_delay.duration(),
-                cover::EACH,
-                NonZeroU16::new(cover::FRAMES.len().saturating_as()).unwrap_or(NonZeroU16::MIN),
-            ),
+            loading: text::loading(config.animation.loading_delay.duration()),
             now: Duration::ZERO,
         })
     }
@@ -124,8 +118,6 @@ impl Preview {
     fn wait_for_request(&mut self) {
         if self.has_request {
             self.loading.start(self.now);
-            // With no delay the cover is up in the draw that follows, before the answer can come
-            self.loading.step(self.now);
         } else {
             self.loading.stop();
         }

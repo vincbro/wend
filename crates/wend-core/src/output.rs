@@ -1,8 +1,11 @@
-use std::{path::Path, time::Duration};
+use std::{ops::Range, path::Path, time::Duration};
 
 use crop::Rope;
 
-use crate::{FilePath, frame::Frame, input::action::SearchKind, syntax::LanguageTag};
+use crate::{
+    FilePath, actions::Problem, completion::Trigger, frame::Frame, input::action::SearchKind,
+    syntax::LanguageTag,
+};
 
 /// What the editor asks of the frontend.
 #[derive(Debug)]
@@ -49,6 +52,39 @@ pub enum Output {
         path: FilePath,
         version: u64,
         at: usize,
+    },
+    /// Asks what the language server can do about the bytes `range` of the document at `path`, as
+    /// it is at `version`, which was told with `Document` before this. `problems` are what is
+    /// wrong in `range`, for the server to see what the user is looking at. It is answered with
+    /// `Input::CodeActions` carrying the same `id`, also when there is no server to ask or it
+    /// stops before it answers.
+    CodeActions {
+        id: u64,
+        path: FilePath,
+        version: u64,
+        range: Range<usize>,
+        problems: Box<[Problem]>,
+    },
+    /// Asks what the language server offers to put at byte `at` of the document at `path`, as it
+    /// is at `version`, which was told with `Document` before this. `trigger` says why. It is
+    /// answered with `Input::Completion` carrying the same `id`, also when there is no server to
+    /// ask or it stops before it answers. A server that has no use for a `Trigger::Typed`
+    /// character answers `Nothing`.
+    Completion {
+        id: u64,
+        path: FilePath,
+        version: u64,
+        at: usize,
+        trigger: Trigger,
+    },
+    /// Asks the server of the document at `path` to fill in what it left out of the completion
+    /// item `raw`, which it gave. It is answered with `Input::CompletionResolved` carrying the
+    /// same `id`, also when it can't be.
+    ResolveCompletion {
+        id: u64,
+        path: FilePath,
+        version: u64,
+        raw: Box<str>,
     },
     /// The screen to draw. Send it back with `Input::Drawn` once it is drawn, the editor
     /// has no other frames to draw into.

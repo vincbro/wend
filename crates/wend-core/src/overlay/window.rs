@@ -1,7 +1,8 @@
-//! Where a window that takes a share of the screen is.
+//! Where a window is, whether it takes a share of the screen or is as tall as what is in it.
 
+use az::SaturatingAs;
 use wend_term::units;
-use wend_ui::{Align, Id, Insets, Layout, Size, Spec};
+use wend_ui::{Align, Fixed, Id, Insets, Layout, Size, Source, Spec};
 
 use crate::frame::{Area, Rect};
 
@@ -13,6 +14,23 @@ const INSIDE: Id = Id::new(2);
 pub(crate) struct Share {
     pub(crate) cols: u8,
     pub(crate) rows: u8,
+}
+
+/// A window as tall as what is in it, up to `rows`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Fitted {
+    /// How wide it is, in percent of the screen.
+    pub(crate) cols: u8,
+    /// The most rows it takes, the border included. It is centered as tall as this, so its top
+    /// edge stays where it is as it grows and shrinks.
+    pub(crate) rows: u16,
+}
+
+/// How an overlay's window is sized.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Share(Share),
+    Content(Fitted),
 }
 
 /// The rects of a window with a border.
@@ -47,6 +65,64 @@ impl Parts {
     }
 }
 
+/// Asks for how tall what is in a window is.
+struct Measure<'a> {
+    rows: &'a mut dyn FnMut(u16, u16) -> u16,
+    /// The most rows it may take, the border left out.
+    most: u16,
+}
+
+impl Source for Measure<'_> {
+    fn width(&mut self, _id: Id) -> Fixed {
+        Fixed::ZERO
+    }
+
+    fn height(&mut self, _id: Id, width: Fixed) -> Fixed {
+        let rows = (self.rows)(width.floor().saturating_as(), self.most);
+        Fixed::from_units(i32::from(rows))
+    }
+}
+
+impl Parts {
+    /// The parts of a window `fitted` wide, as tall as `rows` says its inside is for the columns
+    /// it has and the most it may take, at the middle of `bounds`.
+    pub(super) fn fitted(
+        layout: &mut Layout,
+        bounds: Rect,
+        fitted: Fitted,
+        rows: &mut dyn FnMut(u16, u16) -> u16,
+    ) -> Self {
+        let room = fitted.rows.min(bounds.area.rows);
+        layout.clear();
+        let screen = Spec::column().size(Size::GROW, Size::GROW);
+        layout.open(None, screen.main(Align::Center).cross(Align::Center));
+        let tall = Size::units(i32::from(room));
+        layout.open(None, Spec::column().size(Size::Percent(fitted.cols), tall));
+        let up_to_room = Size::Shrink {
+            min: Fixed::ZERO,
+            max: Fixed::MAX,
+        };
+        let border = Insets::all(units::CELL);
+        let window = Spec::column().size(Size::GROW, up_to_room).padding(border);
+        layout.open(Some(WINDOW), window);
+        layout.leaf(INSIDE, Spec::row().size(Size::GROW, Size::FIT));
+        layout.close();
+        layout.close();
+        layout.close();
+        let mut measure = Measure {
+            rows,
+            most: room.saturating_sub(2),
+        };
+        layout.solve(units::to_units(bounds), &mut measure);
+        let none = Rect::new(bounds.col, bounds.row, Area::new(0, 0));
+        let cells = |id| layout.rect(id).map_or(none, units::to_cells);
+        Self {
+            window: cells(WINDOW),
+            inside: cells(INSIDE),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,6 +141,21 @@ mod tests {
             Rect::new(10, 6, Area::new(80, 28)),
             Rect::new(11, 7, Area::new(78, 26)),
         );
+    }
+
+    #[test]
+    fn a_fitted_window_is_as_tall_as_its_inside_with_its_top_where_the_full_height_has_it() {
+        let fitted = Fitted { cols: 50, rows: 10 };
+        let bounds = Rect::new(0, 0, Area::new(100, 40));
+        let mut layout = Layout::new();
+        let tall = Parts::fitted(&mut layout, bounds, fitted, &mut |cols, most| {
+            assert_eq!((cols, most), (48, 8));
+            3
+        });
+        assert_eq!(tall.window, Rect::new(25, 15, Area::new(50, 5)));
+        assert_eq!(tall.inside, Rect::new(26, 16, Area::new(48, 3)));
+        let full = Parts::fitted(&mut layout, bounds, fitted, &mut |_, most| most);
+        assert_eq!(full.window, Rect::new(25, 15, Area::new(50, 10)));
     }
 
     #[test]

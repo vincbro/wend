@@ -447,7 +447,7 @@ impl TextBox {
         if let (true, Some(cursor), Some(hover)) =
             (is_hovering, cursor, self.annotations.hover.as_deref_mut())
         {
-            hover.render(cursor, rect, most, canvas);
+            hover.render_at(cursor, rect, most, canvas);
         }
     }
 }

@@ -2,20 +2,24 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    mem, process,
+    mem,
+    ops::Range,
+    process,
 };
 
 use anyhow::{Result, bail};
 use az::SaturatingAs;
 use lsp_types::{
-    ClientCapabilities, ClientInfo, ConfigurationParams, DiagnosticSeverity,
-    DidChangeConfigurationParams, DidChangeTextDocumentParams, DidCloseTextDocumentParams,
-    DidOpenTextDocumentParams, DidSaveTextDocumentParams, GeneralClientCapabilities,
-    HoverClientCapabilities, HoverParams, InitializeParams, InitializedParams, MarkupKind,
-    NumberOrString, PositionEncodingKind, ProgressParams, ProgressParamsValue,
-    PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams, TextDocumentClientCapabilities,
-    TextDocumentContentChangeEvent, TextDocumentIdentifier, TextDocumentItem,
-    TextDocumentPositionParams, TextDocumentSyncClientCapabilities, Uri,
+    ClientCapabilities, ClientInfo, CodeActionClientCapabilities, CodeActionKind,
+    CodeActionKindLiteralSupport, CodeActionLiteralSupport, CompletionClientCapabilities,
+    CompletionItemCapability, CompletionItemCapabilityResolveSupport, ConfigurationParams,
+    DiagnosticSeverity, DidChangeConfigurationParams, DidChangeTextDocumentParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
+    GeneralClientCapabilities, HoverClientCapabilities, HoverParams, InitializeParams,
+    InitializedParams, MarkupKind, NumberOrString, PositionEncodingKind, ProgressParams,
+    ProgressParamsValue, PublishDiagnosticsClientCapabilities, PublishDiagnosticsParams,
+    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
+    TextDocumentItem, TextDocumentPositionParams, TextDocumentSyncClientCapabilities, Uri,
     VersionedTextDocumentIdentifier, WindowClientCapabilities, WorkDoneProgress,
     WorkDoneProgressParams, WorkspaceClientCapabilities, WorkspaceFolder,
     notification::{
@@ -24,14 +28,17 @@ use lsp_types::{
         PublishDiagnostics,
     },
     request::{
-        HoverRequest, Initialize, RegisterCapability, Request, Shutdown, UnregisterCapability,
-        WorkDoneProgressCreate, WorkspaceConfiguration, WorkspaceFoldersRequest,
+        CodeActionRequest, Completion, HoverRequest, Initialize, RegisterCapability, Request,
+        ResolveCompletionItem, Shutdown, UnregisterCapability, WorkDoneProgressCreate,
+        WorkspaceConfiguration, WorkspaceFoldersRequest,
     },
 };
 use serde::Serialize;
 use serde_json::{Value, json};
 use wend_core::{
     FilePath, Rope,
+    actions::{ActionsAnswer, Problem},
+    completion::{CompletionAnswer, Trigger},
     diagnostics::{Diagnostic, Position, Severity, Unit},
     input::{HoverAnswer, Input},
     server::ServerState,
@@ -39,7 +46,10 @@ use wend_core::{
 
 use crate::lsp::location;
 
+mod code_actions;
+mod completion;
 mod hover;
+mod position;
 
 #[cfg(test)]
 mod fuzz;
@@ -67,6 +77,119 @@ struct Held {
     is_saved: bool,
 }
 
+/// What the editor asks a server about a place in a document.
+#[derive(Debug, Clone)]
+pub(super) enum Ask {
+    /// What it says of the text at byte `at`.
+    Hover { at: usize },
+    /// What it offers to complete at byte `at`.
+    Completion { at: usize, trigger: Trigger },
+    /// What it leaves out of the completion item `raw`, which it gave.
+    ResolveCompletion { raw: Box<str> },
+    /// What it can do about the bytes of `range`, with what is wrong there.
+    CodeActions {
+        range: Range<usize>,
+        problems: Box<[Problem]>,
+    },
+}
+
+impl Ask {
+    /// The answer to the request `id` of this kind that says it couldn't be asked, and why.
+    pub(super) fn unavailable(&self, id: u64, why: &str) -> Input {
+        match self {
+            Self::Hover { .. } => Input::Hover {
+                id,
+                answer: HoverAnswer::Unavailable(why.into()),
+            },
+            Self::Completion { .. } => Input::Completion {
+                id,
+                answer: CompletionAnswer::Unavailable(why.into()),
+            },
+            Self::ResolveCompletion { .. } => Input::CompletionResolved { id, resolved: None },
+            Self::CodeActions { .. } => Input::CodeActions {
+                id,
+                answer: ActionsAnswer::Unavailable(why.into()),
+            },
+        }
+    }
+
+    /// The answer that there is nothing to say, for a place that isn't in the document.
+    pub(super) fn nothing(&self, id: u64) -> Input {
+        match self {
+            Self::Hover { .. } => Input::Hover {
+                id,
+                answer: HoverAnswer::Nothing,
+            },
+            Self::Completion { .. } => Input::Completion {
+                id,
+                answer: CompletionAnswer::Nothing,
+            },
+            Self::ResolveCompletion { .. } => Input::CompletionResolved { id, resolved: None },
+            Self::CodeActions { .. } => Input::CodeActions {
+                id,
+                answer: ActionsAnswer::Nothing,
+            },
+        }
+    }
+}
+
+/// A request sent to the server and not yet answered, with what it takes to read the answer.
+#[derive(Debug)]
+struct Asked {
+    /// The id the editor knows it by.
+    id: u64,
+    kind: AskedKind,
+}
+
+#[derive(Debug)]
+enum AskedKind {
+    Hover,
+    /// What the answer's places are of: the document as it was asked about, and the byte it was
+    /// asked at.
+    Completion {
+        rope: Rope,
+        at: usize,
+        /// Whether the items can be asked to say more.
+        can_resolve: bool,
+    },
+    ResolveCompletion {
+        rope: Rope,
+    },
+    CodeActions {
+        uri: Uri,
+        rope: Rope,
+    },
+}
+
+/// What a server said it can do.
+#[derive(Debug, Clone, Default)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "one flag for each thing a server may or may not do, and none is a state of another"
+)]
+struct Capabilities {
+    hover: bool,
+    completion: bool,
+    /// Whether a completion item can be asked to fill in what it left out.
+    resolves_completion: bool,
+    /// The characters that start a completion, as a text of them.
+    triggers: Box<str>,
+    code_actions: bool,
+}
+
+/// A request asked while the server starts, which is sent once it has.
+#[derive(Debug)]
+struct Deferred {
+    id: u64,
+    uri: Uri,
+    document: Document,
+    ask: Ask,
+}
+
+/// The most requests kept while a server starts. The editor only wants the newest, so more than
+/// this is a user pressing a key again and again.
+const MAX_DEFERRED: usize = 8;
+
 #[derive(Debug)]
 enum Phase {
     /// `initialize` is sent and not answered. The newest of each document waits.
@@ -78,8 +201,9 @@ enum Phase {
 
 /// The conversation with one server. Each call adds the messages to send to `out`.
 ///
-/// After every public call: a server that is starting was told of no document, and each held
-/// document is held under its own URI.
+/// After every public call: a server that is starting was told of no document, each held
+/// document is held under its own URI, at most `MAX_DEFERRED` requests wait, and none wait while
+/// the server runs.
 #[derive(Debug)]
 pub(super) struct Session {
     /// The name of the server in the config, which is the section it may ask settings by.
@@ -89,16 +213,19 @@ pub(super) struct Session {
     phase: Phase,
     /// What the server counts columns in, UTF-16 until it answers `initialize` with another.
     unit: Unit,
-    /// Whether the server said it answers hover requests.
-    can_hover: bool,
-    /// The requests sent and not answered, by their id here, each with the id the editor knows
-    /// it by.
-    asked: BTreeMap<u64, u64>,
+    /// What the server said it answers.
+    can: Capabilities,
+    /// The requests sent and not answered, by their id here.
+    asked: BTreeMap<u64, Asked>,
     next_id: u64,
     /// The URIs the server was sent `didOpen` for.
     opened: BTreeSet<Box<str>>,
     /// What the server said it is at work on, in the order it began, at most `MAX_TASKS`.
     tasks: Vec<Task>,
+    /// The requests that came while it started, in the order they came.
+    deferred: Vec<Deferred>,
+    /// The answers to deferred requests that are ready, which `take_answers` hands over.
+    answers: Vec<Input>,
 }
 
 /// Something a server tells of its progress with.
@@ -136,11 +263,13 @@ impl Session {
             settings,
             phase: Phase::Starting(BTreeMap::new()),
             unit: Unit::Utf16,
-            can_hover: false,
+            can: Capabilities::default(),
             asked: BTreeMap::new(),
             next_id: FIRST_ID,
             opened: BTreeSet::new(),
             tasks: Vec::new(),
+            deferred: Vec::new(),
+            answers: Vec::new(),
         };
         session.check_invariants();
         session
@@ -300,9 +429,27 @@ impl Session {
                 out.push(notification(Exit::METHOD, &Value::Null));
             }
             (Some(id), _) => {
-                return Ok(self.asked.remove(&id).map(|id| Input::Hover {
-                    id,
-                    answer: hover::answer(message),
+                return Ok(self.asked.remove(&id).map(|asked| match asked.kind {
+                    AskedKind::Hover => Input::Hover {
+                        id: asked.id,
+                        answer: hover::answer(message),
+                    },
+                    AskedKind::Completion {
+                        rope,
+                        at,
+                        can_resolve,
+                    } => Input::Completion {
+                        id: asked.id,
+                        answer: completion::answer(message, &rope, self.unit, at, can_resolve),
+                    },
+                    AskedKind::ResolveCompletion { rope } => Input::CompletionResolved {
+                        id: asked.id,
+                        resolved: completion::resolved(message, &rope, self.unit),
+                    },
+                    AskedKind::CodeActions { uri, rope } => Input::CodeActions {
+                        id: asked.id,
+                        answer: code_actions::answer(message, &uri, &rope, self.unit),
+                    },
                 }));
             }
             (None, _) => {}
@@ -310,59 +457,158 @@ impl Session {
         Ok(None)
     }
 
-    /// Asks the server what it says of byte `at` of `document`, which is the file at `uri`, for
-    /// the request the editor knows as `id`. Gives the answer back when the server can't be
-    /// asked, and otherwise it comes from `receive`, or the request is in what `abandon` gives.
-    pub(super) fn hover(
+    /// Asks the server `ask` about `document`, which is the file at `uri`, for the request the
+    /// editor knows as `id`. Gives the answer back when the server can't be asked, and otherwise
+    /// it comes from `receive`, or the request is in what `abandon` gives.
+    pub(super) fn ask(
         &mut self,
         id: u64,
         uri: &Uri,
         document: &Document,
-        at: usize,
+        ask: Ask,
         out: &mut Vec<Value>,
-    ) -> Option<HoverAnswer> {
-        let cannot = |why: &str| {
-            Some(HoverAnswer::Unavailable(
-                format!("{} {why}", self.name).into(),
-            ))
-        };
+    ) -> Option<Input> {
+        let cannot = |why: &str| Some(ask.unavailable(id, &format!("{} {why}", self.name)));
         match self.phase {
-            Phase::Starting(_) => return cannot("is still starting"),
+            // It is asked once the server has started, or answered if it never does
+            Phase::Starting(_) if self.deferred.len() < MAX_DEFERRED => {
+                self.deferred.push(Deferred {
+                    id,
+                    uri: uri.clone(),
+                    document: document.clone(),
+                    ask,
+                });
+                self.check_invariants();
+                return None;
+            }
+            Phase::Starting(_) => return cannot("is still starting, and has too many requests"),
             Phase::Closing => return cannot("is stopping"),
-            Phase::Running if !self.can_hover => return cannot("has no docs to give"),
+            Phase::Running if !self.can_answer(&ask) => {
+                return cannot(match ask {
+                    Ask::Hover { .. } => "has no docs to give",
+                    Ask::Completion { .. } | Ask::ResolveCompletion { .. } => {
+                        "has no completions to give"
+                    }
+                    Ask::CodeActions { .. } => "has no code actions to give",
+                });
+            }
             Phase::Running if !self.opened.contains(uri.as_str()) => {
                 return cannot("doesn't know this file");
             }
             Phase::Running => {}
         }
-        let Some(position) = hover::position(&document.rope, self.unit, at) else {
-            return Some(HoverAnswer::Nothing);
+        let Some((method, params, kind)) = self.request_of(&ask, uri, document) else {
+            return Some(ask.nothing(id));
         };
-        let params = HoverParams {
-            text_document_position_params: TextDocumentPositionParams {
-                text_document: TextDocumentIdentifier { uri: uri.clone() },
-                position,
-            },
-            work_done_progress_params: WorkDoneProgressParams::default(),
-        };
-        out.push(request(self.next_id, HoverRequest::METHOD, &params));
-        self.asked.insert(self.next_id, id);
+        out.push(request(self.next_id, method, &params));
+        self.asked.insert(self.next_id, Asked { id, kind });
         self.next_id += 1;
         self.check_invariants();
         None
     }
 
-    /// The requests that will get no answer, by the ids the editor knows them by, for when the
-    /// server is given up on. They are no longer waited for.
-    pub(super) fn abandon(&mut self) -> Vec<u64> {
-        mem::take(&mut self.asked).into_values().collect()
+    fn can_answer(&self, ask: &Ask) -> bool {
+        match ask {
+            Ask::Hover { .. } => self.can.hover,
+            Ask::Completion { .. } => self.can.completion,
+            Ask::ResolveCompletion { .. } => self.can.resolves_completion,
+            Ask::CodeActions { .. } => self.can.code_actions,
+        }
+    }
+
+    /// The method and params that ask the server `ask`, and what its answer is read with. None
+    /// when what is asked about isn't in the document.
+    fn request_of(
+        &self,
+        ask: &Ask,
+        uri: &Uri,
+        document: &Document,
+    ) -> Option<(&'static str, Value, AskedKind)> {
+        match ask {
+            Ask::Hover { at } => {
+                let params = HoverParams {
+                    text_document_position_params: TextDocumentPositionParams {
+                        text_document: TextDocumentIdentifier { uri: uri.clone() },
+                        position: position::position(&document.rope, self.unit, *at)?,
+                    },
+                    work_done_progress_params: WorkDoneProgressParams::default(),
+                };
+                Some((HoverRequest::METHOD, to_value(&params), AskedKind::Hover))
+            }
+            Ask::Completion { at, trigger } => {
+                let params = completion::params(
+                    uri,
+                    &document.rope,
+                    self.unit,
+                    *at,
+                    *trigger,
+                    &self.can.triggers,
+                )?;
+                let kind = AskedKind::Completion {
+                    rope: document.rope.clone(),
+                    at: *at,
+                    can_resolve: self.can.resolves_completion,
+                };
+                Some((Completion::METHOD, to_value(&params), kind))
+            }
+            Ask::ResolveCompletion { raw } => {
+                let params: Value = serde_json::from_str(raw).ok()?;
+                let kind = AskedKind::ResolveCompletion {
+                    rope: document.rope.clone(),
+                };
+                Some((ResolveCompletionItem::METHOD, params, kind))
+            }
+            Ask::CodeActions { range, problems } => {
+                let params = code_actions::params(uri, &document.rope, self.unit, range, problems)?;
+                let kind = AskedKind::CodeActions {
+                    uri: uri.clone(),
+                    rope: document.rope.clone(),
+                };
+                Some((CodeActionRequest::METHOD, to_value(&params), kind))
+            }
+        }
+    }
+
+    /// The requests that will get no answer, answered with `why`, for when the server is given
+    /// up on. They are no longer waited for.
+    pub(super) fn abandon(&mut self, why: &str) -> Vec<Input> {
+        let waiting = mem::take(&mut self.deferred)
+            .into_iter()
+            .map(|deferred| deferred.ask.unavailable(deferred.id, why));
+        let asked = mem::take(&mut self.asked)
+            .into_values()
+            .map(|asked| match asked.kind {
+                AskedKind::Hover => Ask::Hover { at: 0 }.unavailable(asked.id, why),
+                AskedKind::Completion { .. } => Ask::Completion {
+                    at: 0,
+                    trigger: Trigger::Manual,
+                }
+                .unavailable(asked.id, why),
+                AskedKind::ResolveCompletion { .. } => {
+                    Ask::ResolveCompletion { raw: "".into() }.unavailable(asked.id, why)
+                }
+                AskedKind::CodeActions { .. } => Ask::CodeActions {
+                    range: 0..0,
+                    problems: Box::default(),
+                }
+                .unavailable(asked.id, why),
+            });
+        let abandoned = asked.chain(waiting).collect();
+        self.check_invariants();
+        abandoned
+    }
+
+    /// The answers that are ready for requests that were held while the server started, which are
+    /// the ones that couldn't be sent to it.
+    pub(super) fn take_answers(&mut self) -> Vec<Input> {
+        mem::take(&mut self.answers)
     }
 
     fn initialized(&mut self, message: &Value, out: &mut Vec<Value>) -> Result<()> {
         match accepted(message) {
-            Ok((unit, can_hover)) => {
+            Ok((unit, can)) => {
                 self.unit = unit;
-                self.can_hover = can_hover;
+                self.can = can;
             }
             Err(err) => {
                 self.phase = Phase::Closing;
@@ -383,6 +629,18 @@ impl Session {
             self.tell(entry.uri.clone(), &entry.document, out);
             if entry.is_saved {
                 out.push(did_save(&entry.uri));
+            }
+        }
+        // Now that it knows the files, what was asked while it started is asked of it
+        for Deferred {
+            id,
+            uri,
+            document,
+            ask,
+        } in mem::take(&mut self.deferred)
+        {
+            if let Some(answer) = self.ask(id, &uri, &document, ask, out) {
+                self.answers.push(answer);
             }
         }
         Ok(())
@@ -483,6 +741,14 @@ impl Session {
         }
         assert!(self.tasks.len() <= MAX_TASKS, "progress keeps no more");
         assert!(
+            self.deferred.len() <= MAX_DEFERRED,
+            "no more requests are held than the most"
+        );
+        assert!(
+            self.deferred.is_empty() || !matches!(self.phase, Phase::Running),
+            "a request held while the server started is asked of it as it is running"
+        );
+        assert!(
             self.asked
                 .keys()
                 .all(|id| (FIRST_ID..self.next_id).contains(id)),
@@ -513,17 +779,30 @@ pub(super) fn logged(message: &Value) -> Option<Box<str>> {
 }
 
 /// What the server counts columns in, when its answer to `initialize` is one to go on with.
-fn accepted(message: &Value) -> Result<(Unit, bool)> {
+fn accepted(message: &Value) -> Result<(Unit, Capabilities)> {
     if let Some(error) = message.get("error").filter(|error| !error.is_null()) {
         let said = error["message"].as_str().unwrap_or("no reason given");
         bail!("it refused to start: {said}");
     }
     let capabilities = &message["result"]["capabilities"];
-    let hover = &capabilities["hoverProvider"];
-    let can_hover = hover.is_object() || hover.as_bool() == Some(true);
+    let offers = |provider: &str| {
+        let provider = &capabilities[provider];
+        provider.is_object() || provider.as_bool() == Some(true)
+    };
+    let can = Capabilities {
+        hover: offers("hoverProvider"),
+        completion: capabilities["completionProvider"].is_object(),
+        resolves_completion: capabilities["completionProvider"]["resolveProvider"].as_bool()
+            == Some(true),
+        triggers: capabilities["completionProvider"]["triggerCharacters"]
+            .as_array()
+            .map(|list| list.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default(),
+        code_actions: offers("codeActionProvider"),
+    };
     match capabilities["positionEncoding"].as_str() {
-        None | Some("utf-16") => Ok((Unit::Utf16, can_hover)),
-        Some("utf-8") => Ok((Unit::Utf8, can_hover)),
+        None | Some("utf-16") => Ok((Unit::Utf16, can)),
+        Some("utf-8") => Ok((Unit::Utf8, can)),
         Some(other) => bail!("it picked the position encoding {other}"),
     }
 }
@@ -555,6 +834,39 @@ fn initialize_params(folder: &WorkspaceFolder, options: Option<Value>) -> Initia
                 publish_diagnostics: Some(PublishDiagnosticsClientCapabilities {
                     version_support: Some(true),
                     ..PublishDiagnosticsClientCapabilities::default()
+                }),
+                code_action: Some(CodeActionClientCapabilities {
+                    code_action_literal_support: Some(CodeActionLiteralSupport {
+                        code_action_kind: CodeActionKindLiteralSupport {
+                            value_set: [
+                                CodeActionKind::QUICKFIX,
+                                CodeActionKind::REFACTOR,
+                                CodeActionKind::REFACTOR_EXTRACT,
+                                CodeActionKind::REFACTOR_INLINE,
+                                CodeActionKind::REFACTOR_REWRITE,
+                                CodeActionKind::SOURCE,
+                                CodeActionKind::SOURCE_ORGANIZE_IMPORTS,
+                            ]
+                            .map(|kind| kind.as_str().to_owned())
+                            .to_vec(),
+                        },
+                    }),
+                    is_preferred_support: Some(true),
+                    disabled_support: Some(true),
+                    ..CodeActionClientCapabilities::default()
+                }),
+                completion: Some(CompletionClientCapabilities {
+                    completion_item: Some(CompletionItemCapability {
+                        // Servers that import by themselves only do it for a client that asks
+                        // for the edits when an item is picked. `detail` is not asked to be
+                        // resolved: a server then leaves it out of the list, and a row would
+                        // show it only after it was picked
+                        resolve_support: Some(CompletionItemCapabilityResolveSupport {
+                            properties: vec!["additionalTextEdits".to_owned()],
+                        }),
+                        ..CompletionItemCapability::default()
+                    }),
+                    ..CompletionClientCapabilities::default()
                 }),
                 hover: Some(HoverClientCapabilities {
                     content_format: Some(vec![MarkupKind::Markdown, MarkupKind::PlainText]),
@@ -617,6 +929,10 @@ fn did_save(uri: &Uri) -> Value {
         text: None,
     };
     notification(DidSaveTextDocument::METHOD, &params)
+}
+
+fn to_value(params: &impl Serialize) -> Value {
+    serde_json::to_value(params).expect("the parameters of a request are plain data")
 }
 
 fn request(id: u64, method: &str, params: &impl Serialize) -> Value {

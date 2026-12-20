@@ -1,9 +1,9 @@
-use std::mem;
+use std::{mem, path::Path};
 
 use super::{Editor, Error, Result};
 use crate::{
     input::{
-        action::{Action, EditorAction, ScratchAction},
+        action::{Action, EditorAction, ScratchAction, TextBoxAction},
         key::Key,
     },
     output::{Output, SaveTarget},
@@ -26,6 +26,7 @@ impl Editor {
         if let Some(result) = taken {
             self.show_picked_log();
             self.show_picked_diagnostic();
+            self.do_picked_action();
             if let Err(error) = result {
                 self.fail(&Error::from(error));
             }
@@ -122,6 +123,7 @@ impl Editor {
         self.sync_documents();
         let rope = self.scratch.buffer().rope().clone();
         self.outputs.push(Output::Save { to, rope });
+        self.saves.asked();
         Ok(())
     }
 
@@ -135,16 +137,19 @@ impl Editor {
             .open_trust(self.places.root(), &mut self.outputs);
     }
 
+    /// Asks the frontend for the file `path` names, which covers the text until it comes.
+    fn read(&mut self, path: &Path, line: Option<usize>) {
+        self.outputs.push(Output::Read {
+            path: self.places.expand(path),
+            line,
+        });
+        self.reads.asked();
+    }
+
     fn perform_editor(&mut self, action: &EditorAction) -> Result<()> {
         match action {
-            EditorAction::Open(path) => self.outputs.push(Output::Read {
-                path: self.places.expand(path),
-                line: None,
-            }),
-            EditorAction::OpenAt { path, line } => self.outputs.push(Output::Read {
-                path: self.places.expand(path),
-                line: Some(*line),
-            }),
+            EditorAction::Open(path) => self.read(path, None),
+            EditorAction::OpenAt { path, line } => self.read(path, Some(*line)),
             EditorAction::OpenCommandLine => self.overlays.open_command(&mut self.outputs),
             EditorAction::OpenSearch(kind) => {
                 self.overlays.open_search(*kind, &mut self.outputs);
@@ -160,6 +165,26 @@ impl Editor {
             }
             EditorAction::ShowHover => self.ask_for_docs(),
             EditorAction::OpenHover => self.focus_docs(),
+            EditorAction::OpenActions => self.ask_for_actions(),
+            EditorAction::Complete => self.complete(),
+            EditorAction::CompleteNext => self.move_in_menu(1),
+            EditorAction::CompleteNextOrTab => {
+                if self.has_menu() {
+                    self.move_in_menu(1);
+                } else {
+                    self.scratch.perform(TextBoxAction::Insert('\t'));
+                }
+            }
+            EditorAction::CompleteAcceptOrNewline => {
+                if self.has_menu() {
+                    self.accept_completion();
+                } else {
+                    self.scratch.perform(TextBoxAction::Insert('\n'));
+                }
+            }
+            EditorAction::CompletePrevious => self.move_in_menu(-1),
+            EditorAction::CompleteAccept => self.accept_completion(),
+            EditorAction::CompleteClose => self.close_completion(),
             EditorAction::OpenServers => self.open_servers(),
             EditorAction::OpenTrust => self.open_trust(),
             EditorAction::OpenTestOverlay => self.overlays.open_test(&mut self.outputs),
@@ -179,7 +204,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::{path::Path, time::Duration};
 
     use toml_edit::de;
 
@@ -858,6 +883,79 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    fn screen(editor: &mut Editor) -> String {
+        let frame = editor.frame();
+        (0..frame.area().rows)
+            .flat_map(|row| {
+                frame
+                    .row(row)
+                    .iter()
+                    .map(|cell| cell.grapheme.as_str_sanitize())
+                    .chain(Some("\n"))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_text_is_covered_from_the_open_until_the_file_comes_or_fails() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        open(&mut editor, "a.txt");
+        assert!(!screen(&mut editor).contains("Loading"));
+
+        editor.perform(&Action::parse(Scope::Scratch, "open b.txt").unwrap());
+        assert!(screen(&mut editor).contains("Loading"), "from the key");
+
+        editor.apply(Input::Message(Message::Failed(Failure::Read {
+            path: Path::new("b.txt").into(),
+            reason: "gone".into(),
+        })));
+        assert!(
+            !screen(&mut editor).contains("Loading"),
+            "a failure ends it"
+        );
+
+        editor.perform(&Action::parse(Scope::Scratch, "open c.txt").unwrap());
+        editor.apply(Input::File {
+            path: file_path("c.txt"),
+            name: Path::new("/c.txt").into(),
+            bytes: Box::from(&b"see"[..]),
+            line: None,
+        });
+        let shown = screen(&mut editor);
+        assert!(!shown.contains("Loading"), "so does the file");
+        assert!(shown.contains("see"));
+    }
+
+    #[test]
+    fn a_save_that_takes_long_puts_a_spinner_by_the_name_and_only_then() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        assert!(!screen(&mut editor).contains('⠋'), "not at once");
+
+        editor.apply(Input::Tick(Duration::from_millis(150)));
+        assert!(screen(&mut editor).contains("a.txt ⠋"), "after 150 ms");
+
+        answer_save(&mut editor, "a.txt");
+        assert!(!screen(&mut editor).contains('⠋'), "the answer ends it");
+    }
+
+    #[test]
+    fn a_save_that_is_answered_in_time_shows_no_spinner() {
+        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        open(&mut editor, "a.txt");
+        type_x(&mut editor);
+        editor.perform(&Action::Scratch(ScratchAction::Save(None)));
+        editor.apply(Input::Tick(Duration::from_millis(100)));
+        answer_save(&mut editor, "a.txt");
+
+        editor.apply(Input::Tick(Duration::from_millis(300)));
+
+        assert!(!screen(&mut editor).contains('⠋'));
     }
 
     #[test]

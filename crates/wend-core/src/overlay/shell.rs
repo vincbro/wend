@@ -1,6 +1,11 @@
-use wend_ui::Handled;
+use std::time::Duration;
 
-use super::{Overlay, Result, window::Share};
+use wend_ui::{Handled, Loading};
+
+use super::{
+    Overlay, Result,
+    window::{Shape, Share},
+};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -10,7 +15,7 @@ use crate::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element, text},
     output::{Output, SHELL_OUTPUT_LIMIT},
     text_box::TextBox,
 };
@@ -27,8 +32,8 @@ mod fuzz;
 /// and the output ends in a line that says so. The box answers to `[keys.shell.<mode>]`.
 ///
 /// After every public call the box is read-only and not in insert mode, since nothing is typed
-/// in it, and holds no more than the limit plus the lines this adds. `check_invariants` checks
-/// them.
+/// in it, and holds no more than the limit plus the lines this adds. The box is covered only
+/// while a command runs. `check_invariants` checks them.
 #[derive(Debug)]
 pub(crate) struct ShellOverlay {
     output: TextBox,
@@ -38,6 +43,10 @@ pub(crate) struct ShellOverlay {
     running: bool,
     /// How many bytes the command printed, which the text is cut at.
     printed: usize,
+    /// The wait for the first thing the command prints, which covers the box while it lasts.
+    loading: Loading,
+    /// The time since the editor started, as last told.
+    now: Duration,
 }
 
 impl ShellOverlay {
@@ -54,7 +63,20 @@ impl ShellOverlay {
             id: 0,
             running: false,
             printed: 0,
+            loading: text::loading(config.animation.loading_delay.duration()),
+            now: Duration::ZERO,
         })
+    }
+
+    /// Says it is `now` since the editor started.
+    pub(crate) fn tick(&mut self, now: Duration) {
+        self.now = now.max(self.now);
+        self.loading.step(self.now);
+    }
+
+    /// When it next looks different with no input, none while nothing is waited for.
+    pub(crate) fn next_wake(&self) -> Option<Duration> {
+        self.loading.next_wake(self.now)
     }
 
     /// Starts showing what `command` prints, which is asked of the frontend with the output
@@ -63,6 +85,7 @@ impl ShellOverlay {
         self.clear();
         self.id += 1;
         self.running = true;
+        self.loading.start(self.now);
         self.check_invariants();
         Output::Shell {
             id: self.id,
@@ -75,6 +98,9 @@ impl ShellOverlay {
     pub(crate) fn print(&mut self, id: u64, text: &str) -> Option<Output> {
         if !self.running || id != self.id {
             return None;
+        }
+        if !text.is_empty() {
+            self.loading.stop();
         }
         let room = SHELL_OUTPUT_LIMIT.saturating_sub(self.printed);
         let kept = floor_boundary(text, room);
@@ -97,6 +123,7 @@ impl ShellOverlay {
             return;
         }
         self.running = false;
+        self.loading.stop();
         match status {
             Some(0) => {}
             Some(code) => self.end_line(&format!("[exited with status {code}]")),
@@ -110,6 +137,7 @@ impl ShellOverlay {
         let waiting = self.running && id == self.id;
         if waiting {
             self.running = false;
+            self.loading.stop();
             self.clear();
         }
         self.check_invariants();
@@ -121,6 +149,7 @@ impl ShellOverlay {
     pub(crate) fn stop(&mut self) -> Option<Output> {
         let output = self.running.then_some(Output::ShellStop { id: self.id });
         self.running = false;
+        self.loading.stop();
         self.clear();
         self.check_invariants();
         output
@@ -170,6 +199,8 @@ impl Overlay for ShellOverlay {
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
+        self.loading
+            .set_delay(config.animation.loading_delay.duration());
         Ok(self.output.set_config(config)?)
     }
 
@@ -180,8 +211,8 @@ impl Overlay for ShellOverlay {
         self.stop()
     }
 
-    fn share(&self) -> Option<Share> {
-        Some(Share { cols: 80, rows: 70 })
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Share(Share { cols: 80, rows: 70 }))
     }
 
     /// Checks the rules of the box. Debug builds only.
@@ -189,6 +220,10 @@ impl Overlay for ShellOverlay {
         if !cfg!(debug_assertions) {
             return;
         }
+        assert!(
+            !self.loading.is_waiting() || self.running,
+            "only a command that runs is waited for"
+        );
         let output = &self.output;
         output.check_invariants();
         assert!(
@@ -208,14 +243,16 @@ impl Overlay for ShellOverlay {
 
 impl Element for ShellOverlay {
     fn is_dirty(&self) -> bool {
-        self.output.is_dirty()
-    }
-
-    fn layout(&self) -> Layout {
-        Layout::FILL
+        self.output.is_dirty() || self.loading.is_dirty()
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.loading.clear_dirty();
+        if let Some(frame) = self.loading.frame() {
+            text::cover(canvas, rect, usize::from(frame));
+            self.output.mark_drawn();
+            return;
+        }
         canvas.child(&mut self.output, rect);
     }
 }
@@ -223,6 +260,7 @@ impl Element for ShellOverlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{frame::Frame, theme::Theme};
 
     fn overlay() -> ShellOverlay {
         ShellOverlay::new(&Config::default()).unwrap()
@@ -230,6 +268,65 @@ mod tests {
 
     fn text(overlay: &ShellOverlay) -> String {
         overlay.output.buffer().rope().to_string()
+    }
+
+    /// What the overlay draws in a box of 30 by 3, as one line of text.
+    fn drawn(overlay: &mut ShellOverlay) -> String {
+        let area = Area::new(30, 3);
+        let mut frame = Frame::new(area, None);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
+        overlay.render(Rect::new(0, 0, area), &mut canvas);
+        (0..area.rows)
+            .flat_map(|row| {
+                frame
+                    .row(row)
+                    .iter()
+                    .map(|cell| cell.grapheme.as_str_sanitize())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_command_is_covered_from_its_start_until_it_prints_or_ends() {
+        let mut overlay = overlay();
+        let Output::Shell { id, .. } = overlay.start("ls") else {
+            panic!("start asks for the command to run");
+        };
+        assert!(drawn(&mut overlay).contains("Loading"), "from the start");
+
+        overlay.print(id, "");
+        assert!(
+            drawn(&mut overlay).contains("Loading"),
+            "nothing is not an answer"
+        );
+        overlay.print(id, "a\n");
+        let printed = drawn(&mut overlay);
+        assert!(!printed.contains("Loading"), "the first line ends it");
+        assert!(printed.contains('a'));
+
+        let Output::Shell { id, .. } = overlay.start("true") else {
+            panic!("start asks for the command to run");
+        };
+        overlay.exited(id, Some(0));
+        assert!(
+            !drawn(&mut overlay).contains("Loading"),
+            "so does an end with no text"
+        );
+        assert_eq!(overlay.next_wake(), None);
+    }
+
+    #[test]
+    fn a_command_that_is_stopped_or_fails_to_start_is_not_covered() {
+        let mut overlay = overlay();
+        overlay.start("sleep 9");
+        overlay.stop();
+        assert!(!drawn(&mut overlay).contains("Loading"));
+
+        let Output::Shell { id, .. } = overlay.start("nope") else {
+            panic!("start asks for the command to run");
+        };
+        overlay.failed(id);
+        assert!(!drawn(&mut overlay).contains("Loading"));
     }
 
     #[test]

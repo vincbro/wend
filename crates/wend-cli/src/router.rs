@@ -10,6 +10,7 @@ use crate::{
     preview::Previews,
     search::Search,
     shell::Shell,
+    watch::Watch,
 };
 
 /// What the draw loop does with an output once the router has seen it. Everything that isn't
@@ -33,6 +34,7 @@ pub(crate) struct Router {
     shell: Shell,
     lsp: Lsp,
     languages: Languages,
+    watch: Watch,
     input: mpsc::Sender<Input>,
 }
 
@@ -43,6 +45,7 @@ impl Router {
         shell: Shell,
         lsp: Lsp,
         languages: Languages,
+        watch: Watch,
         input: mpsc::Sender<Input>,
     ) -> Self {
         Self {
@@ -52,6 +55,7 @@ impl Router {
             shell,
             lsp,
             languages,
+            watch,
             input,
         }
     }
@@ -70,6 +74,8 @@ impl Router {
                 version,
                 rope,
             } => {
+                // Told for each version, which the thread of the watch takes as no news
+                self.watch.open(path.clone());
                 // A file of no language has no server
                 if let Some(language) = language {
                     let document = Document {
@@ -80,13 +86,36 @@ impl Router {
                     self.lsp.document(path, document);
                 }
             }
-            Output::Close { path } => self.lsp.close(path),
+            Output::Close { path } => {
+                self.watch.close(path.clone());
+                self.lsp.close(path);
+            }
             Output::Hover {
                 id,
                 path,
                 version,
                 at,
             } => self.lsp.hover(id, path, version, at),
+            Output::Completion {
+                id,
+                path,
+                version,
+                at,
+                trigger,
+            } => self.lsp.completion(id, path, version, at, trigger),
+            Output::ResolveCompletion {
+                id,
+                path,
+                version,
+                raw,
+            } => self.lsp.resolve_completion(id, path, version, raw),
+            Output::CodeActions {
+                id,
+                path,
+                version,
+                range,
+                problems,
+            } => self.lsp.code_actions(id, path, version, range, problems),
             Output::Trust { folder, trusted } => self.lsp.trust(folder, trusted),
             Output::Save { to, rope } => self.files.save(to, rope)?,
             Output::Read { path, line } => self.files.read(path, line)?,
@@ -131,6 +160,7 @@ mod tests {
                 input.clone(),
             ),
             Languages::new("", config.grammars, None).unwrap(),
+            Watch::new(input.clone()),
             input.clone(),
         )
     }
@@ -232,6 +262,7 @@ mod tests {
             Shell::new(input.clone()),
             Lsp::new(languages.clone(), Trust::default(), input.clone()),
             languages,
+            Watch::new(input.clone()),
             input.clone(),
         );
         let document = Output::Document {

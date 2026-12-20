@@ -5,7 +5,7 @@ use crate::{
     config::{Config, Target},
     frame::Rect,
     input::{Mode, action::Action, key::Key},
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element},
 };
 
 #[cfg(test)]
@@ -126,10 +126,6 @@ impl SearchBox {
 impl Element for SearchBox {
     fn is_dirty(&self) -> bool {
         self.input.is_dirty()
-    }
-
-    fn layout(&self) -> Layout {
-        self.input.layout()
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {

@@ -42,9 +42,9 @@ impl Error {
     /// treat the text as broken, so the editor says it as a warning.
     pub(super) fn kind(&self) -> MessageKind {
         match self {
-            Self::Frontend(Failure::Language { .. } | Failure::Settings { .. }) => {
-                MessageKind::Warning
-            }
+            Self::Frontend(
+                Failure::Language { .. } | Failure::Settings { .. } | Failure::Watch { .. },
+            ) => MessageKind::Warning,
             Self::Buffer(_)
             | Self::Scratch(_)
             | Self::TextBox(_)

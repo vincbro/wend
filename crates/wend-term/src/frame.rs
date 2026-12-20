@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use crate::style::Style;
 
 mod area;
@@ -261,22 +263,20 @@ impl Frame {
         self.check_invariants();
     }
 
-    /// Draws what `other` has above the bottom layer onto this frame, `down` rows lower than it
-    /// is there, which is a window that is drawn apart and put on the screen where it is now. What
-    /// falls under the last row is cut. The cursor of `other` goes with it, and takes this one's
-    /// away when it is cut, if it is on as high a layer.
-    pub fn lay_over(&mut self, other: &Self, down: u16) {
-        let (cols, rows) = (self.area.cols, self.area.rows);
-        let lower = |at: CellPosition| {
-            let row = at.row.checked_add(down).filter(|&row| row < rows);
-            row.filter(|_| at.col < cols)
-                .map(|row| CellPosition::new(at.col, row))
+    /// Draws what `other` has above the bottom layer in `rows` onto this frame, where it is there,
+    /// which is a window that is drawn apart and put on the screen as far as it is shown. The
+    /// cursor of `other` goes with it, and takes this one's away when it is in the rows that are
+    /// left out, if it is on as high a layer.
+    pub fn lay_over(&mut self, other: &Self, rows: Range<u16>) {
+        let (cols, last) = (self.area.cols, self.area.rows);
+        let inside = |at: CellPosition| {
+            (at.col < cols && at.row < last && rows.contains(&at.row)).then_some(at)
         };
         for (at, cell) in other.iter() {
             if cell.layer == Layer::BOTTOM {
                 continue;
             }
-            if let Some(to) = lower(at) {
+            if let Some(to) = inside(at) {
                 self.write(to, *cell);
             }
         }
@@ -284,7 +284,7 @@ impl Frame {
             return;
         };
         let layer = other.cursor_layer;
-        match (lower(at), other.under_cursor) {
+        match (inside(at), other.under_cursor) {
             (Some(to), Some((style, width))) => self.put_cursor_over(to, layer, style, width),
             (Some(to), None) => self.put_cursor(to, layer),
             (None, _) if self.takes_cursor(layer) => {
@@ -418,30 +418,29 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_laid_over_another_lower_moves_what_is_above_the_bottom_layer() {
+    fn a_frame_laid_over_another_takes_what_is_above_the_bottom_layer_in_the_rows() {
         let mut under = Frame::new(Area::new(4, 3), None);
-        under.write(CellPosition::new(3, 1), cell('z', Layer::BOTTOM));
+        under.write(CellPosition::new(3, 0), cell('z', Layer::BOTTOM));
         let mut over = window("ab", 3, Layer::BOTTOM.lift(1));
         over.write(CellPosition::new(2, 0), cell('x', Layer::BOTTOM));
 
-        under.lay_over(&over, 1);
+        under.lay_over(&over, 0..3);
 
-        assert_eq!(row_text(&under, 0), "    ", "nothing is left where it was");
-        assert_eq!(row_text(&under, 1), "ab z", "the bottom layer isn't taken");
+        assert_eq!(row_text(&under, 0), "ab z", "the bottom layer isn't taken");
         assert_eq!(
             under.cursor(),
-            Some(CellPosition::new(0, 1)),
+            Some(CellPosition::new(0, 0)),
             "it goes along"
         );
     }
 
     #[test]
-    fn what_falls_under_the_last_row_is_cut_and_takes_the_cursor_with_it() {
+    fn what_is_in_the_rows_left_out_is_cut_and_takes_the_cursor_with_it() {
         let mut under = Frame::new(Area::new(4, 2), Some(CellPosition::new(3, 1)));
         under.put_cursor(CellPosition::new(3, 1), Layer::BOTTOM);
         let over = window("ab", 2, Layer::BOTTOM.lift(1));
 
-        under.lay_over(&over, 2);
+        under.lay_over(&over, 1..2);
 
         assert_eq!(row_text(&under, 0), "    ");
         assert_eq!(row_text(&under, 1), "    ");
@@ -449,17 +448,16 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_laid_over_at_zero_is_the_same_as_drawing_on_it() {
+    fn no_rows_lay_over_nothing_and_rows_past_the_end_are_cut() {
         let over = window("ab", 1, Layer::BOTTOM.lift(1));
-        let mut direct = Frame::new(Area::new(4, 1), None);
-        direct.write(CellPosition::new(0, 0), cell('a', Layer::BOTTOM.lift(1)));
-        direct.write(CellPosition::new(1, 0), cell('b', Layer::BOTTOM.lift(1)));
-        direct.put_cursor(CellPosition::new(0, 0), Layer::BOTTOM.lift(1));
-        let mut laid = Frame::new(Area::new(4, 1), None);
+        let mut under = Frame::new(Area::new(4, 1), None);
 
-        laid.lay_over(&over, 0);
+        under.lay_over(&over, 0..0);
+        assert_eq!(row_text(&under, 0), "    ");
+        assert_eq!(under.cursor(), None);
 
-        assert!(laid.looks_like(&direct));
+        under.lay_over(&over, 0..9);
+        assert_eq!(row_text(&under, 0), "ab  ");
     }
 
     #[test]
@@ -468,7 +466,7 @@ mod tests {
         over.forget_cursor();
         let mut under = Frame::new(Area::new(4, 1), None);
 
-        under.lay_over(&over, 0);
+        under.lay_over(&over, 0..1);
 
         assert_eq!(under.cursor(), None);
         assert_eq!(row_text(&under, 0), "ab  ", "the cells stay");

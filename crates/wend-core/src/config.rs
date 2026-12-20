@@ -26,8 +26,8 @@ pub use languages::Languages;
 pub use resolvable::Resolvable;
 pub use servers::{Server, Servers, Value};
 pub use settings::{
-    Animation, Border, Diagnostics, Hover, LanguageSettings, Level, LineNumbers, Messages, Millis,
-    Motion, Scroll, Search, Text,
+    Animation, Border, Completion, Diagnostics, Hover, LanguageSettings, Level, LineNumbers,
+    Messages, Millis, Motion, Scroll, Search, Text,
 };
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
@@ -50,6 +50,7 @@ pub struct Config {
     pub animation: Animation,
     pub diagnostics: Diagnostics,
     pub hover: Hover,
+    pub completion: Completion,
     /// Which language each file is, by its ending.
     pub languages: Languages,
     /// Where the grammars the languages are highlighted with come from.
@@ -249,8 +250,8 @@ mod tests {
     #[test]
     fn the_times_of_the_animations_are_in_milliseconds_and_none_turns_one_off() {
         let default = Config::default().animation;
-        assert_eq!(default.open.duration(), Duration::from_millis(140));
-        assert_eq!(default.close.duration(), Duration::from_millis(90));
+        assert_eq!(default.open.duration(), Duration::from_millis(100));
+        assert_eq!(default.close.duration(), Duration::from_millis(80));
         assert!(
             default.close.duration() < default.open.duration(),
             "a window leaves faster than it comes"

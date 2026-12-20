@@ -10,8 +10,8 @@ mod editor;
 pub use editor::EditorAction;
 mod overlay;
 pub use overlay::{
-    CommandAction, DiagnosticsAction, FindAction, OverlayAction, OverlayKind, SearchAction,
-    SearchKind, ServersAction, TestOverlayAction, TrustAction,
+    ActionsAction, CommandAction, DiagnosticsAction, FindAction, OverlayAction, OverlayKind,
+    SearchAction, SearchKind, ServersAction, TestOverlayAction, TrustAction,
 };
 mod scratch;
 pub use scratch::ScratchAction;

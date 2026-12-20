@@ -8,7 +8,7 @@ use super::{Shown, Slides};
 use crate::{
     config::{Animation, Config, Millis},
     frame::{Area, Cell, CellPosition, Frame, Grapheme, Rect},
-    layout::{Canvas, Element, Fit, Layout},
+    layout::{Canvas, Element},
     text_box::fuzz as text_box_fuzz,
     theme::Theme,
 };
@@ -17,10 +17,6 @@ use crate::{
 struct Window;
 
 impl Element for Window {
-    fn layout(&self) -> Layout {
-        Layout::Float(Fit::FILL)
-    }
-
     fn is_dirty(&self) -> bool {
         false
     }
@@ -77,7 +73,8 @@ proptest! {
                     let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
                     slides.begin(area);
                     slides.draw(shown, &mut canvas, |canvas| {
-                        canvas.child(&mut Window, Rect::new(0, 0, area));
+                        let all = Rect::new(0, 0, area);
+                        canvas.lifted(all).child(&mut Window, all);
                     });
                     slides.draw_ghosts(0, usize::MAX, &mut canvas);
                     slides.end();

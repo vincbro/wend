@@ -1,6 +1,6 @@
 use std::{path::Path, time::Duration};
 
-use wend_ui::Handled;
+use wend_ui::{Focus, Handled, Id, Loading};
 
 use super::{Overlay, Result};
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, Fit, Layout, divider, draw_outline},
+    layout::{Canvas, Element, divider, draw_outline, text},
     output::Output,
     text_box::{
         TextBox,
@@ -41,16 +41,11 @@ enum Answer {
     Ready,
 }
 
-/// Who the keys go to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Focus {
-    /// The query while it is in insert mode, and the results otherwise.
-    Search,
-    Preview {
-        /// Whether the query had the keys before, which then get them back.
-        was_typing: bool,
-    },
-}
+/// The query and the results, which share the keys: the query has them while it is in insert
+/// mode, and the results otherwise.
+const SEARCH: Id = Id::new(0);
+/// The preview of the file the results' cursor is on.
+const PREVIEW: Id = Id::new(1);
 
 /// An input box to type a query in, with a read-only box of what the frontend found for it under
 /// it, over the middle of the editor.
@@ -67,6 +62,7 @@ enum Focus {
 ///
 /// After every public call the results are read-only and not in insert mode, since the focus goes
 /// to the query when they are, and the query is not in insert mode while the preview has the keys.
+/// The results are covered only while the answer to the newest search is not here.
 /// `check_invariants` checks them.
 #[derive(Debug)]
 pub(crate) struct SearchOverlay {
@@ -78,7 +74,10 @@ pub(crate) struct SearchOverlay {
     /// closes over where they were.
     leaving: TextBox,
     preview: Preview,
+    /// Which of `SEARCH` and `PREVIEW` has the keys.
     focus: Focus,
+    /// Whether the query had the keys before the preview took them, which then get them back.
+    was_typing: bool,
     window: Window,
     /// The number of the newest search, which the answer to it carries.
     latest: u64,
@@ -86,6 +85,11 @@ pub(crate) struct SearchOverlay {
     answer: Answer,
     /// The search to ask the frontend for, until the editor takes it.
     ask: Option<Output>,
+    /// The wait for the answer to `latest`, which covers the results while it lasts, so a key
+    /// is answered at once and what it finds pops in when it is found.
+    loading: Loading,
+    /// The time since the editor started, as last told.
+    now: Duration,
 }
 
 impl SearchOverlay {
@@ -106,11 +110,19 @@ impl SearchOverlay {
             results,
             leaving,
             preview: Preview::new(config)?,
-            focus: Focus::Search,
+            focus: {
+                let mut focus = Focus::new();
+                focus.set_order(&[SEARCH, PREVIEW]);
+                focus.focus(SEARCH);
+                focus
+            },
+            was_typing: false,
             window: Window::new(config.animation),
             latest: 0,
             answer: Answer::Waiting,
             ask: None,
+            loading: text::loading(config.animation.loading_delay.duration()),
+            now: Duration::ZERO,
         })
     }
 
@@ -143,6 +155,7 @@ impl SearchOverlay {
         self.preview.follow(None);
         self.latest += 1;
         self.answer = Answer::Waiting;
+        self.loading.stop();
     }
 
     /// Gives the keys to the preview, if there is one on the screen.
@@ -150,21 +163,20 @@ impl SearchOverlay {
         if !self.preview.is_shown() || !self.window.is_beside() {
             return;
         }
-        self.focus = Focus::Preview {
-            was_typing: self.query.has_focus(),
-        };
+        self.was_typing = self.query.has_focus();
+        self.focus.focus(PREVIEW);
         self.query.set_mode(Mode::Normal);
         self.preview.set_focused(true);
     }
 
     /// Gives the keys back to who had them before the preview, if it has them.
     fn leave_preview(&mut self) {
-        let Focus::Preview { was_typing } = self.focus else {
+        if !self.focus.is_focused(PREVIEW) {
             return;
-        };
-        self.focus = Focus::Search;
+        }
+        self.focus.focus(SEARCH);
         self.preview.set_focused(false);
-        if was_typing {
+        if self.was_typing {
             self.query.set_mode(Mode::Insert);
         }
     }
@@ -225,6 +237,7 @@ impl SearchOverlay {
     fn ask(&mut self) {
         self.latest += 1;
         self.answer = Answer::Waiting;
+        self.loading.start(self.now);
         self.ask = Some(Output::Search {
             id: self.latest,
             kind: self.kind,
@@ -239,6 +252,7 @@ impl SearchOverlay {
         if id != self.latest {
             return Handled::Ignored;
         }
+        self.loading.stop();
         // What was shown before is only ever the owner's to replace
         // The line break that ends the last result is no row of its own
         let before = self
@@ -266,22 +280,31 @@ impl SearchOverlay {
 
     /// Says it is `now` since the editor started.
     pub(crate) fn tick(&mut self, now: Duration) {
+        self.now = now.max(self.now);
         self.window.tick(now);
         self.preview.tick(now);
+        self.loading.step(self.now);
     }
 
     /// When it next looks different with no input, none while nothing moves.
     pub(crate) fn next_wake(&self) -> Option<Duration> {
-        [self.window.next_wake(), self.preview.next_wake()]
-            .into_iter()
-            .flatten()
-            .min()
+        [
+            self.window.next_wake(),
+            self.preview.next_wake(),
+            self.loading.next_wake(self.now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// The search `id` failed, so nothing it was asked for is waited for.
     pub(crate) fn failed(&mut self, id: u64) {
-        if id == self.latest && self.answer == Answer::Picking {
-            self.answer = Answer::Waiting;
+        if id == self.latest {
+            self.loading.stop();
+            if self.answer == Answer::Picking {
+                self.answer = Answer::Waiting;
+            }
         }
         self.check_invariants();
     }
@@ -344,7 +367,7 @@ impl Overlay for SearchOverlay {
     /// Feeds `key` to the box that has the focus and runs what it asked for: picking is dealt
     /// with here, and the editor's requests are left in `requests`, which this clears first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
-        if let Focus::Preview { .. } = self.focus {
+        if self.focus.is_focused(PREVIEW) {
             let handled = self.preview_key_press(key, requests);
             self.check_invariants();
             return Ok(handled);
@@ -390,6 +413,8 @@ impl Overlay for SearchOverlay {
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.window.set_animation(config.animation);
+        self.loading
+            .set_delay(config.animation.loading_delay.duration());
         self.query.set_config(config)?;
         self.leaving.set_config(config)?;
         self.preview.set_config(config)?;
@@ -409,6 +434,11 @@ impl Overlay for SearchOverlay {
         self.query.check_invariants();
         self.leaving.check_invariants();
         self.preview.check_invariants();
+        self.loading.check_invariants();
+        assert!(
+            !self.loading.is_waiting() || self.answer != Answer::Ready,
+            "an answer that is here is not waited for"
+        );
         let results = &self.results;
         results.check_invariants();
         assert!(
@@ -420,7 +450,7 @@ impl Overlay for SearchOverlay {
             "key_press hands the focus to the query when the results go to insert mode"
         );
         assert!(
-            self.focus == Focus::Search || !self.query.has_focus(),
+            self.focus.is_focused(SEARCH) || !self.query.has_focus(),
             "entering the preview takes the keys from the query, and leaving gives them back"
         );
     }
@@ -432,32 +462,28 @@ impl Element for SearchOverlay {
             || self.results.is_dirty()
             || self.preview.is_dirty()
             || self.window.is_dirty()
-    }
-
-    /// It is given the whole screen and places its own window in it, since where that is moves.
-    fn layout(&self) -> Layout {
-        Layout::Float(Fit::FILL)
+            || self.loading.is_dirty()
     }
 
     /// The search and the preview beside it. Whichever box has the focus is drawn last, since
     /// the cursor is where the last box put it.
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let parts = self.window.place(rect, &mut self.query, &mut self.results);
+        let waiting = self.loading.frame().is_some();
+        let parts = self
+            .window
+            .place(rect, &mut self.query, &mut self.results, waiting);
         if !self.window.is_beside() {
             self.leave_preview();
         }
         if parts.preview.is_none() {
             self.preview.mark_drawn();
         }
-        match self.focus {
-            Focus::Search => {
-                self.render_preview(&parts, canvas);
-                self.render_search(&parts, canvas);
-            }
-            Focus::Preview { .. } => {
-                self.render_search(&parts, canvas);
-                self.render_preview(&parts, canvas);
-            }
+        if self.focus.is_focused(PREVIEW) {
+            self.render_search(&parts, canvas);
+            self.render_preview(&parts, canvas);
+        } else {
+            self.render_preview(&parts, canvas);
+            self.render_search(&parts, canvas);
         }
     }
 }
@@ -481,7 +507,14 @@ impl SearchOverlay {
         }
         let nowhere = Rect::new(parts.window.col, parts.window.row, Area::new(0, 0));
         let shown = parts.shown.unwrap_or(nowhere);
-        if self.results.buffer().rope().byte_len() == 0 {
+        self.loading.clear_dirty();
+        if let Some(frame) = self.loading.frame() {
+            // The results are covered until the answer comes, and are up to date as they are
+            self.results.mark_drawn();
+            self.leaving.mark_drawn();
+            canvas.child(&mut self.query, parts.query);
+            text::cover(&mut canvas.clipped(shown), shown, usize::from(frame));
+        } else if self.results.buffer().rope().byte_len() == 0 {
             // Not drawn, which is how it is up to date
             self.results.mark_drawn();
             if let Some(shown) = parts.shown {

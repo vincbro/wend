@@ -1,4 +1,4 @@
-use super::{Canvas, pane::Lines};
+use super::{Canvas, outline::Lines};
 use crate::frame::{Cell, CellPosition, Content, Grapheme, Look, Rect};
 
 /// Draws a line over `rect`, to set apart what is above it from what is below. A rect of more

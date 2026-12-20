@@ -14,6 +14,8 @@ pub enum OverlayKind {
     Shell,
     /// The list that asks whether a folder is trusted.
     Trust,
+    /// The window of what a language server offers to do.
+    Actions,
 }
 
 /// What the search looks for.
@@ -55,6 +57,7 @@ pub enum OverlayAction {
     Diagnostics(DiagnosticsAction),
     Servers(ServersAction),
     Trust(TrustAction),
+    Actions(ActionsAction),
 }
 
 /// What the test overlay does. It has no actions yet, so there is no value of this type.
@@ -82,6 +85,13 @@ pub enum SearchAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticsAction {
     /// Closes the window and selects the diagnostic the cursor is on.
+    Pick,
+}
+
+/// What the window of code actions does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActionsAction {
+    /// Closes the window and does the action the cursor is on.
     Pick,
 }
 
@@ -122,6 +132,7 @@ impl OverlayAction {
             Self::Diagnostics(DiagnosticsAction::Pick) => "pick_diagnostic",
             Self::Servers(ServersAction::Log) => "open_log",
             Self::Trust(TrustAction::Pick) => "pick_trust",
+            Self::Actions(ActionsAction::Pick) => "pick_action",
         }
     }
 
@@ -137,6 +148,7 @@ impl OverlayAction {
             Self::Diagnostics(DiagnosticsAction::Pick) => "go to the diagnostic picked",
             Self::Servers(ServersAction::Log) => "show the log of the server picked",
             Self::Trust(TrustAction::Pick) => "answer with the line picked",
+            Self::Actions(ActionsAction::Pick) => "do the action picked",
         }
     }
 
@@ -154,6 +166,7 @@ impl OverlayAction {
             }
             (OverlayKind::Servers, "open_log") => Some(Self::Servers(ServersAction::Log)),
             (OverlayKind::Trust, "pick_trust") => Some(Self::Trust(TrustAction::Pick)),
+            (OverlayKind::Actions, "pick_action") => Some(Self::Actions(ActionsAction::Pick)),
             (
                 OverlayKind::Test
                 | OverlayKind::Command
@@ -162,7 +175,8 @@ impl OverlayAction {
                 | OverlayKind::Diagnostics
                 | OverlayKind::Servers
                 | OverlayKind::Shell
-                | OverlayKind::Trust,
+                | OverlayKind::Trust
+                | OverlayKind::Actions,
                 _,
             ) => None,
         }

@@ -9,12 +9,12 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::Rect,
+    frame::{Content, Rect},
     input::{
         action::{Action, FindAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, Layout, Pane},
+    layout::{self, Canvas, Element},
 };
 
 const PROMPT_BOX: Id = Id::new(0);
@@ -30,7 +30,7 @@ const PROMPT: &str = "/ ";
 /// through its search box.
 #[derive(Debug, Clone)]
 pub(super) struct FindPrompt {
-    search: Pane<SearchBox>,
+    search: SearchBox,
     origin: Selection,
     /// Where the text was scrolled to, to go back to with the selection.
     scroll: ScrollOffset,
@@ -40,14 +40,17 @@ pub(super) struct FindPrompt {
 
 impl FindPrompt {
     /// The most rows the prompt grows to.
-    const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Pane::<SearchBox>::BORDER;
+    const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Self::BORDER;
+
+    /// How many cells the border takes on each side.
+    const BORDER: u16 = 1;
 
     pub(super) fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.search.inner_mut().set_config(config)
+        self.search.set_config(config)
     }
 
     pub(super) fn query(&self) -> &str {
-        self.search.inner().query()
+        self.search.query()
     }
 }
 
@@ -70,7 +73,7 @@ impl TextBox {
             return;
         };
         self.find = Some(Box::new(FindPrompt {
-            search: Pane::new(Layout::FILL, search),
+            search,
             origin: self.selection,
             scroll: self.viewport.wrap().scroll_offset(),
             height: 0,
@@ -84,7 +87,7 @@ impl TextBox {
         let Some(find) = self.find.as_deref_mut() else {
             return;
         };
-        let pressed = find.search.inner_mut().key_press(key, requests);
+        let pressed = find.search.key_press(key, requests);
         let origin = find.origin;
         // Before the search, which keeps its match clear of the prompt
         self.fit_find();
@@ -179,7 +182,12 @@ impl TextBox {
     fn fit_find(&mut self) {
         let area = self.rect.area;
         if let Some(find) = self.find.as_deref_mut() {
-            find.height = find.search.rows(area.cols, FindPrompt::MAX_HEIGHT);
+            let border = 2 * FindPrompt::BORDER;
+            let inside = find.search.rows(
+                area.cols.saturating_sub(border),
+                FindPrompt::MAX_HEIGHT.saturating_sub(border),
+            );
+            find.height = inside.saturating_add(border).min(FindPrompt::MAX_HEIGHT);
         }
     }
 
@@ -191,7 +199,8 @@ impl TextBox {
             return;
         };
         if let Some(find) = self.find.as_deref_mut() {
-            canvas.child(&mut find.search, rect);
+            layout::draw_outline(rect, Content::Border, canvas);
+            canvas.child(&mut find.search, rect.inset(FindPrompt::BORDER));
         }
     }
 }
@@ -199,7 +208,7 @@ impl TextBox {
 impl FindPrompt {
     /// Checks the rules of the prompt's search box. Debug builds only.
     pub(super) fn check_invariants(&self) {
-        self.search.inner().check_invariants();
+        self.search.check_invariants();
     }
 }
 

@@ -1,6 +1,9 @@
 use wend_ui::Handled;
 
-use super::{Overlay, Result};
+use super::{
+    Overlay, Result,
+    window::{Fitted, Shape},
+};
 use crate::{
     config::{Config, Target},
     frame::Rect,
@@ -9,7 +12,7 @@ use crate::{
         action::{Action, CommandAction, OverlayAction, OverlayKind, Scope},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Pane, Size},
+    layout::{Canvas, Element},
     output::Output,
     text_box::input_box::InputBox,
 };
@@ -20,12 +23,11 @@ mod fuzz;
 /// What stands before the text of the command.
 const PROMPT: &str = ": ";
 
-/// How many rows the command line takes, the one of its text and the border the overlay gets.
-const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2 * Pane::<InputBox>::BORDER;
+/// How many rows the command line takes at most, those of its text and its border.
+const MAX_HEIGHT: u16 = InputBox::MAX_ROWS + 2;
 
-/// How wide the box the command is typed in is, or all of the editor when it is narrower, so
-/// that a small terminal still has room for the text.
-const WIDTH: Size = Size::Percent(50);
+/// How wide the box the command is typed in is, in percent of the editor.
+const WIDTH: u8 = 50;
 
 /// An input box with the keys of `[keys.command.<mode>]`, over the middle of the editor. Running
 /// it closes it and runs the action its text names in the scratch's scope.
@@ -89,6 +91,13 @@ impl Overlay for CommandLine {
         Ok(self.input.set_config(config)?)
     }
 
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Content(Fitted {
+            cols: WIDTH,
+            rows: MAX_HEIGHT,
+        }))
+    }
+
     /// Checks the rules of the text box. Debug builds only.
     fn check_invariants(&self) {
         self.input.check_invariants();
@@ -98,11 +107,6 @@ impl Overlay for CommandLine {
 impl Element for CommandLine {
     fn is_dirty(&self) -> bool {
         self.input.is_dirty()
-    }
-
-    /// The input box at the middle of the editor.
-    fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(WIDTH, Size::Content { max: MAX_HEIGHT }))
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {

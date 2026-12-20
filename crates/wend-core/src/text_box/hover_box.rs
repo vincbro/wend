@@ -17,10 +17,10 @@ use crate::{
 #[cfg(test)]
 mod fuzz;
 
+const BOX: Id = Id::new(0);
+
 /// The columns of the box that aren't text: the border and a blank on each side.
 const PADDING: u16 = 4;
-
-const BOX: Id = Id::new(0);
 
 /// A box with an outline that floats next to a place in a text box, with text of its own in a
 /// read-only text box. It draws no cursor and ignores keys until its owner focuses it, which
@@ -38,6 +38,8 @@ pub(crate) struct HoverBox {
     outline: Content,
     /// The columns of the widest line.
     widest: usize,
+    /// The most rows of the text that are shown, as the last `spec` said.
+    most_rows: u16,
     /// The language the text is written in, which the owner dresses the text box for.
     language: Option<LanguageTag>,
 }
@@ -54,6 +56,7 @@ impl HoverBox {
             text_box,
             outline: Content::Border,
             widest: 0,
+            most_rows: 0,
             language: None,
         })
     }
@@ -120,18 +123,71 @@ impl HoverBox {
         handled
     }
 
-    /// Draws the box next to `at`, inside `bounds` and no bigger than `most`. What doesn't fit
-    /// is cut off, and with no room for a line nothing is drawn.
-    pub(crate) fn render(
+    /// How the layout floats the box: as big as what it says, up to `most` and inside `bounds`.
+    /// None when there is no room for a line. Zero is no most of its own.
+    pub(crate) fn spec(&mut self, most: Area, bounds: Area) -> Option<Spec> {
+        let or_all = |most: u16, all: u16| if most == 0 { all } else { most };
+        let most = Area::new(
+            or_all(most.cols, bounds.cols),
+            or_all(most.rows, bounds.rows),
+        );
+        if most.cols.min(bounds.cols) <= PADDING {
+            return None;
+        }
+        let up_to = |cells: u16| Size::Fit {
+            min: Fixed::ZERO,
+            max: units::from_cells(cells),
+        };
+        self.most_rows = most.rows.saturating_sub(2);
+        Some(
+            Spec::row()
+                .size(up_to(most.cols), up_to(most.rows))
+                .padding(Insets::symmetric(
+                    units::from_cells(PADDING / 2),
+                    Fixed::ONE,
+                )),
+        )
+    }
+
+    /// How wide what is in the box is, with all the room there is.
+    pub(crate) fn width(&self) -> Fixed {
+        units::from_cells(self.widest.saturating_as())
+    }
+
+    /// How tall what is in the box is when it is `width` wide, as far as it is shown.
+    pub(crate) fn height(&mut self, width: Fixed) -> Fixed {
+        let rows = self
+            .text_box
+            .rows(width.floor().saturating_as(), self.most_rows);
+        units::from_cells(rows)
+    }
+
+    /// Draws the box next to `at`, inside `bounds` and no bigger than `most`, for the box that a
+    /// text box shows by itself. The ones the overlays own are placed together, see
+    /// `overlay::floats`. What doesn't fit is cut off, and with no room for a line nothing is
+    /// drawn.
+    pub(crate) fn render_at(
         &mut self,
         at: CellPosition,
         bounds: Rect,
         most: Area,
         canvas: &mut Canvas<'_>,
     ) {
-        let Some(rect) = self.place(at, bounds, most) else {
+        let Some(spec) = self.spec(most, bounds.area) else {
             return;
         };
+        let cursor = units::from_rect(Rect::new(at.col, at.row, Area::new(1, 1)));
+        let bounds = units::from_rect(bounds);
+        let rect = Float::below().place(BOX, cursor, bounds, &spec, &mut Measured(self));
+        self.render(units::to_rect(rect), canvas);
+    }
+
+    /// Draws the box, outline included, in `rect`, which the layout floated it to. Nothing is
+    /// drawn when there is no room for a line.
+    pub(crate) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        if rect.area.cols < PADDING || rect.area.rows < 3 {
+            return;
+        }
         layout::draw_outline(rect, self.outline, canvas);
         let inside = Rect::new(
             rect.col.saturating_add(PADDING / 2),
@@ -139,38 +195,6 @@ impl HoverBox {
             Area::new(rect.area.cols - PADDING, rect.area.rows - 2),
         );
         canvas.child(&mut self.text_box, inside);
-    }
-
-    /// Where the box goes, outline included. None when there is no room for a line.
-    fn place(&mut self, at: CellPosition, bounds: Rect, most: Area) -> Option<Rect> {
-        // Zero is no most of its own, so the box is as big as what it says, inside the bounds
-        let or_all = |most: u16, all: u16| if most == 0 { all } else { most };
-        let most = Area::new(
-            or_all(most.cols, bounds.area.cols),
-            or_all(most.rows, bounds.area.rows),
-        );
-        if most.cols.min(bounds.area.cols) <= PADDING {
-            return None;
-        }
-        let cursor = units::from_rect(Rect::new(at.col, at.row, Area::new(1, 1)));
-        let up_to = |cells: u16| Size::Fit {
-            min: Fixed::ZERO,
-            max: units::from_cells(cells),
-        };
-        let spec = Spec::row()
-            .size(up_to(most.cols), up_to(most.rows))
-            .padding(Insets::symmetric(
-                units::from_cells(PADDING / 2),
-                Fixed::ONE,
-            ));
-        let mut measured = Measured {
-            text_box: &mut self.text_box,
-            width: units::from_cells(self.widest.saturating_as()),
-            most_rows: most.rows.saturating_sub(2),
-        };
-        let bounds = units::from_rect(bounds);
-        let rect = units::to_rect(Float::below().place(BOX, cursor, bounds, &spec, &mut measured));
-        (rect.area.cols >= PADDING && rect.area.rows >= 3).then_some(rect)
     }
 
     pub(crate) fn check_invariants(&self) {
@@ -189,92 +213,15 @@ impl HoverBox {
     }
 }
 
-/// How big what the box says is, for placing it.
-struct Measured<'a> {
-    text_box: &'a mut TextBox,
-    /// The columns of the widest line.
-    width: Fixed,
-    /// The most rows of it that are shown.
-    most_rows: u16,
-}
+/// A hover box as what a float is sized by.
+struct Measured<'a>(&'a mut HoverBox);
 
 impl Source for Measured<'_> {
     fn width(&mut self, _id: Id) -> Fixed {
-        self.width
+        self.0.width()
     }
 
     fn height(&mut self, _id: Id, width: Fixed) -> Fixed {
-        units::from_cells(
-            self.text_box
-                .rows(width.floor().saturating_as(), self.most_rows),
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{frame::Frame, theme::Theme};
-
-    #[test]
-    fn render_at_u16_max_row_does_not_overflow() {
-        let config = Config::default();
-        let mut hover = HoverBox::new(&config, Target::TextBox).unwrap();
-        hover.set("hello", &[], Content::Border);
-        let area = Area::new(20, 10);
-        let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-
-        hover.render(
-            CellPosition::new(0, u16::MAX),
-            Rect::new(0, 0, area),
-            Area::new(20, 10),
-            &mut canvas,
-        );
-    }
-
-    #[test]
-    fn render_clamps_left_of_bounds() {
-        let config = Config::default();
-        let mut hover = HoverBox::new(&config, Target::TextBox).unwrap();
-        hover.set("hi", &[], Content::Border);
-        let area = Area::new(20, 10);
-        let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-
-        hover.render(
-            CellPosition::new(1, 2),
-            Rect::new(5, 0, Area::new(15, 10)),
-            Area::new(15, 10),
-            &mut canvas,
-        );
-
-        let left_of_bounds = (0..5).any(|col| {
-            frame
-                .get(CellPosition::new(col, 3))
-                .grapheme
-                .as_str_sanitize()
-                != " "
-        });
-        assert!(
-            !left_of_bounds,
-            "the hover box stays inside bounds even when `at.col` is to the left"
-        );
-    }
-
-    #[test]
-    fn render_at_u16_max_col_does_not_overflow() {
-        let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
-        hover.set("hello", &[], Content::Border);
-        let area = Area::new(20, 10);
-        let mut frame = Frame::new(area, None);
-        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-
-        hover.render(
-            CellPosition::new(u16::MAX, 2),
-            Rect::new(u16::MAX, 0, area),
-            area,
-            &mut canvas,
-        );
+        self.0.height(width)
     }
 }

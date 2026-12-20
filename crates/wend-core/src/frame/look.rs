@@ -63,6 +63,10 @@ pub enum Content {
     StatusNormal,
     StatusSelect,
     StatusInsert,
+    /// A line a preview says a change takes away, one it puts in, and the line that says where.
+    DiffRemoved,
+    DiffAdded,
+    DiffHunk,
     /// A message that says something went wrong.
     Error,
     /// A message that says something went as the user asked.

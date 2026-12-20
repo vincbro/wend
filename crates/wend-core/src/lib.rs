@@ -6,7 +6,9 @@
 #[cfg(test)]
 extern crate self as wend_core;
 
+pub mod actions;
 pub mod buffer;
+pub mod completion;
 pub mod config;
 pub mod diagnostics;
 pub mod editor;

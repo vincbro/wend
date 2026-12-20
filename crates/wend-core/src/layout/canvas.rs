@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use wend_term::{frame::Cell as TermCell, style::Style};
 
 use super::Element;
@@ -65,9 +67,9 @@ impl<'frame> Canvas<'frame> {
         }
     }
 
-    /// Puts what `other` drew above the bottom layer on this frame, `down` rows lower.
-    pub(crate) fn lay_over(&mut self, other: &Frame, down: u16) {
-        self.frame.lay_over(other, down);
+    /// Puts what `other` drew above the bottom layer in `rows` on this frame.
+    pub(crate) fn lay_over(&mut self, other: &Frame, rows: Range<u16>) {
+        self.frame.lay_over(other, rows);
     }
 
     /// Draws lines in `border` from here on, on this canvas and its children.
@@ -79,24 +81,18 @@ impl<'frame> Canvas<'frame> {
         self.border
     }
 
-    /// Fits `child` into `free`, draws it and returns the free space it leaves.
-    ///
-    /// Docking takes space in the order it is asked for, so docked children go before the
-    /// one that fills what is left.
-    pub fn child(&mut self, child: &mut impl Element, free: Rect) -> Rect {
-        let layout = child.layout();
-        let (placed, left_over) = layout.place_element(free, self.clip, child);
+    /// Draws `child` in `rect`, cut down to what of it is inside this canvas.
+    pub fn child(&mut self, child: &mut impl Element, rect: Rect) {
         let mut canvas = Canvas {
             frame: &mut *self.frame,
             theme: self.theme,
-            clip: placed.intersection(self.clip),
-            layer: self.layer.lift(layout.lift()),
+            clip: rect.intersection(self.clip),
+            layer: self.layer,
             border: self.border,
             last_look: self.last_look,
             last_style: self.last_style,
         };
-        child.render(placed, &mut canvas);
-        left_over
+        child.render(rect, &mut canvas);
     }
 
     /// The same canvas cut down to what of it is inside `to`, for an element that is laid out
@@ -209,10 +205,7 @@ impl<'frame> Canvas<'frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        frame::Area,
-        layout::{Edge, Fit, Layout, Size},
-    };
+    use crate::theme::Theme;
 
     #[test]
     fn a_wide_grapheme_with_only_half_of_it_inside_is_a_blank() {
@@ -227,32 +220,6 @@ mod tests {
 
         let written = frame.get(CellPosition::new(2, 0)).grapheme;
         assert_eq!(written, Grapheme::blank());
-    }
-
-    /// Draws `letter` over all of its rect, in the layout it was made with.
-    struct Fill {
-        layout: Layout,
-        letter: char,
-    }
-
-    impl Element for Fill {
-        fn is_dirty(&self) -> bool {
-            true
-        }
-
-        fn layout(&self) -> Layout {
-            self.layout
-        }
-
-        fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-            let rows = rect.row..rect.row + rect.area.rows;
-            let cells = rows.flat_map(|row| {
-                (rect.col..rect.col + rect.area.cols).map(move |col| CellPosition::new(col, row))
-            });
-            for pos in cells {
-                canvas.write(pos, letter(self.letter));
-            }
-        }
     }
 
     fn letter(c: char) -> Cell {
@@ -270,61 +237,12 @@ mod tests {
             .collect()
     }
 
-    fn fill(layout: Layout, letter: char) -> Fill {
-        Fill { layout, letter }
-    }
-
-    fn bar(edge: Edge, letter: char) -> Fill {
-        fill(
-            Layout::Dock {
-                edge,
-                size: Size::Fixed(1),
-            },
-            letter,
-        )
-    }
-
-    #[test]
-    fn a_dock_and_a_fill_share_the_frame() {
-        let mut frame = Frame::new(Area::new(3, 3), None);
-        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-        let all = Rect::new(0, 0, Area::new(3, 3));
-
-        let free = canvas.child(&mut bar(Edge::Bottom, 'b'), all);
-        canvas.child(&mut fill(Layout::FILL, 'f'), free);
-
-        assert_eq!(
-            [text(&frame, 0), text(&frame, 1), text(&frame, 2)],
-            ["fff", "fff", "bbb"],
-            "the bar's row is not the fill's"
-        );
-    }
-
-    #[test]
-    fn a_float_wins_over_what_is_drawn_after_it() {
-        let mut frame = Frame::new(Area::new(3, 1), None);
-        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-        let all = Rect::new(0, 0, Area::new(3, 1));
-        let float = Layout::Float(Fit::centered(Size::Fixed(1), Size::Fill));
-
-        canvas.child(&mut fill(float, 'F'), all);
-        canvas.child(&mut fill(Layout::FILL, 'x'), all);
-
-        assert_eq!(text(&frame, 0), "xFx", "the float stays on top");
-    }
-
     /// Writes `z` in the last column of the frame, whatever its rect is.
-    struct Stray {
-        layout: Layout,
-    }
+    struct Stray;
 
     impl Element for Stray {
         fn is_dirty(&self) -> bool {
             true
-        }
-
-        fn layout(&self) -> Layout {
-            self.layout
         }
 
         fn render(&mut self, _rect: Rect, canvas: &mut Canvas<'_>) {
@@ -336,13 +254,8 @@ mod tests {
     fn a_cell_outside_the_rect_is_dropped() {
         let mut frame = Frame::new(Area::new(4, 1), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-        let all = Rect::new(0, 0, Area::new(4, 1));
-        let first_two = Layout::Fit(Fit {
-            cols: Size::Fixed(2),
-            ..Fit::FILL
-        });
 
-        canvas.child(&mut Stray { layout: first_two }, all);
+        canvas.child(&mut Stray, Rect::new(0, 0, Area::new(2, 1)));
         assert_eq!(
             text(&frame, 0),
             "    ",
@@ -350,12 +263,7 @@ mod tests {
         );
 
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-        canvas.child(
-            &mut Stray {
-                layout: Layout::FILL,
-            },
-            all,
-        );
+        canvas.child(&mut Stray, Rect::new(0, 0, Area::new(4, 1)));
         assert_eq!(text(&frame, 0), "   z", "and inside all four");
     }
 
@@ -375,51 +283,19 @@ mod tests {
         assert_eq!(frame.cursor(), None, "and no cursor");
     }
 
-    /// Puts the cursor `offset` columns into its rect.
-    struct Cursor {
-        layout: Layout,
-        offset: u16,
-    }
-
-    impl Element for Cursor {
-        fn is_dirty(&self) -> bool {
-            true
-        }
-
-        fn layout(&self) -> Layout {
-            self.layout
-        }
-
-        fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-            canvas.set_cursor(CellPosition::new(rect.col + self.offset, rect.row));
-        }
-    }
-
     #[test]
     fn the_cursor_stays_on_the_highest_layer_that_put_it() {
         let mut frame = Frame::new(Area::new(3, 1), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
         let all = Rect::new(0, 0, Area::new(3, 1));
 
-        canvas.child(
-            &mut Cursor {
-                layout: Layout::Float(Fit::FILL),
-                offset: 2,
-            },
-            all,
-        );
-        canvas.child(
-            &mut Cursor {
-                layout: Layout::FILL,
-                offset: 0,
-            },
-            all,
-        );
+        canvas.lifted(all).set_cursor(CellPosition::new(2, 0));
+        canvas.set_cursor(CellPosition::new(0, 0));
 
         assert_eq!(
             frame.cursor(),
             Some(CellPosition::new(2, 0)),
-            "the float's, not the one drawn after it"
+            "the lifted one's, not the one put after it"
         );
     }
 }

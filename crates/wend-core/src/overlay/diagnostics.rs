@@ -2,7 +2,10 @@ use std::ops::Range;
 
 use wend_ui::Handled;
 
-use super::{Overlay, Result};
+use super::{
+    Overlay, Result,
+    window::{Fitted, Shape},
+};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
@@ -12,7 +15,7 @@ use crate::{
         action::{Action, DiagnosticsAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, Fit, Layout, Size},
+    layout::{Canvas, Element},
     output::Output,
     text_box::TextBox,
 };
@@ -20,8 +23,11 @@ use crate::{
 #[cfg(test)]
 mod fuzz;
 
-/// The tallest the window gets.
+/// The tallest the window gets, its border included.
 const MAX_HEIGHT: u16 = 20;
+
+/// How wide the window is, in percent of the editor.
+const WIDTH: u8 = 80;
 
 /// Where the entry for a diagnostic starts in the text, and the bytes of the document it is of.
 #[derive(Debug, Clone)]
@@ -130,6 +136,13 @@ impl Overlay for DiagnosticsOverlay {
         Ok(self.text.set_config(config)?)
     }
 
+    fn shape(&self) -> Option<Shape> {
+        Some(Shape::Content(Fitted {
+            cols: WIDTH,
+            rows: MAX_HEIGHT,
+        }))
+    }
+
     fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
@@ -151,13 +164,6 @@ impl Overlay for DiagnosticsOverlay {
 impl Element for DiagnosticsOverlay {
     fn is_dirty(&self) -> bool {
         self.text.is_dirty()
-    }
-
-    fn layout(&self) -> Layout {
-        Layout::Float(Fit::centered(
-            Size::Percent(80),
-            Size::Content { max: MAX_HEIGHT },
-        ))
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {

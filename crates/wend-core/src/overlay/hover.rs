@@ -1,14 +1,14 @@
-use wend_ui::Handled;
+use wend_ui::{Fixed, Handled, Spec};
 
 use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
-    frame::{Area, CellPosition, Rect},
+    frame::{Area, Rect},
     input::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, Layout},
+    layout::{Canvas, Element},
     output::Output,
     text_box::hover_box::HoverBox,
 };
@@ -21,18 +21,23 @@ use crate::{
 #[derive(Debug)]
 pub(super) struct HoverOverlay {
     hover: HoverBox,
-    /// Where the cursor is and the rect the box stays inside, none when the cursor has no place.
-    anchor: Option<(CellPosition, Rect)>,
     /// The biggest the config lets the box be.
     most: Area,
+    /// Where the config says how big the box may be.
+    most_of: fn(&Config) -> Area,
 }
 
 impl HoverOverlay {
     pub(super) fn new(config: &Config) -> Result<Self> {
+        Self::sized_by(config, most)
+    }
+
+    /// A box that is as big as `most_of` says of the config.
+    pub(super) fn sized_by(config: &Config, most_of: fn(&Config) -> Area) -> Result<Self> {
         Ok(Self {
             hover: HoverBox::new(config, Target::Overlay(OverlayKind::Diagnostics))?,
-            anchor: None,
-            most: most(config),
+            most: most_of(config),
+            most_of,
         })
     }
 
@@ -44,13 +49,29 @@ impl HoverOverlay {
         &mut self.hover
     }
 
-    pub(super) fn set_anchor(&mut self, anchor: Option<(CellPosition, Rect)>) {
-        self.anchor = anchor;
+    /// How the layout floats the box in `bounds`, none when there is no room for it.
+    pub(super) fn spec(&mut self, bounds: Area) -> Option<Spec> {
+        self.hover.spec(self.most, bounds)
+    }
+
+    /// How wide what is in the box is.
+    pub(super) fn width(&self) -> Fixed {
+        self.hover.width()
+    }
+
+    /// How tall what is in the box is when it is `width` wide.
+    pub(super) fn height(&mut self, width: Fixed) -> Fixed {
+        self.hover.height(width)
     }
 }
 
 fn most(config: &Config) -> Area {
     Area::new(config.hover.max_width, config.hover.max_height)
+}
+
+/// How big the menu of completions may be.
+pub(super) fn menu_most(config: &Config) -> Area {
+    Area::new(config.completion.max_width, config.completion.max_height)
 }
 
 impl Overlay for HoverOverlay {
@@ -65,7 +86,7 @@ impl Overlay for HoverOverlay {
 
     fn set_config(&mut self, config: &Config) -> Result<()> {
         self.hover.set_config(config)?;
-        self.most = most(config);
+        self.most = (self.most_of)(config);
         Ok(())
     }
 
@@ -84,13 +105,7 @@ impl Element for HoverOverlay {
         self.hover.is_dirty()
     }
 
-    fn layout(&self) -> Layout {
-        Layout::FILL
-    }
-
-    fn render(&mut self, _rect: Rect, canvas: &mut Canvas<'_>) {
-        if let Some((at, bounds)) = self.anchor {
-            self.hover.render(at, bounds, self.most, canvas);
-        }
+    fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.hover.render(rect, canvas);
     }
 }

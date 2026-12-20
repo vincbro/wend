@@ -103,6 +103,21 @@ foreground = "#a6e3a1"
 [warning]
 foreground = "#f9e2af"
 
+# A line a preview of a change says it takes away.
+# Example: foreground = "#e06c75".
+[diff_removed]
+foreground = "#f38ba8"
+
+# A line a preview of a change says it puts in.
+# Example: foreground = "#a3b57a".
+[diff_added]
+foreground = "#a6e3a1"
+
+# The line of a preview that says where a change is.
+# Example: foreground = "#756d63".
+[diff_hunk]
+foreground = "#6c7086"
+
 # The line the cursor is on, the whole of it. Under the selection and the cursor. A background
 # the same as `plain` turns it off. Example: background = "#2a2a2f".
 [current_line]
