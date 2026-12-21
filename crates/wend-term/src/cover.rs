@@ -1,6 +1,6 @@
 //! What covers something that is waited for: a spinner and a word at the middle of it. It says
 //! what to write and where, and the consumer blanks the rect and writes it through its own way of
-//! drawing, so the editor and the dummy look the same.
+//! drawing, so every surface and overlay looks the same.
 
 use std::time::Duration;
 

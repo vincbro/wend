@@ -185,6 +185,9 @@ fn floor_boundary(text: &str, limit: usize) -> usize {
 }
 
 impl Overlay for ShellOverlay {
+    fn title(&self) -> &'static str {
+        "Shell"
+    }
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {

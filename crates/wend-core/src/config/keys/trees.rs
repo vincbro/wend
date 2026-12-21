@@ -82,6 +82,13 @@ impl Keys {
             Target::Overlay(OverlayKind::Shell),
             Target::Overlay(OverlayKind::Trust),
             Target::Overlay(OverlayKind::Actions),
+            Target::Overlay(OverlayKind::Runners),
+            Target::Overlay(OverlayKind::Permission),
+            Target::Overlay(OverlayKind::Tasks),
+            Target::Overlay(OverlayKind::Inbox),
+            Target::Overlay(OverlayKind::Flow),
+            Target::Overlay(OverlayKind::QuickNote),
+            Target::Overlay(OverlayKind::Explorer),
         ] {
             self.trees(target)?;
         }
@@ -118,6 +125,13 @@ impl Keys {
             Target::Overlay(OverlayKind::Shell) => Some(&self.shell),
             Target::Overlay(OverlayKind::Trust) => Some(&self.trust),
             Target::Overlay(OverlayKind::Actions) => Some(&self.actions),
+            Target::Overlay(OverlayKind::Runners) => Some(&self.runners),
+            Target::Overlay(OverlayKind::Permission) => Some(&self.permission),
+            Target::Overlay(OverlayKind::Tasks) => Some(&self.tasks),
+            Target::Overlay(OverlayKind::Inbox) => Some(&self.inbox),
+            Target::Overlay(OverlayKind::Flow) => Some(&self.flow),
+            Target::Overlay(OverlayKind::QuickNote) => Some(&self.quick_note),
+            Target::Overlay(OverlayKind::Explorer) => Some(&self.explorer),
         }
     }
 }

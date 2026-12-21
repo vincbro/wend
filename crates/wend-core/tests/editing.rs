@@ -1135,10 +1135,15 @@ mod tests {
     }
 
     #[test]
-    fn leader_e_opens_two_windows_that_take_the_keys_until_escape() {
+    fn open_test_overlay_opens_two_windows_that_take_the_keys_until_escape() {
         let mut editor = editor("abc", 100, 20);
 
-        let frame = press(&mut editor, " e");
+        let frame = send(
+            &mut editor,
+            Input::Action(Action::Editor(EditorAction::OpenTestOverlay)),
+        )
+        .pop()
+        .expect("a frame is drawn");
         let window_row = (0..21)
             .map(|row| row_text(&frame, row))
             .find(|row| row.contains("left window"))

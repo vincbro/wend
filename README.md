@@ -22,6 +22,7 @@ cargo install --path crates/wend-cli   # installs the `wend` binary
 
 ```sh
 wend [file]              # edit a file, or an unnamed buffer with no argument
+wend --ui [scene]        # interactive gallery of wend-core's UI elements
 wend config default      # print the default config
 wend config check        # read your config and say what is wrong with it
 wend theme <name>        # print a built-in theme
@@ -175,10 +176,7 @@ The code is split into crates, each with a README that shows how it is used:
 | [`wend-cli`](crates/wend-cli/README.md) | the terminal frontend, the `wend` binary |
 | [`wend-term`](crates/wend-term/README.md) | a frame of cells, and drawing the ones that changed |
 | [`wend-ui`](crates/wend-ui/README.md) | layout, layers and animation, with no idea of a terminal |
-| [`wend-harness`](crates/wend-harness/README.md) | what wend asks of an agent CLI and what comes back, with no process attached |
-| [`wend-claude`](crates/wend-claude/README.md) | Claude Code as a `wend-harness` driver |
-| [`wend-orchestra`](crates/wend-orchestra/README.md) | which agent runs there are and what each did, with no process attached |
-| [`wend-dummy`](crates/wend-dummy/README.md) | a gallery for trying what wend draws without the editor |
+| [`wend-harness`](crates/wend-harness/README.md) | sans-IO agent harness: ACP driver (`agy`, `opencode`), orchestra, runs, and task state |
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the module layout.
 

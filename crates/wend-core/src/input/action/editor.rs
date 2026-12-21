@@ -21,6 +21,22 @@ pub enum EditorAction {
     OpenCommandLine,
     /// Opens the search, which lists what the frontend finds and opens the one picked.
     OpenSearch(SearchKind),
+    /// Switches the main surface to the agent harness overview.
+    OpenHarness,
+    /// Opens the runner profile picker for the current project.
+    OpenRunners,
+    /// Opens the project file explorer (`<leader>e`).
+    OpenExplorer,
+    /// Opens the live task dependency & agent progress overview (`<leader>p`).
+    OpenProgress,
+    /// Opens the user inbox overlay (read/answer escalated questions).
+    OpenInbox,
+    /// Opens the orchestra flow and session overlay.
+    OpenFlow,
+    /// Opens a floating input box with the current selection as context to send to the Orchestra.
+    OpenQuickNote,
+    /// Cancels an active harness run.
+    CancelRun,
     /// Gives the keys to the box of what is wrong at the cursor or on its line.
     OpenLineDiagnostics,
     /// Opens a window with what is wrong with the whole file, which jumps to the one picked.
@@ -106,6 +122,14 @@ impl EditorAction {
             Self::OpenTestOverlay => "open_test_overlay",
             Self::OpenCommandLine => "open_command_line",
             Self::OpenSearch(_) => "open_search",
+            Self::OpenHarness => "open_harness",
+            Self::OpenRunners => "runners",
+            Self::OpenExplorer => "explorer",
+            Self::OpenProgress => "progress",
+            Self::OpenInbox => "inbox",
+            Self::OpenFlow => "flow",
+            Self::OpenQuickNote => "quick_note",
+            Self::CancelRun => "cancel_run",
             Self::OpenLineDiagnostics => "line_diagnostics",
             Self::OpenFileDiagnostics => "file_diagnostics",
             Self::ShowHover => "hover",
@@ -135,6 +159,14 @@ impl EditorAction {
             Self::OpenCommandLine => "type a command",
             Self::OpenSearch(SearchKind::Files) => "search for a file",
             Self::OpenSearch(SearchKind::Text) => "search for text in the files",
+            Self::OpenHarness => "open the agent harness",
+            Self::OpenRunners => "pick the agent runner profile for this project",
+            Self::OpenExplorer => "browse project files",
+            Self::OpenProgress => "view task dependency tree and live agent progress",
+            Self::OpenInbox => "read and answer questions in your inbox",
+            Self::OpenFlow => "pick the orchestra flow or start a fresh session",
+            Self::OpenQuickNote => "send a note with the selected context to the orchestra",
+            Self::CancelRun => "cancel the active agent turn",
             Self::OpenLineDiagnostics => "read the diagnostics at the cursor",
             Self::OpenFileDiagnostics => "list the diagnostics of the file",
             Self::ShowHover => "show the docs of what is at the cursor",
@@ -164,6 +196,14 @@ impl EditorAction {
             "open_test_overlay" => Self::OpenTestOverlay,
             "open_command_line" => Self::OpenCommandLine,
             "open_search" => Self::OpenSearch(SearchKind::Files),
+            "open_harness" => Self::OpenHarness,
+            "runners" => Self::OpenRunners,
+            "explorer" => Self::OpenExplorer,
+            "progress" => Self::OpenProgress,
+            "inbox" => Self::OpenInbox,
+            "flow" => Self::OpenFlow,
+            "quick_note" => Self::OpenQuickNote,
+            "cancel_run" => Self::CancelRun,
             "line_diagnostics" => Self::OpenLineDiagnostics,
             "file_diagnostics" => Self::OpenFileDiagnostics,
             "hover" => Self::ShowHover,

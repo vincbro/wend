@@ -1,6 +1,9 @@
 use std::{path::Path, time::Duration};
 
 use crop::Rope;
+use wend_harness::{
+    Event as HarnessEvent, InboxItem, ModelGroup, ProjectRecord, RunId, TaskRecord,
+};
 
 use crate::{
     FilePath,
@@ -47,6 +50,13 @@ pub struct OverlayFiles {
     pub wasm: Box<[u8]>,
     pub highlights: Box<[u8]>,
     pub on: Box<[Box<str>]>,
+}
+
+/// One entry of a directory returned by the frontend in answer to `Output::ListDir`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: Box<str>,
+    pub is_dir: bool,
 }
 
 /// What the frontend found when it was asked for a file to preview.
@@ -171,6 +181,11 @@ pub enum Input {
         id: u64,
         file: PreviewFile,
     },
+    /// Directory listing in answer to `Output::ListDir`.
+    DirEntries {
+        path: Box<Path>,
+        entries: Box<[DirEntry]>,
+    },
     /// What happened to command `id`, from `Output::Shell`.
     Shell {
         id: u64,
@@ -219,4 +234,47 @@ pub enum Input {
         unit: Unit,
         items: Box<[Diagnostic]>,
     },
+    /// Updates from the frontend's harness worker (store snapshots, live ACP events, errors).
+    Harness(Box<HarnessInput>),
+}
+
+/// Snapshot of the external store for `Surface::Harness`.
+#[derive(Debug, Clone)]
+pub struct HarnessState {
+    pub project: ProjectRecord,
+    pub branch: Option<Box<str>>,
+    pub runner: Box<str>,
+    pub tasks: Box<[TaskRecord]>,
+    pub inbox: Box<[InboxItem]>,
+}
+
+/// What the frontend's harness worker tells the editor.
+#[derive(Debug, Clone)]
+pub enum HarnessInput {
+    /// Latest project, tasks, and user inbox loaded from the external store.
+    State(Box<HarnessState>),
+    /// One live ACP event from a running agent. `is_orchestra` distinguishes Orchestra turns from
+    /// background task workers so task output never mixes into the Orchestra transcript.
+    Event {
+        run: RunId,
+        is_orchestra: bool,
+        event: HarnessEvent,
+    },
+    /// Live counts of active runs and active child subagents.
+    Activity {
+        active_runs: usize,
+        active_subagents: usize,
+    },
+    /// Rendered Markdown preview for one task (`spec.md`, metadata, `result.md`).
+    TaskPreview {
+        task_id: Box<str>,
+        markdown: Box<str>,
+    },
+    /// Grouped models and reasoning levels discovered from an ACP runner's `configOptions`.
+    Models {
+        runner: Box<str>,
+        groups: Box<[ModelGroup]>,
+    },
+    /// A harness operation failed (git, store, or driver).
+    Error(Box<str>),
 }

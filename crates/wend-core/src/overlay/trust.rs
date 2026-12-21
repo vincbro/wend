@@ -4,20 +4,18 @@ use wend_ui::Handled;
 
 use super::{
     Overlay, Result,
+    widgets::PromptChoices,
     window::{Fitted, Shape},
 };
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
+    frame::Rect,
     input::{
-        Mode,
         action::{Action, OverlayAction, OverlayKind, TrustAction},
         key::Key,
     },
-    layout::{Canvas, Element, divider},
+    layout::{Canvas, Element},
     output::Output,
-    text_box::TextBox,
 };
 
 #[cfg(test)]
@@ -44,12 +42,10 @@ const CHOICES: &str = "NO, don't trust this folder\nYES, trust it and run its co
 /// "NO" is the first line, where the cursor starts, so an Enter meant for something else never
 /// trusts a folder. The list has the keys and answers to `[keys.trust.<mode>]`.
 ///
-/// After every public call both boxes are read-only and the list is not in insert mode.
-/// `check_invariants` checks them.
+/// After every public call `body` keeps its read-only invariants. `check_invariants` checks them.
 #[derive(Debug)]
 pub(crate) struct TrustOverlay {
-    prompt: TextBox,
-    choices: TextBox,
+    body: PromptChoices,
     /// The folder asked about.
     folder: Box<Path>,
     /// The answer to give the frontend, until the editor takes it.
@@ -59,25 +55,9 @@ pub(crate) struct TrustOverlay {
 impl TrustOverlay {
     /// Builds a question that is closed. `open` says which folder it is about.
     pub(crate) fn new(config: &Config) -> Result<Self> {
-        let mut choices = TextBox::new(
-            Rect::new(0, 0, Area::new(0, 0)),
-            config,
-            Target::Overlay(OverlayKind::Trust),
-        )?;
-        choices.set_read_only(true);
-        choices.set_growable();
-
-        let mut prompt = TextBox::new(
-            Rect::new(0, 0, Area::new(0, 0)),
-            config,
-            Target::Overlay(OverlayKind::Trust),
-        )?;
-        prompt.set_read_only(true);
-        prompt.set_growable();
-        prompt.set_frozen(true);
+        let body = PromptChoices::new(config, Target::Overlay(OverlayKind::Trust), PROMPT_ROWS)?;
         Ok(Self {
-            prompt,
-            choices,
+            body,
             folder: Path::new("").into(),
             answer: None,
         })
@@ -88,29 +68,31 @@ impl TrustOverlay {
         self.folder = folder.into();
         self.answer = None;
         let prompt = format!("Do you trust {}?", self.folder.to_string_lossy());
-        drop(self.prompt.open_buffer(Buffer::from(prompt.as_str())));
-
-        drop(self.choices.open_buffer(Buffer::from(CHOICES)));
-        self.choices.set_mode(Mode::Normal);
+        self.body.set_header_text(&prompt);
+        self.body.set_choices_text(CHOICES);
         self.check_invariants();
     }
 }
 
 impl Overlay for TrustOverlay {
+    fn title(&self) -> &'static str {
+        "Trust"
+    }
+
+    fn footer_hint(&self) -> Option<&'static str> {
+        Some("Enter pick · Esc close")
+    }
+
     /// Feeds `key` to the list and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_output` and asks for the overlay to be closed.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
-        let handled = self.choices.key_press(key, requests);
-        // There is nothing to type
-        if self.choices.mode() == Mode::Insert {
-            self.choices.set_mode(Mode::Normal);
-        }
+        let handled = self.body.key_press(key, requests);
         let pick = Action::Overlay(OverlayAction::Trust(TrustAction::Pick));
         if requests.contains(&pick) {
             requests.retain(|action| *action != pick);
             self.answer = Some(Output::Trust {
                 folder: self.folder.clone(),
-                trusted: self.choices.head_line() == 1,
+                trusted: self.body.head_line() == 1,
             });
             self.check_invariants();
             return Ok(Handled::Close);
@@ -125,8 +107,7 @@ impl Overlay for TrustOverlay {
 
     /// Follows `config` from now on, see `TextBox::set_config`.
     fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.prompt.set_config(config)?;
-        Ok(self.choices.set_config(config)?)
+        self.body.set_config(config)
     }
 
     /// The answer to give the frontend, if one was picked.
@@ -146,35 +127,20 @@ impl Overlay for TrustOverlay {
         if !cfg!(debug_assertions) {
             return;
         }
-        self.prompt.check_invariants();
-        assert!(self.prompt.is_read_only(), "the question is never typed in");
-        let choices = &self.choices;
-        choices.check_invariants();
-        assert!(choices.is_read_only(), "the choices are never typed in");
-        assert!(
-            choices.mode() != Mode::Insert,
-            "key_press takes the box out of insert mode"
-        );
+        self.body.check_invariants();
     }
 }
 
 impl Element for TrustOverlay {
     fn is_dirty(&self) -> bool {
-        self.prompt.is_dirty() || self.choices.is_dirty()
+        self.body.is_dirty()
     }
 
     fn rows(&mut self, cols: u16, max: u16) -> u16 {
-        let prompt = self.prompt.rows(cols, max.min(PROMPT_ROWS));
-        let choices = self.choices.rows(cols, max);
-        prompt.saturating_add(1 + choices).min(max)
+        self.body.rows(cols, max)
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let rows = self.prompt.rows(rect.area.cols, PROMPT_ROWS);
-        let (top, below) = rect.split_top(rows);
-        let (divider, bottom) = below.split_top(1);
-        divider::draw(divider, canvas);
-        canvas.child(&mut self.prompt, top);
-        canvas.child(&mut self.choices, bottom);
+        self.body.render(rect, canvas);
     }
 }

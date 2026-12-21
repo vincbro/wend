@@ -64,6 +64,8 @@ pub enum Error {
     EmptyLanguageServer(Box<str>),
     #[error("a server name can't be empty")]
     EmptyServerName,
+    #[error("a runner name can't be empty")]
+    EmptyRunnerName,
     #[error("in `[{collection}]`, `{name}` inherits from `{parent}`, which isn't there")]
     InheritsMissing {
         collection: &'static str,

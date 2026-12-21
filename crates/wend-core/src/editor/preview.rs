@@ -17,6 +17,20 @@ impl Editor {
     /// Shows what the frontend found for preview `id`. A file that is open is shown with the
     /// buffer of its document, so it is the text as it is edited, parsed already.
     pub(super) fn take_preview(&mut self, id: u64, file: PreviewFile) -> Result<()> {
+        let file = match self.overlays.show_explorer_preview(id, file) {
+            Ok((text_box, path)) => {
+                let language = self.config.languages.detect(&path).cloned();
+                let tab_width = self.config.text.tab_width;
+                let languages = &self.config.languages;
+                let dressed = self
+                    .workspace
+                    .dress(text_box, language, tab_width, languages)?;
+                self.ask_about(dressed, path.into_boxed_path());
+                self.is_stale = true;
+                return Ok(());
+            }
+            Err(file) => file,
+        };
         let buffer = match file {
             PreviewFile::Text { path, text } => {
                 match self.workspace.buffer_of(&self.scratch, &path) {

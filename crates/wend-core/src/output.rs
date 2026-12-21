@@ -1,6 +1,7 @@
 use std::{ops::Range, path::Path, time::Duration};
 
 use crop::Rope;
+use wend_harness::{ModelTier, OrchestraFlow, Reply, RunId};
 
 use crate::{
     FilePath, actions::Problem, completion::Trigger, frame::Frame, input::action::SearchKind,
@@ -117,6 +118,11 @@ pub enum Output {
         id: u64,
         path: Box<Path>,
     },
+    /// Asks the frontend to list the immediate entries of the directory at `path`.
+    /// It answers with `Input::DirEntries`.
+    ListDir {
+        path: Box<Path>,
+    },
     /// Asks the frontend to run `command` with the shell and send what it prints, and
     /// then how it ended, as `Input::Shell` carrying the same `id`. It sends at most
     /// `SHELL_OUTPUT_LIMIT` bytes, and stops the command after them.
@@ -135,10 +141,55 @@ pub enum Output {
         folder: Box<Path>,
         trusted: bool,
     },
+    /// Asks the frontend's harness worker to perform a store, worktree, or ACP action.
+    Harness(HarnessOutput),
     /// Asks for an `Input::Tick` once the editor has run this long, if nothing sends one sooner.
     /// It replaces what was asked before. With nothing waiting for time, nothing is asked.
     Wake(Duration),
     Quit,
+}
+
+/// What the editor asks the frontend's harness worker to do.
+#[derive(Debug)]
+pub enum HarnessOutput {
+    /// Load the project store, tasks, and inbox for the current working directory.
+    Init,
+    /// Reload tasks, inbox, and project metadata from disk (for example after `wend mcp` writes).
+    RefreshState,
+    /// Load a Markdown preview (`task.toml`, `spec.md`, `result.md`) for `task_id`.
+    LoadTaskPreview(Box<str>),
+    /// Send a prompt to the Orchestra, optionally resuming an active ACP session for back-and-forth.
+    SendPrompt {
+        flow: OrchestraFlow,
+        prompt: Box<str>,
+        resume: Option<Box<str>>,
+    },
+    /// Explicitly sign off on a `Ready` task (`Ready` -> `Approved`).
+    ApproveTask(Box<str>),
+    /// Bind an `Approved`, unblocked task to a pooled worktree and dispatch a worker.
+    DispatchTask(Box<str>),
+    /// Answer a mid-run ACP permission request.
+    ReplyPermission { run: RunId, reply: Reply },
+    /// Switch the active `[runners.<name>]` profile for this project (persisted in `project.toml`).
+    SelectRunner(Box<str>),
+    /// Override one model tier (`orchestra`, `task`, `worker`) for this project (`None` clears it).
+    SetModelOverride {
+        tier: ModelTier,
+        model: Option<Box<str>>,
+    },
+    /// Probe the named runner over ACP (`initialize` -> `session/new`) to discover available
+    /// models and reasoning levels.
+    FetchModels { runner: Box<str> },
+    /// Record the user's answer to an item in the user's inbox.
+    AnswerInbox {
+        item_id: Box<str>,
+        selected: Box<[usize]>,
+        answer: Option<Box<str>>,
+    },
+    /// Cancel any currently running Orchestra turn via ACP `session/cancel`.
+    CancelRun,
+    /// Reset the warm Orchestra session so the next prompt starts fresh.
+    NewSession,
 }
 
 /// Where `Output::Save` writes.

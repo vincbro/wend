@@ -96,19 +96,26 @@ x = "select_row" # select the screen row the cursor is on
 # What the scratch binds besides the shared keys above, which every text box answers to. The
 # scratch is the editing surface: its keys are about the document and the editor.
 [keys.scratch.normal]
-":" = "open_command_line"         # type a command
-"<leader>e" = "open_test_overlay" # two windows side by side
-"<leader>f" = "open_search"       # search for a file
-"<leader>/" = "open_search text"  # search for text in the files
-gn = "next_diagnostic"            # the next diagnostic
-gp = "previous_diagnostic"        # the previous diagnostic
-gN = "last_diagnostic"            # the last diagnostic
-gP = "first_diagnostic"           # the first diagnostic
-"<leader>d" = "line_diagnostics"  # read the diagnostics at the cursor
-"<leader>D" = "file_diagnostics"  # the diagnostics of the file
-"<leader>k" = "hover"             # show the docs of what is at the cursor
-"<leader>K" = "open_hover"        # go into them, to scroll and copy
-"<leader>a" = "code_actions"      # what the language server can do here
+":" = "open_command_line"        # type a command
+"<leader>e" = "explorer"         # browse project files
+"<leader>f" = "open_search"      # search for a file
+"<leader>/" = "open_search text" # search for text in the files
+"<leader>h" = "open_harness"     # open the agent harness
+"<leader>r" = "runners"          # pick the agent runner profile for this project
+"<leader>p" = "progress"         # view task dependency tree and live agent progress
+"<leader>i" = "inbox"            # read and answer escalated inbox questions
+"<leader>m" = "flow"             # pick the orchestra flow or start a fresh session
+"<leader>q" = "quick_note"       # send a note with the selected context to the orchestra
+"<leader>x" = "cancel_run"       # cancel an active agent turn
+gn = "next_diagnostic"           # the next diagnostic
+gp = "previous_diagnostic"       # the previous diagnostic
+gN = "last_diagnostic"           # the last diagnostic
+gP = "first_diagnostic"          # the first diagnostic
+"<leader>d" = "line_diagnostics" # read the diagnostics at the cursor
+"<leader>D" = "file_diagnostics" # the diagnostics of the file
+"<leader>k" = "hover"            # show the docs of what is at the cursor
+"<leader>K" = "open_hover"       # go into them, to scroll and copy
+"<leader>a" = "code_actions"     # what the language server can do here
 
 [keys.scratch.select]
 ":" = "open_command_line"        # type a command
@@ -121,6 +128,7 @@ gP = "first_diagnostic"          # the first diagnostic
 "<leader>k" = "hover"            # show the docs of what is at the cursor
 "<leader>K" = "open_hover"       # go into them, to scroll and copy
 "<leader>a" = "code_actions"     # what the language server can do about the selection
+"<leader>q" = "quick_note"       # send a note with the selected context to the orchestra
 
 # Keys in insert mode, for what the editor does and not the text box.
 [keys.scratch.insert]
@@ -208,6 +216,56 @@ gP = "first_diagnostic"          # the first diagnostic
 [keys.trust.select]
 "<enter>" = "pick_trust" # choose the line the cursor is on
 
+[keys.runners.normal]
+"<enter>" = "pick_runner"  # choose the runner on the cursor line
+o = "edit_orchestra_model" # override the orchestra model for this project
+t = "edit_task_model"      # override the task model for this project
+w = "edit_worker_model"    # override the worker model for this project
+
+[keys.runners.insert]
+"<enter>" = "pick_runner" # save the model override being edited
+
+[keys.permission.normal]
+"<enter>" = "pick_permission" # answer the permission prompt with the option on the cursor line
+
+[keys.permission.select]
+"<enter>" = "pick_permission"
+
+[keys.tasks.normal]
+"<enter>" = "pick_task" # approve a ready task or dispatch an approved task
+
+[keys.tasks.select]
+"<enter>" = "pick_task"
+
+[keys.inbox.normal]
+"<enter>" = "pick_inbox" # reply to the open inbox item on the cursor line
+
+[keys.inbox.select]
+"<enter>" = "pick_inbox"
+
+[keys.inbox.insert]
+"<enter>" = "pick_inbox" # submit the inbox reply being typed
+
+[keys.flow.normal]
+"<enter>" = "pick_flow" # switch to the orchestra flow or session action on the cursor line
+
+[keys.flow.select]
+"<enter>" = "pick_flow"
+
+[keys.quick_note.normal]
+"<enter>" = "send_note" # send the note and context to the orchestra
+
+[keys.quick_note.select]
+"<enter>" = "send_note"
+
+[keys.explorer.normal]
+"<enter>" = "pick_entry"   # open file or expand/collapse folder
+"<leader>q" = "quick_note" # send a note with the preview selection to the orchestra
+
+[keys.explorer.select]
+"<enter>" = "pick_entry"
+"<leader>q" = "quick_note"
+
 [search]
 # What finds the results the search lists, run by `sh -c` for each query. Each prints one result
 # per line, and gets the query in the environment variable `WEND_QUERY`, which is never written
@@ -292,6 +350,31 @@ loading_delay = 0
 # How long a write takes before the status bar shows a spinner for it. It covers nothing, so a
 # short wait is better left unseen.
 saving_delay = 150
+
+# Agent harness settings: where wend places pooled worktrees and which runner profile it defaults to.
+[harness]
+# Folder where wend creates and reuses pooled worktrees (for example on an external SSD).
+# Empty means a `.wend-worktrees` sibling next to the repository.
+worktree_dir = ""
+# Default runner profile from `[runners]` when a project hasn't picked one yet.
+runner = "agy"
+
+# Named ACP agent runner profiles. Each profile can inherit from another (`inherits = "opencode"`)
+# to define work vs. personal model tiers (for example Bedrock models at work). Permissions follow
+# each runner's own defaults plus any flags you pass in `args`.
+[runners.agy]
+command = "agy"
+args = ["acp", "--stdio"]
+orchestra_model = "gemini-4-neon-high"
+task_model = "gemini-4-neon-medium"
+worker_model = "gemini-4-neon-low"
+
+[runners.opencode]
+command = "opencode"
+args = ["acp"]
+orchestra_model = ""
+task_model = ""
+worker_model = ""
 
 # Which language a file is, by the ending of its name. A language is any name, and its
 # table can hold more than the endings (the frontend reads the rest). An ending that starts with a

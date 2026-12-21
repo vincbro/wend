@@ -3,7 +3,13 @@ use std::path::Path;
 use proptest::prelude::*;
 
 use super::*;
-use crate::{frame::Frame, input::key::KeyCode, layout::Canvas, overlay::Overlay, theme::Theme};
+use crate::{
+    frame::{Area, Frame},
+    input::key::KeyCode,
+    layout::Canvas,
+    overlay::Overlay,
+    theme::Theme,
+};
 
 const FOLDERS: [&str; 3] = ["/p", "/a/very/long/folder/漢字/e\u{301}", "/line\nbreak"];
 
@@ -47,7 +53,7 @@ proptest! {
                 Call::Key(code) => {
                     moved |= code != KeyCode::Enter;
                     overlay.key_press(Key::new(code), &mut requests).unwrap();
-                    let line = overlay.choices.head_line();
+                    let line = overlay.body.head_line();
                     if let Some(Output::Trust { folder: about, trusted }) = overlay.take_output() {
                         prop_assert_eq!(&*about, Path::new(folder));
                         prop_assert_eq!(trusted, line == 1);

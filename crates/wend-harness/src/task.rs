@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::Feature;
+use crate::{Feature, McpServer};
 
 /// What an agent is asked to do. What every agent CLI can be told is here, and `directories`,
 /// `session`, `instructions`, `effort` and `schema` are asked for only where the driver's
@@ -21,6 +21,8 @@ pub struct Task {
     pub schema: Option<Box<str>>,
     /// Folders it may read besides `directory`.
     pub directories: Box<[Box<Path>]>,
+    /// Stdio MCP servers to expose to the agent session.
+    pub mcp_servers: Box<[McpServer]>,
 }
 
 impl Task {
@@ -37,6 +39,7 @@ impl Task {
             effort: None,
             schema: None,
             directories: Box::default(),
+            mcp_servers: Box::default(),
         }
     }
 

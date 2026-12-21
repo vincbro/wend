@@ -23,6 +23,7 @@ toml_edit.workspace = true
 tree-sitter.workspace = true
 unicode-segmentation.workspace = true
 unicode-width.workspace = true
+wend-harness.workspace = true
 wend-term.workspace = true
 wend-ui.workspace = true
 

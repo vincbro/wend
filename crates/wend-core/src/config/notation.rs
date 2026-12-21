@@ -63,7 +63,7 @@ fn parse_code(name: &str) -> Option<KeyCode> {
 }
 
 /// Writes `key` so `parse_key` reads it back, in brackets when it isn't a bare character.
-pub(super) fn format_key(key: Key) -> String {
+pub(crate) fn format_key(key: Key) -> String {
     let Key { code, modifiers } = key;
     if let KeyCode::Char(character) = code
         && modifiers == Modifiers::default()

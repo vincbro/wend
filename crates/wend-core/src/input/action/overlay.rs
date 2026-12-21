@@ -16,6 +16,20 @@ pub enum OverlayKind {
     Trust,
     /// The window of what a language server offers to do.
     Actions,
+    /// The window that lists configured agent runner profiles, usage, and model overrides.
+    Runners,
+    /// The window that asks the user to answer an agent permission request.
+    Permission,
+    /// The window that lists project tasks for approval and dispatch.
+    Tasks,
+    /// The window that lists user inbox questions and lets the user reply.
+    Inbox,
+    /// The window that picks the orchestra flow or starts a fresh session.
+    Flow,
+    /// The floating input box that sends a note with selected context to the orchestra.
+    QuickNote,
+    /// The collapsible file & task tree explorer with live preview.
+    Explorer,
 }
 
 /// What the search looks for.
@@ -58,6 +72,13 @@ pub enum OverlayAction {
     Servers(ServersAction),
     Trust(TrustAction),
     Actions(ActionsAction),
+    Runners(RunnersAction),
+    Permission(PermissionAction),
+    Tasks(TasksAction),
+    Inbox(InboxAction),
+    Flow(FlowAction),
+    QuickNote(QuickNoteAction),
+    Explorer(ExplorerAction),
 }
 
 /// What the test overlay does. It has no actions yet, so there is no value of this type.
@@ -109,6 +130,61 @@ pub enum TrustAction {
     Pick,
 }
 
+/// What the runner picker overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnersAction {
+    /// Picks the runner profile on the cursor line, or saves the model override being edited.
+    Pick,
+    /// Starts editing the project's orchestra model override.
+    EditOrchestraModel,
+    /// Starts editing the project's task model override.
+    EditTaskModel,
+    /// Starts editing the project's worker (subagent) model override.
+    EditWorkerModel,
+}
+
+/// What the agent permission overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionAction {
+    /// Answers the permission request with the option on the cursor line.
+    Pick,
+}
+
+/// What the tasks overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TasksAction {
+    /// Approves a ready task or dispatches an approved unblocked task.
+    Pick,
+}
+
+/// What the inbox overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxAction {
+    /// Starts replying to the open inbox item on the cursor line, or submits the reply.
+    Pick,
+}
+
+/// What the orchestra flow overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowAction {
+    /// Activates the flow or session action on the cursor line.
+    Pick,
+}
+
+/// What the quick-note overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickNoteAction {
+    /// Sends the note and captured context to the orchestra and closes the overlay.
+    Send,
+}
+
+/// What the file/task explorer overlay does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExplorerAction {
+    /// Expands/collapses a folder or opens the selected file in `Scratch`.
+    Pick,
+}
+
 /// What the prompt that searches a text does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindAction {
@@ -133,6 +209,16 @@ impl OverlayAction {
             Self::Servers(ServersAction::Log) => "open_log",
             Self::Trust(TrustAction::Pick) => "pick_trust",
             Self::Actions(ActionsAction::Pick) => "pick_action",
+            Self::Runners(RunnersAction::Pick) => "pick_runner",
+            Self::Runners(RunnersAction::EditOrchestraModel) => "edit_orchestra_model",
+            Self::Runners(RunnersAction::EditTaskModel) => "edit_task_model",
+            Self::Runners(RunnersAction::EditWorkerModel) => "edit_worker_model",
+            Self::Permission(PermissionAction::Pick) => "pick_permission",
+            Self::Tasks(TasksAction::Pick) => "pick_task",
+            Self::Inbox(InboxAction::Pick) => "pick_inbox",
+            Self::Flow(FlowAction::Pick) => "pick_flow",
+            Self::QuickNote(QuickNoteAction::Send) => "send_note",
+            Self::Explorer(ExplorerAction::Pick) => "pick_entry",
         }
     }
 
@@ -149,6 +235,16 @@ impl OverlayAction {
             Self::Servers(ServersAction::Log) => "show the log of the server picked",
             Self::Trust(TrustAction::Pick) => "answer with the line picked",
             Self::Actions(ActionsAction::Pick) => "do the action picked",
+            Self::Runners(RunnersAction::Pick) => "pick the runner or save the model override",
+            Self::Runners(RunnersAction::EditOrchestraModel) => "override the orchestra model",
+            Self::Runners(RunnersAction::EditTaskModel) => "override the task model",
+            Self::Runners(RunnersAction::EditWorkerModel) => "override the worker model",
+            Self::Permission(PermissionAction::Pick) => "answer with the permission option picked",
+            Self::Tasks(TasksAction::Pick) => "approve or dispatch the task picked",
+            Self::Inbox(InboxAction::Pick) => "reply to the inbox question picked",
+            Self::Flow(FlowAction::Pick) => "switch to the flow or session action picked",
+            Self::QuickNote(QuickNoteAction::Send) => "send the note to the orchestra",
+            Self::Explorer(ExplorerAction::Pick) => "open file or expand folder",
         }
     }
 
@@ -167,6 +263,24 @@ impl OverlayAction {
             (OverlayKind::Servers, "open_log") => Some(Self::Servers(ServersAction::Log)),
             (OverlayKind::Trust, "pick_trust") => Some(Self::Trust(TrustAction::Pick)),
             (OverlayKind::Actions, "pick_action") => Some(Self::Actions(ActionsAction::Pick)),
+            (OverlayKind::Runners, "pick_runner") => Some(Self::Runners(RunnersAction::Pick)),
+            (OverlayKind::Runners, "edit_orchestra_model") => {
+                Some(Self::Runners(RunnersAction::EditOrchestraModel))
+            }
+            (OverlayKind::Runners, "edit_task_model") => {
+                Some(Self::Runners(RunnersAction::EditTaskModel))
+            }
+            (OverlayKind::Runners, "edit_worker_model") => {
+                Some(Self::Runners(RunnersAction::EditWorkerModel))
+            }
+            (OverlayKind::Permission, "pick_permission") => {
+                Some(Self::Permission(PermissionAction::Pick))
+            }
+            (OverlayKind::Tasks, "pick_task") => Some(Self::Tasks(TasksAction::Pick)),
+            (OverlayKind::Inbox, "pick_inbox") => Some(Self::Inbox(InboxAction::Pick)),
+            (OverlayKind::Flow, "pick_flow") => Some(Self::Flow(FlowAction::Pick)),
+            (OverlayKind::QuickNote, "send_note") => Some(Self::QuickNote(QuickNoteAction::Send)),
+            (OverlayKind::Explorer, "pick_entry") => Some(Self::Explorer(ExplorerAction::Pick)),
             (
                 OverlayKind::Test
                 | OverlayKind::Command
@@ -176,7 +290,14 @@ impl OverlayAction {
                 | OverlayKind::Servers
                 | OverlayKind::Shell
                 | OverlayKind::Trust
-                | OverlayKind::Actions,
+                | OverlayKind::Actions
+                | OverlayKind::Runners
+                | OverlayKind::Permission
+                | OverlayKind::Tasks
+                | OverlayKind::Inbox
+                | OverlayKind::Flow
+                | OverlayKind::QuickNote
+                | OverlayKind::Explorer,
                 _,
             ) => None,
         }

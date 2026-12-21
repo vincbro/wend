@@ -147,6 +147,27 @@ impl Viewport {
         self.rebuild_at(buffer, area, ScrollOffset::new(line, start));
     }
 
+    /// Scrolls so the last wrapped row of `buffer` sits on the bottom row of `area`, filling
+    /// the viewport above it (or starts at row 0 when the entire buffer fits on screen).
+    pub(super) fn scroll_to_bottom(&mut self, buffer: &Buffer, area: Area) {
+        if area.is_empty() {
+            return;
+        }
+        if self.fits(buffer, area) {
+            self.rebuild_at(buffer, area, ScrollOffset::default());
+            return;
+        }
+        let end = buffer.rope().byte_len();
+        self.jump_to(buffer, area, end);
+        let Some(SlotPosition { row, .. }) = self.wrap.find_byte(end) else {
+            return;
+        };
+        let target = bottom_row(area);
+        if row < target {
+            self.scroll(buffer, area, Direction::Backward, target - row);
+        }
+    }
+
     /// Scrolls up to `rows` rows with a single rebuild and returns how many it scrolled.
     ///
     /// Backward stops at the top of the buffer. Forward stops once the last row on
@@ -218,6 +239,17 @@ impl TextBox {
         self.viewport
             .ensure_visible(&self.buffer, self.rect.area, self.selection.head());
         self.clamp_desired_col();
+    }
+
+    /// Moves the cursor to the end of the buffer and scrolls so the last row sits at the bottom
+    /// of the viewport rather than the top.
+    pub(crate) fn scroll_to_bottom(&mut self) {
+        let end = self.buffer.rope().byte_len();
+        self.selection = super::Selection::point(end);
+        self.viewport.scroll_to_bottom(&self.buffer, self.rect.area);
+        self.clamp_desired_col();
+        self.is_dirty = true;
+        self.check_invariants();
     }
 
     pub(super) fn scroll(&mut self, direction: Direction, rows: usize) -> usize {

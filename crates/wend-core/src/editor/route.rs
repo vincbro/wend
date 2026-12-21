@@ -1,12 +1,13 @@
 use std::{mem, path::Path};
 
-use super::{Editor, Error, Result};
+use super::{Editor, Error, Result, Surface};
 use crate::{
     input::{
         action::{Action, EditorAction, ScratchAction, TextBoxAction},
         key::Key,
     },
-    output::{Output, SaveTarget},
+    output::{HarnessOutput, Output, SaveTarget},
+    overlay::widgets::PreviewContext,
 };
 
 /// Where keys and actions go: to the overlay while one is open, to the scratch otherwise. What the
@@ -27,13 +28,32 @@ impl Editor {
             self.show_picked_log();
             self.show_picked_diagnostic();
             self.do_picked_action();
+            self.apply_picked_flow();
+            self.apply_picked_quick_note();
             if let Err(error) = result {
                 self.fail(&Error::from(error));
             }
         } else {
-            self.scratch.key_press(key, &mut self.requests);
+            self.surface_key_press(key);
         }
         self.run_requests();
+    }
+
+    fn surface_key_press(&mut self, key: Key) {
+        match self.surface {
+            Surface::Scratch => {
+                let was_pending = self.scratch.text_box().is_combo_pending();
+                self.scratch.key_press(key, &mut self.requests);
+                if was_pending != self.scratch.text_box().is_combo_pending() {
+                    self.is_stale = true;
+                }
+            }
+            Surface::Harness => {
+                self.harness
+                    .key_press(key, &mut self.requests, &mut self.outputs);
+                self.is_stale = true;
+            }
+        }
     }
 
     /// Runs the actions in `requests`, which a key or an answer from the frontend left there.
@@ -137,6 +157,59 @@ impl Editor {
             .open_trust(self.places.root(), &mut self.outputs);
     }
 
+    fn open_progress_overlay(&mut self) {
+        self.close_overlays();
+        self.harness.ensure_initialized(&mut self.outputs);
+        self.outputs
+            .push(Output::Harness(HarnessOutput::RefreshState));
+        let stats = self.harness.progress_stats();
+        self.overlays
+            .open_tasks(self.harness.tasks(), stats, &mut self.outputs);
+        self.is_stale = true;
+    }
+
+    fn open_quick_note(&mut self) {
+        let preview_context = self.overlays.focused_preview_context();
+        self.close_overlays();
+        let context = preview_context.unwrap_or_else(|| self.surface_context_snippet());
+        self.overlays.open_quick_note(
+            &context.source,
+            context.start_line,
+            context.end_line,
+            &context.snippet,
+        );
+        self.is_stale = true;
+    }
+
+    fn surface_context_snippet(&self) -> PreviewContext {
+        match self.surface {
+            Surface::Scratch => {
+                let source: Box<str> = if self.shown_name.is_empty() {
+                    "[scratch]".into()
+                } else {
+                    self.shown_name.as_str().into()
+                };
+                let (snippet, start_line, end_line) = self.scratch.context_snippet();
+                PreviewContext {
+                    source,
+                    snippet: snippet.into(),
+                    start_line,
+                    end_line,
+                }
+            }
+            Surface::Harness => {
+                let (snippet, start_line, end_line) =
+                    self.harness.active_text_box().context_snippet();
+                PreviewContext {
+                    source: "[harness]".into(),
+                    snippet: snippet.into(),
+                    start_line,
+                    end_line,
+                }
+            }
+        }
+    }
+
     /// Asks the frontend for the file `path` names, which covers the text until it comes.
     fn read(&mut self, path: &Path, line: Option<usize>) {
         self.outputs.push(Output::Read {
@@ -154,6 +227,39 @@ impl Editor {
             EditorAction::OpenSearch(kind) => {
                 self.overlays.open_search(*kind, &mut self.outputs);
                 self.outputs.extend(self.overlays.take_output());
+            }
+            EditorAction::OpenHarness => {
+                self.close_overlays();
+                self.surface = Surface::Harness;
+                self.harness.ensure_initialized(&mut self.outputs);
+                self.is_stale = true;
+            }
+            EditorAction::OpenRunners => self.open_runners_overlay(),
+            EditorAction::OpenExplorer => {
+                self.close_overlays();
+                self.overlays
+                    .open_file_explorer(self.places.root(), &mut self.outputs);
+                self.is_stale = true;
+            }
+            EditorAction::OpenProgress => self.open_progress_overlay(),
+            EditorAction::OpenInbox => {
+                self.close_overlays();
+                self.harness.ensure_initialized(&mut self.outputs);
+                self.outputs
+                    .push(Output::Harness(HarnessOutput::RefreshState));
+                self.overlays.open_inbox(self.harness.inbox());
+                self.is_stale = true;
+            }
+            EditorAction::OpenFlow => {
+                self.close_overlays();
+                self.harness.ensure_initialized(&mut self.outputs);
+                self.overlays.open_flow(self.harness.flow());
+                self.is_stale = true;
+            }
+            EditorAction::OpenQuickNote => self.open_quick_note(),
+            EditorAction::CancelRun => {
+                self.harness.cancel_pending();
+                self.outputs.push(Output::Harness(HarnessOutput::CancelRun));
             }
             EditorAction::OpenLineDiagnostics => {
                 self.close_overlays();
@@ -199,6 +305,26 @@ impl Editor {
             EditorAction::ForceQuit => self.outputs.push(Output::Quit),
         }
         Ok(())
+    }
+
+    fn open_runners_overlay(&mut self) {
+        self.close_overlays();
+        self.harness.ensure_initialized(&mut self.outputs);
+        let runner = self.harness.active_runner().to_owned();
+        let models = self.harness.models_for(&runner);
+        if models.is_empty() {
+            self.outputs
+                .push(Output::Harness(HarnessOutput::FetchModels {
+                    runner: runner.clone().into(),
+                }));
+        }
+        self.overlays.open_runners(
+            &runner,
+            self.harness.model_overrides(),
+            self.harness.runner_usage(),
+            models,
+        );
+        self.is_stale = true;
     }
 }
 

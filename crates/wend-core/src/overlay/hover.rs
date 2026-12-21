@@ -75,6 +75,9 @@ pub(super) fn menu_most(config: &Config) -> Area {
 }
 
 impl Overlay for HoverOverlay {
+    fn title(&self) -> &'static str {
+        "Docs"
+    }
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {

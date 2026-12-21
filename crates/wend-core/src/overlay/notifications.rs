@@ -251,6 +251,9 @@ impl Element for Notifications {
 }
 
 impl Overlay for Notifications {
+    fn title(&self) -> &'static str {
+        "Notifications"
+    }
     fn key_press(&mut self, _key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         requests.clear();
         Ok(Handled::Ignored)

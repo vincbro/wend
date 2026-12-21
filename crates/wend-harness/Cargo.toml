@@ -1,13 +1,13 @@
 [package]
 name = "wend-harness"
-description = "What wend asks of an agent CLI and what comes back, as plain data and a parser, with no process attached."
+description = "Sans-IO agent harness for wend: ACP protocol driver, orchestra, runs, and task state."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["agent", "llm", "cli", "sans-io"]
+keywords = ["agent", "acp", "llm", "sans-io"]
 categories = ["development-tools"]
 
 [lib]
@@ -15,7 +15,11 @@ categories = ["development-tools"]
 bench = false
 
 [dependencies]
+agent-client-protocol-schema.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

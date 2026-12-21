@@ -126,6 +126,28 @@ impl Scratch {
     }
 
     #[must_use]
+    pub(crate) fn text_box(&self) -> &TextBox {
+        &self.text_box
+    }
+
+    /// Spare columns to the left of the centered gutter/text block.
+    #[must_use]
+    pub(crate) fn left_margin(&self) -> u16 {
+        self.parts.gutter.col.saturating_sub(self.rect.col)
+    }
+
+    /// Spare columns to the right of the centered text block.
+    #[must_use]
+    pub(crate) fn right_margin(&self) -> u16 {
+        (self.rect.col + self.rect.area.cols)
+            .saturating_sub(self.parts.text.col + self.parts.text.area.cols)
+    }
+
+    pub(crate) fn context_snippet(&self) -> (String, usize, usize) {
+        self.text_box.context_snippet()
+    }
+
+    #[must_use]
     pub fn mode(&self) -> Mode {
         self.text_box.mode()
     }

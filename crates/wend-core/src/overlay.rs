@@ -1,5 +1,16 @@
-use std::{mem, ops::Range, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    mem,
+    ops::Range,
+    path::{Path, PathBuf},
+    result,
+    time::Duration,
+};
 
+use wend_harness::{
+    InboxItem, InputRequest, ModelGroup, ModelOverrides, OrchestraFlow, RunId, RunnerUsage,
+    TaskRecord,
+};
 use wend_ui::{Handled, Layer, Press, Stack};
 
 use crate::{
@@ -7,8 +18,9 @@ use crate::{
     buffer::Buffer,
     config::Config,
     diagnostics::Severity,
-    frame::{Cell, CellPosition, Content, Grapheme, Look, Rect},
+    frame::{Area, Cell, CellPosition, Content, Grapheme, Look, Rect},
     input::{
+        DirEntry, PreviewFile,
         action::{Action, OverlayAction, SearchKind},
         key::{Key, KeyCode},
     },
@@ -28,14 +40,28 @@ mod diagnostics;
 pub(crate) use diagnostics::{DiagnosticsOverlay, Entry};
 mod error;
 pub(crate) use error::{Error, Result};
+mod explorer;
+pub(crate) use explorer::ExplorerOverlay;
 mod floats;
+mod flow;
+pub(crate) use flow::{FlowChoice, FlowOverlay};
 mod hover;
 use floats::Floating;
 use hover::HoverOverlay;
+mod inbox;
+pub(crate) use inbox::InboxOverlay;
+pub(crate) mod key_hints;
 mod keymap;
 mod notifications;
 pub use notifications::MessageKind;
 pub(crate) use notifications::Notifications;
+mod permission;
+pub(crate) use permission::PermissionOverlay;
+mod question;
+mod quick_note;
+pub(crate) use quick_note::QuickNoteOverlay;
+mod runners;
+pub(crate) use runners::RunnersOverlay;
 mod search;
 pub(crate) use search::SearchOverlay;
 mod server_log;
@@ -46,10 +72,13 @@ mod slide;
 use slide::Slides;
 mod shell;
 pub(crate) use shell::ShellOverlay;
+mod tasks;
+pub(crate) use tasks::{ProgressStats, TasksOverlay};
 mod test_overlay;
 pub(crate) use test_overlay::TestOverlay;
 mod trust;
 pub(crate) use trust::TrustOverlay;
+pub(crate) mod widgets;
 
 mod window;
 use window::Shape;
@@ -57,6 +86,14 @@ use window::Shape;
 /// What every window that floats over the editor does. What it is opened with differs, so
 /// each has a method of its own for that.
 pub(crate) trait Overlay: Element {
+    /// Short name shown in the overlay's top border chrome.
+    fn title(&self) -> &'static str;
+
+    /// Optional compact hint shown in the overlay's bottom border chrome.
+    fn footer_hint(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Feeds `key` to the overlay and leaves what it asks of the editor in `requests`, which
     /// this clears first. Fails when it ran something that doesn't exist, and is then done, as
     /// with `Handled::Close`.
@@ -111,6 +148,13 @@ enum Shown {
     ServerLog,
     Shell,
     Trust,
+    Runners,
+    Permission,
+    Tasks,
+    Inbox,
+    Flow,
+    QuickNote,
+    Explorer,
     /// The messages, which are always there and aren't a window.
     Notifications,
 }
@@ -186,6 +230,13 @@ struct Windows {
     server_log: Box<ServerLogOverlay>,
     shell: Box<ShellOverlay>,
     trust: Box<TrustOverlay>,
+    runners: Box<RunnersOverlay>,
+    permission: Box<PermissionOverlay>,
+    tasks: Box<TasksOverlay>,
+    inbox: Box<InboxOverlay>,
+    flow: Box<FlowOverlay>,
+    quick_note: Box<QuickNoteOverlay>,
+    explorer: Box<ExplorerOverlay>,
     notifications: Box<Notifications>,
 }
 
@@ -203,6 +254,13 @@ impl Windows {
             server_log: Box::new(ServerLogOverlay::new(config)?),
             shell: Box::new(ShellOverlay::new(config)?),
             trust: Box::new(TrustOverlay::new(config)?),
+            runners: Box::new(RunnersOverlay::new(config)?),
+            permission: Box::new(PermissionOverlay::new(config)?),
+            tasks: Box::new(TasksOverlay::new(config)?),
+            inbox: Box::new(InboxOverlay::new(config)?),
+            flow: Box::new(FlowOverlay::new(config)?),
+            quick_note: Box::new(QuickNoteOverlay::new(config)?),
+            explorer: Box::new(ExplorerOverlay::new(config)?),
             notifications: Box::new(Notifications::new(config.messages, config.animation)),
         })
     }
@@ -220,6 +278,13 @@ impl Windows {
             Shown::ServerLog => &*self.server_log,
             Shown::Shell => &*self.shell,
             Shown::Trust => &*self.trust,
+            Shown::Runners => &*self.runners,
+            Shown::Permission => &*self.permission,
+            Shown::Tasks => &*self.tasks,
+            Shown::Inbox => &*self.inbox,
+            Shown::Flow => &*self.flow,
+            Shown::QuickNote => &*self.quick_note,
+            Shown::Explorer => &*self.explorer,
             Shown::Notifications => &*self.notifications,
         }
     }
@@ -237,11 +302,18 @@ impl Windows {
             Shown::ServerLog => &mut *self.server_log,
             Shown::Shell => &mut *self.shell,
             Shown::Trust => &mut *self.trust,
+            Shown::Runners => &mut *self.runners,
+            Shown::Permission => &mut *self.permission,
+            Shown::Tasks => &mut *self.tasks,
+            Shown::Inbox => &mut *self.inbox,
+            Shown::Flow => &mut *self.flow,
+            Shown::QuickNote => &mut *self.quick_note,
+            Shown::Explorer => &mut *self.explorer,
             Shown::Notifications => &mut *self.notifications,
         }
     }
 
-    fn all(&self) -> [&dyn Overlay; 12] {
+    fn all(&self) -> [&dyn Overlay; 19] {
         [
             &*self.test,
             &*self.command,
@@ -254,11 +326,18 @@ impl Windows {
             &*self.server_log,
             &*self.shell,
             &*self.trust,
+            &*self.runners,
+            &*self.permission,
+            &*self.tasks,
+            &*self.inbox,
+            &*self.flow,
+            &*self.quick_note,
+            &*self.explorer,
             &*self.notifications,
         ]
     }
 
-    fn all_mut(&mut self) -> [&mut dyn Overlay; 12] {
+    fn all_mut(&mut self) -> [&mut dyn Overlay; 19] {
         [
             &mut *self.test,
             &mut *self.command,
@@ -271,6 +350,13 @@ impl Windows {
             &mut *self.server_log,
             &mut *self.shell,
             &mut *self.trust,
+            &mut *self.runners,
+            &mut *self.permission,
+            &mut *self.tasks,
+            &mut *self.inbox,
+            &mut *self.flow,
+            &mut *self.quick_note,
+            &mut *self.explorer,
             &mut *self.notifications,
         ]
     }
@@ -647,6 +733,156 @@ impl Overlays {
         self.show(Shown::Trust);
     }
 
+    /// Opens the runner profile & model-override overlay.
+    pub(crate) fn open_runners(
+        &mut self,
+        active_runner: &str,
+        overrides: ModelOverrides,
+        usage: BTreeMap<Box<str>, RunnerUsage>,
+        models: &[ModelGroup],
+    ) {
+        self.windows
+            .runners
+            .open(active_runner, overrides, usage, models);
+        self.show(Shown::Runners);
+    }
+
+    /// Updates discovered models in `RunnersOverlay` if it is currently open for `runner`.
+    pub(crate) fn refresh_runners_models(&mut self, runner: &str, groups: &[ModelGroup]) {
+        if self.contains(Shown::Runners) {
+            self.windows.runners.set_models(runner, groups);
+        }
+    }
+
+    /// Opens the floating permission overlay for an agent's mid-run `NeedsInput` request.
+    pub(crate) fn open_permission(&mut self, run: RunId, request: InputRequest) {
+        self.windows.permission.open(run, request);
+        if !self.contains(Shown::Permission) {
+            self.show(Shown::Permission);
+        }
+    }
+
+    /// Opens the progress overview overlay (`<leader>p`).
+    pub(crate) fn open_tasks(
+        &mut self,
+        tasks: &[TaskRecord],
+        stats: ProgressStats,
+        outputs: &mut Vec<Output>,
+    ) {
+        self.windows.tasks.open(tasks, stats);
+        outputs.extend(self.windows.tasks.take_output());
+        self.show(Shown::Tasks);
+    }
+
+    /// Updates the progress overview in place if it is currently open.
+    pub(crate) fn refresh_tasks(
+        &mut self,
+        tasks: &[TaskRecord],
+        stats: ProgressStats,
+        outputs: &mut Vec<Output>,
+    ) {
+        if self.contains(Shown::Tasks) {
+            self.windows.tasks.refresh(tasks, stats);
+            outputs.extend(self.windows.tasks.take_output());
+        }
+    }
+
+    /// Updates the inbox overlay in place if it is currently open.
+    pub(crate) fn refresh_inbox(&mut self, items: &[InboxItem]) {
+        if self.contains(Shown::Inbox) {
+            self.windows.inbox.refresh(items);
+        }
+    }
+
+    /// Feeds a loaded Markdown preview to the tasks overlay. Returns `true` if shown.
+    pub(crate) fn show_task_preview(&mut self, task_id: &str, markdown: &str) -> bool {
+        self.windows.tasks.show_preview(task_id, markdown)
+    }
+
+    /// Opens the user inbox overlay.
+    pub(crate) fn open_inbox(&mut self, items: &[InboxItem]) {
+        self.windows.inbox.open(items);
+        self.show(Shown::Inbox);
+    }
+
+    /// Opens the user inbox overlay directly onto `item_id`'s question form.
+    pub(crate) fn open_inbox_question(&mut self, items: &[InboxItem], item_id: &str) {
+        self.windows.inbox.open_question(items, item_id);
+        self.show(Shown::Inbox);
+    }
+
+    /// Opens the orchestra flow & session overlay.
+    pub(crate) fn open_flow(&mut self, current: OrchestraFlow) {
+        self.windows.flow.open(current);
+        self.show(Shown::Flow);
+    }
+
+    /// Takes the choice picked in `FlowOverlay`, if any.
+    pub(crate) fn take_flow_choice(&mut self) -> Option<FlowChoice> {
+        self.windows.flow.take_picked()
+    }
+
+    /// Opens the quick-note overlay with captured source context and snippet.
+    pub(crate) fn open_quick_note(
+        &mut self,
+        source: &str,
+        start_line: usize,
+        end_line: usize,
+        snippet: &str,
+    ) {
+        self.windows
+            .quick_note
+            .open(source, start_line, end_line, snippet);
+        self.show(Shown::QuickNote);
+    }
+
+    /// Opens the file explorer rooted at `root`.
+    pub(crate) fn open_file_explorer(&mut self, root: &Path, outputs: &mut Vec<Output>) {
+        self.windows
+            .explorer
+            .open_files(root.to_path_buf(), outputs);
+        self.show(Shown::Explorer);
+    }
+
+    /// Feeds directory entries into the explorer overlay.
+    pub(crate) fn take_dir_entries(
+        &mut self,
+        path: &Path,
+        entries: Box<[DirEntry]>,
+        outputs: &mut Vec<Output>,
+    ) {
+        self.windows
+            .explorer
+            .take_dir_entries(path, entries, outputs);
+    }
+
+    /// Feeds a preview response to the explorer overlay, returning the preview `TextBox` and file
+    /// path when syntax highlighting should run, or returning `file` untouched when not handled.
+    pub(crate) fn show_explorer_preview(
+        &mut self,
+        id: u64,
+        file: PreviewFile,
+    ) -> result::Result<(&mut TextBox, PathBuf), PreviewFile> {
+        self.windows.explorer.show_preview(id, file)
+    }
+
+    /// Returns the captured preview context when an open overlay has focus inside its preview
+    /// pane (for `<leader>q` quick notes).
+    pub(crate) fn focused_preview_context(&self) -> Option<widgets::PreviewContext> {
+        if self.contains(Shown::Explorer) {
+            return self.windows.explorer.focused_preview_context();
+        }
+        if self.contains(Shown::Tasks) {
+            return self.windows.tasks.focused_preview_context();
+        }
+        None
+    }
+
+    /// Takes the formatted note submitted from `QuickNoteOverlay`, if any.
+    pub(crate) fn take_quick_note(&mut self) -> Option<Box<str>> {
+        self.windows.quick_note.take_submitted()
+    }
+
     /// Adds what command `id` printed to its window. Returns the output that stops the command,
     /// when it printed more than the window keeps.
     pub(crate) fn shell_print(&mut self, id: u64, text: &str) -> Option<Output> {
@@ -695,7 +931,9 @@ impl Overlays {
                 Handled::Close
             })
         });
-        outputs.extend(self.take_output());
+        while let Some(output) = self.take_output() {
+            outputs.push(output);
+        }
         self.finish_closing(outputs);
         (press, result)
     }
@@ -813,18 +1051,14 @@ impl Overlays {
                 (Floating::Menu, menu_state.is_shown(), &mut **menu),
             ],
         );
-        if peeked.is_some()
-            && let Some(rect) = placed.docs
-        {
-            canvas.child(&mut *windows.docs, rect);
+        if peeked.is_some() {
+            draw_placed(&mut *windows.docs, placed.docs, canvas);
         }
         if menu_state.is_shown() {
             if let (Some(text), Some((at, rect))) = (menu_state.suggestion(), anchor) {
                 draw_suggestion(text, at, rect, canvas);
             }
-            if let Some(rect) = placed.menu {
-                canvas.child(&mut **menu, rect);
-            }
+            draw_placed(&mut **menu, placed.menu, canvas);
         }
         let mut ghost = 0;
         for index in 0..open.len() {
@@ -837,9 +1071,15 @@ impl Overlays {
                     // On the top layer of the cells too, so nothing is ever over a message
                     canvas.on_top().child(&mut *windows.notifications, free);
                 }
-                // It draws its own border, since its window moves inside what it is given
+                // They draw their own two-window borders matching Search
                 Shown::Search => slides.draw(shown, canvas, |canvas| {
                     canvas.lifted(bounds).child(&mut *windows.search, bounds);
+                }),
+                Shown::Explorer => slides.draw(shown, canvas, |canvas| {
+                    canvas.lifted(bounds).child(&mut *windows.explorer, bounds);
+                }),
+                Shown::Tasks => slides.draw(shown, canvas, |canvas| {
+                    canvas.lifted(bounds).child(&mut *windows.tasks, bounds);
                 }),
                 Shown::Test
                 | Shown::Command
@@ -848,7 +1088,12 @@ impl Overlays {
                 | Shown::Servers
                 | Shown::ServerLog
                 | Shown::Shell
-                | Shown::Trust => slides.draw(shown, canvas, |canvas| {
+                | Shown::Trust
+                | Shown::Runners
+                | Shown::Permission
+                | Shown::Inbox
+                | Shown::Flow
+                | Shown::QuickNote => slides.draw(shown, canvas, |canvas| {
                     render_window(windows.get_mut(shown), layout, bounds, canvas);
                 }),
             }
@@ -909,11 +1154,13 @@ impl Overlays {
     }
 }
 
-/// Draws `element` if the float layout gave it a rectangle.
+/// Draws `element` in `rect`, or in an empty rect when the float layout had no room so its
+/// dirty flag is still cleared instead of triggering a redraw loop.
 fn draw_placed(element: &mut impl Element, rect: Option<Rect>, canvas: &mut Canvas<'_>) {
-    if let Some(rect) = rect {
-        canvas.child(element, rect);
-    }
+    canvas.child(
+        element,
+        rect.unwrap_or_else(|| Rect::new(0, 0, Area::new(0, 0))),
+    );
 }
 
 /// Draws `overlay` as a window of the size it says in `bounds`.
@@ -937,7 +1184,64 @@ fn render_window(
     };
     let mut canvas = canvas.lifted(parts.window);
     layout::draw_outline(parts.window, Content::Border, &mut canvas);
+    draw_window_chrome(
+        parts.window,
+        overlay.title(),
+        overlay.footer_hint(),
+        &mut canvas,
+    );
     canvas.child(&mut Filling(overlay), parts.inside);
+}
+
+/// Draws the top-border title pill and optional bottom-border footer hint onto `window`.
+pub(super) fn draw_window_chrome(
+    window: Rect,
+    title: &str,
+    footer_hint: Option<&str>,
+    canvas: &mut Canvas<'_>,
+) {
+    draw_window_chrome_colored(window, title, Content::Info, footer_hint, canvas);
+}
+
+/// Draws the top-border title pill in `title_color` and optional bottom-border footer hint onto
+/// `window`.
+pub(super) fn draw_window_chrome_colored(
+    window: Rect,
+    title: &str,
+    title_color: Content,
+    footer_hint: Option<&str>,
+    canvas: &mut Canvas<'_>,
+) {
+    if window.area.cols <= 4 || window.area.rows == 0 {
+        return;
+    }
+    let span_cols = window.area.cols.saturating_sub(4);
+    if !title.is_empty() {
+        let title_rect = Rect::new(
+            window.col.saturating_add(2),
+            window.row,
+            Area::new(span_cols, 1),
+        );
+        let look = Look::from(title_color);
+        let next = layout::text::write(canvas, title_rect, 0, 0, " ", look);
+        let next = layout::text::write(canvas, title_rect, 0, next, title, look);
+        let _ = layout::text::write(canvas, title_rect, 0, next, " ", look);
+    }
+    if let Some(hint) = footer_hint
+        && !hint.is_empty()
+        && window.area.rows >= 2
+    {
+        let bottom_row = window.row.saturating_add(window.area.rows - 1);
+        let hint_rect = Rect::new(
+            window.col.saturating_add(2),
+            bottom_row,
+            Area::new(span_cols, 1),
+        );
+        let look = Look::from(Content::LineNumber);
+        let next = layout::text::write(canvas, hint_rect, 0, 0, " ", look);
+        let next = layout::text::write(canvas, hint_rect, 0, next, hint, look);
+        let _ = layout::text::write(canvas, hint_rect, 0, next, " ", look);
+    }
 }
 
 /// An overlay inside its pane, which the pane has already placed, so it fills what it is given.

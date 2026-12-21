@@ -68,7 +68,7 @@ assert_eq!(cut.cursor(), None);
 
 ## What covers a wait
 
-Something that is waited for is covered with a spinner and a word. `cover` says what to write and where in the rect, and the consumer blanks the rect and writes it its own way, so the editor and the dummy look the same.
+Something that is waited for is covered with a spinner and a word. `cover` says what to write and where in the rect, and the consumer blanks the rect and writes it its own way, so every surface and overlay looks the same.
 
 ```rust
 use wend_term::{cover, frame::Area};

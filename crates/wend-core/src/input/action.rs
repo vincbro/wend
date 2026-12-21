@@ -10,8 +10,9 @@ mod editor;
 pub use editor::EditorAction;
 mod overlay;
 pub use overlay::{
-    ActionsAction, CommandAction, DiagnosticsAction, FindAction, OverlayAction, OverlayKind,
-    SearchAction, SearchKind, ServersAction, TestOverlayAction, TrustAction,
+    ActionsAction, CommandAction, DiagnosticsAction, ExplorerAction, FindAction, FlowAction,
+    InboxAction, OverlayAction, OverlayKind, PermissionAction, QuickNoteAction, RunnersAction,
+    SearchAction, SearchKind, ServersAction, TasksAction, TestOverlayAction, TrustAction,
 };
 mod scratch;
 pub use scratch::ScratchAction;
@@ -101,6 +102,70 @@ impl Action {
             return Err(input::Error::UnexpectedArguments(name.into()));
         }
         Ok(action)
+    }
+
+    /// Every command name accepted by the `:` command line, with its short description.
+    #[must_use]
+    pub const fn command_catalog() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("open", "open a file"),
+            ("open_at", "open a file at a line (path:line)"),
+            ("save", "save the current file"),
+            ("write", "save the current file"),
+            ("quit", "quit"),
+            ("quit!", "quit without saving"),
+            ("shell", "run a shell command and show its output"),
+            ("sh", "run a shell command and show its output"),
+            ("open_search", "search files (or `open_search text`)"),
+            ("explorer", "browse project files"),
+            ("open_harness", "open the agent harness"),
+            ("runners", "pick the agent runner profile"),
+            (
+                "progress",
+                "view task dependency tree and live agent progress",
+            ),
+            ("inbox", "read and answer questions in your inbox"),
+            ("flow", "pick the orchestra flow or start a fresh session"),
+            (
+                "quick_note",
+                "send a note with the selected context to the orchestra",
+            ),
+            ("cancel_run", "cancel the active agent turn"),
+            ("lsp", "list the language servers"),
+            ("trust", "choose whether this folder is trusted"),
+            ("hover", "show the docs at the cursor"),
+            ("open_hover", "focus the docs at the cursor"),
+            ("code_actions", "list code actions at the cursor"),
+            ("line_diagnostics", "read diagnostics at the cursor"),
+            ("file_diagnostics", "list diagnostics in the file"),
+            ("next_diagnostic", "go to the next diagnostic"),
+            ("previous_diagnostic", "go to the previous diagnostic"),
+            ("first_diagnostic", "go to the first diagnostic"),
+            ("last_diagnostic", "go to the last diagnostic"),
+            ("complete", "ask the language server for completions"),
+            ("open_test_overlay", "two windows side by side"),
+        ]
+    }
+
+    /// Returns command-line completions matching `query` (prefix matches first, then substring).
+    #[must_use]
+    pub fn complete_command(query: &str) -> Vec<(&'static str, &'static str)> {
+        let trimmed = query.trim_start();
+        if trimmed.contains(char::is_whitespace) {
+            return Vec::new();
+        }
+        let needle = trimmed.to_ascii_lowercase();
+        let mut prefix = Vec::new();
+        let mut contains = Vec::new();
+        for &(name, description) in Self::command_catalog() {
+            if needle.is_empty() || name.starts_with(&needle) {
+                prefix.push((name, description));
+            } else if name.contains(&needle) || description.contains(&needle) {
+                contains.push((name, description));
+            }
+        }
+        prefix.extend(contains);
+        prefix
     }
 }
 

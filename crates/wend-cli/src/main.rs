@@ -37,10 +37,13 @@ mod args;
 mod config;
 mod editor_loop;
 mod files;
+mod git;
 mod grammar;
+mod harness_worker;
 mod input;
 mod language;
 mod lsp;
+mod mcp;
 mod preview;
 mod process;
 mod real_path;
@@ -48,16 +51,18 @@ mod resolve;
 mod router;
 mod search;
 mod shell;
+mod store;
 mod theme;
 mod trust;
+mod ui;
 mod watch;
 
 fn main() -> Result<()> {
     let command = args::parse_args()?;
-    if let args::Command::Edit(file) = command {
-        edit(file)
-    } else {
-        subcommand(&command)
+    match command {
+        args::Command::Edit(file) => edit(file),
+        args::Command::Ui(scene) => ui::run(scene.as_deref()),
+        other => subcommand(&other),
     }
 }
 
@@ -65,13 +70,14 @@ fn main() -> Result<()> {
 fn subcommand(command: &args::Command) -> Result<()> {
     match command {
         // Started by `main`, which has the terminal to take over
-        args::Command::Edit(_) => Ok(()),
+        args::Command::Edit(_) | args::Command::Ui(_) => Ok(()),
         args::Command::Print(text) => print(&format!("{text}\n")),
         args::Command::DefaultConfig => print(config::DEFAULT),
         args::Command::CheckConfig => print(&format!("{}\n", config::check()?)),
         args::Command::Theme(name) => print(config::theme::built_in(name)?),
         args::Command::ListThemes => print(&format!("{}\n", config::theme::names().join("\n"))),
         args::Command::Agent(request) => agent::run(request),
+        args::Command::Mcp { root } => mcp::run(root.as_deref()),
         args::Command::Grammar(task) => {
             let said = grammar::run(task)?;
             if said.is_empty() {
@@ -119,6 +125,12 @@ fn edit(file: Option<Box<Path>>) -> Result<()> {
         Files::new(input_tx.clone(), lsp.saver()),
         search::Search::new(&config.search, input_tx.clone()),
         shell::Shell::new(input_tx.clone()),
+        harness_worker::HarnessWorker::new(
+            config.harness.clone(),
+            config.runners.clone(),
+            root.clone(),
+            input_tx.clone(),
+        ),
         lsp,
         languages,
         watch::Watch::new(input_tx.clone()),
@@ -230,12 +242,15 @@ fn send_start(
             })))
             .context("the editor stopped before the config problem was sent")?;
     }
-    // No file is a start with an unnamed buffer. A file that can't be read is told in a
-    // message, as any other failure is, and doesn't end the editor.
+    // No file opens straight into Surface::Harness; opening a file switches to Surface::Scratch.
     if let Some(file) = file {
         input_tx
             .send(Input::Action(Action::Editor(EditorAction::Open(file))))
             .context("the editor stopped before the file was sent")?;
+    } else {
+        input_tx
+            .send(Input::Action(Action::Editor(EditorAction::OpenHarness)))
+            .context("the editor stopped before the harness was opened")?;
     }
 
     Ok(())

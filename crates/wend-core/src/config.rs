@@ -13,8 +13,9 @@ mod grammars;
 mod inherit;
 mod keys;
 mod languages;
-mod notation;
+pub(crate) mod notation;
 mod resolvable;
+mod runners;
 mod servers;
 mod settings;
 pub use actions::Actions;
@@ -24,10 +25,11 @@ pub use grammars::{Build, Files, Git, Grammar, Grammars, Mode, Part, Source};
 pub use keys::{Bindings, KeyTrees, Keys, Leader, Overrides, Target};
 pub use languages::Languages;
 pub use resolvable::Resolvable;
+pub use runners::{Runner, Runners};
 pub use servers::{Server, Servers, Value};
 pub use settings::{
-    Animation, Border, Completion, Diagnostics, Hover, LanguageSettings, Level, LineNumbers,
-    Messages, Millis, Motion, Scroll, Search, Text,
+    Animation, Border, Completion, Diagnostics, Harness, Hover, LanguageSettings, Level,
+    LineNumbers, Messages, Millis, Motion, Scroll, Search, Text,
 };
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
@@ -48,6 +50,7 @@ pub struct Config {
     pub search: Search,
     pub messages: Messages,
     pub animation: Animation,
+    pub harness: Harness,
     pub diagnostics: Diagnostics,
     pub hover: Hover,
     pub completion: Completion,
@@ -57,6 +60,8 @@ pub struct Config {
     pub grammars: Grammars,
     /// The language servers a language may list, which the frontend runs.
     pub servers: Servers,
+    /// Named ACP agent runner profiles (`[runners.<name>]`) with per-tier models.
+    pub runners: Runners,
 }
 
 impl Default for Config {
@@ -80,7 +85,7 @@ pub fn merged(text: &str) -> Result<DocumentMut> {
     let mut document: DocumentMut = DEFAULT.parse()?;
     let file: DocumentMut = text.parse()?;
     merge(document.as_table_mut(), file.into_table());
-    for collection in ["languages", "grammars", "servers"] {
+    for collection in ["languages", "grammars", "servers", "runners"] {
         if let Some(Item::Table(items)) = document.as_table_mut().get_mut(collection) {
             inherit::resolve(collection, items)?;
         }

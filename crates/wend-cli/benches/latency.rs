@@ -331,6 +331,7 @@ impl Session {
                 | Output::Read { .. }
                 | Output::Search { .. }
                 | Output::Preview { .. }
+                | Output::ListDir { .. }
                 | Output::Shell { .. }
                 | Output::ShellStop { .. }
                 | Output::Trust { .. }
@@ -339,6 +340,7 @@ impl Session {
                 | Output::Completion { .. }
                 | Output::ResolveCompletion { .. }
                 | Output::Wake(_)
+                | Output::Harness(_)
                 | Output::Quit => {}
             }
             self.outputs.extend(self.editor.drain_outputs());

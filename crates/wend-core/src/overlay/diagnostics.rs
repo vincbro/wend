@@ -108,6 +108,13 @@ impl DiagnosticsOverlay {
 }
 
 impl Overlay for DiagnosticsOverlay {
+    fn title(&self) -> &'static str {
+        "Diagnostics"
+    }
+
+    fn footer_hint(&self) -> Option<&'static str> {
+        Some("Enter jump · Esc close")
+    }
     /// Feeds `key` to the box and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_wanted` and asks for the window to be closed.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {

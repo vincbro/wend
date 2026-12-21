@@ -32,6 +32,8 @@ pub(super) struct Facts<'a> {
     /// What servers find wrong with the file.
     pub(super) errors: usize,
     pub(super) warnings: usize,
+    /// Optional compact agent/harness status (e.g. `"⠋ 1 run"` or `"inbox:2"`).
+    pub(super) harness: Option<&'a str>,
 }
 
 /// The columns the block of the mode takes.
@@ -53,6 +55,7 @@ const TOTAL: Id = Id::new(11);
 /// The frame of the spinner, which is the mark of a server while it starts or works.
 const SPINNER: Id = Id::new(12);
 const OWNER: Id = Id::new(13);
+const HARNESS: Id = Id::new(14);
 
 /// What stands for the state of a server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,7 @@ impl Mark {
 /// never dropped, and the mode and the name outlast all of these.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Segment {
+    Harness,
     Language,
     ServerPercent,
     ServerName,
@@ -87,7 +91,8 @@ enum Segment {
 
 impl Segment {
     /// Each as the least one shown, the one to try first at the front.
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
+        Self::Harness,
         Self::Language,
         Self::ServerPercent,
         Self::ServerName,
@@ -152,6 +157,7 @@ pub(super) struct StatusBar {
     /// The count of errors as it is drawn, empty for none, and likewise for warnings.
     error_count: String,
     warning_count: String,
+    harness: String,
     /// Holds the frame of the spinner, and spins it while the server starts or works.
     animator: Animator,
     is_dirty: bool,
@@ -182,6 +188,7 @@ impl StatusBar {
             warnings: 0,
             error_count: String::new(),
             warning_count: String::new(),
+            harness: String::new(),
             is_dirty: true,
         }
     }
@@ -245,6 +252,12 @@ impl StatusBar {
             write_count(&mut self.warning_count, 'W', self.warnings);
             self.is_dirty = true;
         }
+        let harness = facts.harness.unwrap_or_default();
+        if self.harness != harness {
+            self.harness.clear();
+            self.harness.push_str(harness);
+            self.is_dirty = true;
+        }
         self.check_invariants();
     }
 
@@ -301,6 +314,7 @@ impl StatusBar {
         let has_percent = least <= Segment::ServerPercent && !self.server_percent.is_empty();
         let mark_gap = if has_percent { 1 } else { 2 };
         [
+            piece(HARNESS, Segment::Harness, 2, &self.harness, Content::Info),
             piece(
                 ERRORS,
                 Segment::Counts,
@@ -601,6 +615,7 @@ mod tests {
             server: None,
             errors: 0,
             warnings: 0,
+            harness: None,
         }
     }
 

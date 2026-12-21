@@ -30,6 +30,8 @@ mod grapheme;
 pub(crate) mod input_box;
 mod spans;
 use spans::Spans;
+mod styled;
+pub(crate) use styled::StyledText;
 mod wrap;
 use wrap::{Glyph, ScrollOffset, Slot, SlotPosition, Wrap};
 mod motion;
@@ -231,6 +233,17 @@ impl TextBox {
     /// Whether a combo is waiting for its next key.
     pub(crate) fn is_combo_pending(&self) -> bool {
         self.keymap.is_pending(self.mode)
+    }
+
+    /// Returns the pending combo prefix and available next-key hints when a combo is pending.
+    #[must_use]
+    /// Replaces `out` with the sorted `(next_key, description)` hints for the active combo prefix
+    /// and returns the pending prefix slice, or `None` when no multi-key combo is pending.
+    pub(crate) fn pending_hints<'a>(
+        &'a self,
+        out: &mut Vec<(Key, &'static str)>,
+    ) -> Option<&'a [Key]> {
+        self.keymap.pending_hints(self.mode, out)
     }
 
     /// Inserts the character `key` types, nothing for a key that types none.
@@ -460,6 +473,33 @@ impl TextBox {
         let head = self.selection.head();
         let start = rope.byte_of_line(rope.line_of_byte(head));
         rope.byte_slice(start..head).graphemes().count()
+    }
+
+    /// Returns the selected snippet and its 1-based `(start_line, end_line)` range. When only a
+    /// single grapheme is selected, falls back to the full line under the cursor.
+    #[must_use]
+    pub(crate) fn context_snippet(&self) -> (String, usize, usize) {
+        let rope = self.buffer.rope();
+        if rope.byte_len() == 0 {
+            return (String::new(), 1, 1);
+        }
+        let start = self.selection.start().min(rope.byte_len());
+        let end_start = self.selection.end().min(rope.byte_len());
+        let last_len = rope
+            .byte_slice(end_start..)
+            .graphemes()
+            .next()
+            .map_or(0, |grapheme| grapheme.len());
+        let end = (end_start + last_len).min(rope.byte_len());
+        let start_line = rope.line_of_byte(start);
+        let end_byte = end.saturating_sub(1).max(start);
+        let end_line = rope.line_of_byte(end_byte);
+        let snippet = if start == end_start {
+            self.head_line_text()
+        } else {
+            rope.byte_slice(start..end).to_string()
+        };
+        (snippet, start_line + 1, end_line + 1)
     }
 
     #[must_use]

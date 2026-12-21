@@ -22,6 +22,13 @@ proptest! {
             Just(OverlayKind::Servers),
             Just(OverlayKind::Shell),
             Just(OverlayKind::Trust),
+            Just(OverlayKind::Runners),
+            Just(OverlayKind::Permission),
+            Just(OverlayKind::Tasks),
+            Just(OverlayKind::Inbox),
+            Just(OverlayKind::Flow),
+            Just(OverlayKind::QuickNote),
+            Just(OverlayKind::Explorer),
         ],
         keys in collection::vec(key(), 0..60),
     ) {

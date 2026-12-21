@@ -5,7 +5,7 @@ use crate::{
     input::{
         Mode,
         action::Action,
-        key::{Key, KeyTree},
+        key::{Key, KeyCode, KeyTree},
     },
 };
 
@@ -94,6 +94,31 @@ impl Keymap {
         !self.pending.is_empty() && self.pending_mode == mode
     }
 
+    /// Replaces `out` with sorted `(next_key, description)` hints for `mode` and returns the
+    /// pending key prefix, or `None` when no multi-key combo is pending.
+    pub(super) fn pending_hints<'a>(
+        &'a self,
+        mode: Mode,
+        out: &mut Vec<(Key, &'static str)>,
+    ) -> Option<&'a [Key]> {
+        out.clear();
+        if !self.is_pending(mode) {
+            return None;
+        }
+        let Some(KeyTree::Node { children, .. }) = self.trees.get(mode).get(&self.pending) else {
+            return None;
+        };
+        out.extend(children.iter().map(|(&key, child)| {
+            let label = match child {
+                KeyTree::Leaf(actions) => actions.first().map_or("action", Action::description),
+                KeyTree::Node { .. } => "+prefix",
+            };
+            (key, label)
+        }));
+        out.sort_by_key(|(key, _)| key_sort_order(*key));
+        Some(&self.pending)
+    }
+
     /// Checks the rules every call has to leave the keymap in. Debug builds only.
     pub(super) fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
@@ -111,6 +136,24 @@ impl Keymap {
             "press drops a combo that is not the start of a longer one, so `pending` leads to a node"
         );
     }
+}
+
+/// Deterministic, allocation-free ordering for key-hint display.
+fn key_sort_order(key: Key) -> (bool, bool, bool, u8, u32) {
+    let (group, code) = match key.code {
+        KeyCode::Char(c) => (0, u32::from(c)),
+        KeyCode::Enter => (1, 0),
+        KeyCode::Tab => (1, 1),
+        KeyCode::Esc => (1, 2),
+        KeyCode::Backspace => (1, 3),
+    };
+    (
+        key.modifiers.control,
+        key.modifiers.alt,
+        key.modifiers.shift,
+        group,
+        code,
+    )
 }
 
 #[cfg(test)]

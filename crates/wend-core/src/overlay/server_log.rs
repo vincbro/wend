@@ -90,6 +90,9 @@ impl ServerLogOverlay {
 }
 
 impl Overlay for ServerLogOverlay {
+    fn title(&self) -> &'static str {
+        "Server Log"
+    }
     /// Feeds `key` to the log and leaves the editor's requests in `requests`, which this clears
     /// first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {

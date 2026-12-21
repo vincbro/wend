@@ -82,6 +82,20 @@ pub struct Keys {
     pub trust: Overrides,
     /// What the window of code actions binds, which is its own actions and the editor's.
     pub actions: Overrides,
+    /// What the runner picker overlay binds, which is its own actions and the editor's.
+    pub runners: Overrides,
+    /// What the permission prompt overlay binds, which is its own actions and the editor's.
+    pub permission: Overrides,
+    /// What the tasks overlay binds, which is its own actions and the editor's.
+    pub tasks: Overrides,
+    /// What the inbox overlay binds, which is its own actions and the editor's.
+    pub inbox: Overrides,
+    /// What the orchestra flow overlay binds, which is its own actions and the editor's.
+    pub flow: Overrides,
+    /// What the quick-note overlay binds, which is its own actions and the editor's.
+    pub quick_note: Overrides,
+    /// What the file & task explorer overlay binds, which is its own actions and the editor's.
+    pub explorer: Overrides,
 }
 
 /// What a target binds over the shared keys, for each mode. A combo bound to no actions is one
@@ -111,6 +125,13 @@ struct Merged {
     shell: ModeNames,
     trust: ModeNames,
     actions: ModeNames,
+    runners: ModeNames,
+    permission: ModeNames,
+    tasks: ModeNames,
+    inbox: ModeNames,
+    flow: ModeNames,
+    quick_note: ModeNames,
+    explorer: ModeNames,
 }
 
 /// What a file binds in a target's table of each mode.
@@ -208,6 +229,13 @@ impl TryFrom<Merged> for Keys {
             shell: overrides(Scope::Overlay(OverlayKind::Shell), &merged.shell)?,
             trust: overrides(Scope::Overlay(OverlayKind::Trust), &merged.trust)?,
             actions: overrides(Scope::Overlay(OverlayKind::Actions), &merged.actions)?,
+            runners: overrides(Scope::Overlay(OverlayKind::Runners), &merged.runners)?,
+            permission: overrides(Scope::Overlay(OverlayKind::Permission), &merged.permission)?,
+            tasks: overrides(Scope::Overlay(OverlayKind::Tasks), &merged.tasks)?,
+            inbox: overrides(Scope::Overlay(OverlayKind::Inbox), &merged.inbox)?,
+            flow: overrides(Scope::Overlay(OverlayKind::Flow), &merged.flow)?,
+            quick_note: overrides(Scope::Overlay(OverlayKind::QuickNote), &merged.quick_note)?,
+            explorer: overrides(Scope::Overlay(OverlayKind::Explorer), &merged.explorer)?,
         };
         // A file that collides is refused here, while it can still be reported
         keys.trees(Target::TextBox)?;
@@ -223,6 +251,13 @@ impl TryFrom<Merged> for Keys {
             ("shell", OverlayKind::Shell),
             ("trust", OverlayKind::Trust),
             ("actions", OverlayKind::Actions),
+            ("runners", OverlayKind::Runners),
+            ("permission", OverlayKind::Permission),
+            ("tasks", OverlayKind::Tasks),
+            ("inbox", OverlayKind::Inbox),
+            ("flow", OverlayKind::Flow),
+            ("quick_note", OverlayKind::QuickNote),
+            ("explorer", OverlayKind::Explorer),
         ] {
             keys.check_way_out(name, kind)?;
         }

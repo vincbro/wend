@@ -155,6 +155,13 @@ pub(crate) fn extend_diff_tints(
 }
 
 impl Overlay for ActionsOverlay {
+    fn title(&self) -> &'static str {
+        "Code Actions"
+    }
+
+    fn footer_hint(&self) -> Option<&'static str> {
+        Some("Enter apply · Esc close")
+    }
     /// Feeds `key` to the list and leaves the editor's requests in `requests`, which this clears
     /// first. A pick is kept for `take_wanted` and asks for the window to be closed.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {

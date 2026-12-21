@@ -7,9 +7,13 @@ use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Cell, CellPosition, Grapheme, Rect},
-    input::{Mode, action::Action, key::Key},
+    input::{
+        Mode,
+        action::{Action, TextBoxAction},
+        key::Key,
+    },
     layout::{Canvas, Element},
-    text_box::{Result, TextBox},
+    text_box::{Direction, Motion, Result, TextBox},
 };
 
 #[cfg(test)]
@@ -73,6 +77,16 @@ impl InputBox {
     /// Throws away what is typed, and gives the box the keys again as it has when it is new.
     pub(crate) fn clear(&mut self) {
         drop(self.text_box.open_buffer(Buffer::new()));
+        self.text_box.set_mode(Mode::Insert);
+        self.check_invariants();
+    }
+
+    /// Replaces the text with `text`, moves the cursor to the end, and keeps insert mode.
+    pub(crate) fn set_text(&mut self, text: &str) {
+        drop(self.text_box.open_buffer(Buffer::from(text)));
+        self.text_box
+            .perform(TextBoxAction::Motion(Motion::Line(Direction::Forward)));
+        self.text_box.perform(TextBoxAction::CollapseEnd);
         self.text_box.set_mode(Mode::Insert);
         self.check_invariants();
     }

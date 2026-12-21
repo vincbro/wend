@@ -53,6 +53,9 @@ impl TestOverlay {
 }
 
 impl Overlay for TestOverlay {
+    fn title(&self) -> &'static str {
+        "Test Overlay"
+    }
     /// Runs what `key` is bound to: the actions of the overlay's own group, and the editor's
     /// added to `requests`, which this clears first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
@@ -70,7 +73,14 @@ impl Overlay for TestOverlay {
                     | OverlayAction::Diagnostics(_)
                     | OverlayAction::Servers(_)
                     | OverlayAction::Trust(_)
-                    | OverlayAction::Actions(_),
+                    | OverlayAction::Actions(_)
+                    | OverlayAction::Runners(_)
+                    | OverlayAction::Permission(_)
+                    | OverlayAction::Tasks(_)
+                    | OverlayAction::Inbox(_)
+                    | OverlayAction::Flow(_)
+                    | OverlayAction::QuickNote(_)
+                    | OverlayAction::Explorer(_),
                 )
                 | Action::Scratch(_)
                 | Action::TextBox(_) => {}

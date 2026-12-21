@@ -13,14 +13,16 @@ use crate::{
 };
 
 const HELP: &str = "usage: wend [file]
+       wend --ui [scene]
        wend config default | check
        wend theme <name> | list
        wend grammar build [--all] [--force] [name…] | list | clean
-       wend agent [--model <name>] [--access read|edit|full] <prompt>
+       wend agent [--runner agy|opencode] [--model <name>] [--access read|edit|full] <prompt>
+       wend mcp [--root <path>]
        wend --help | --version
 
 A file is opened as it is, and the first word is a subcommand only when it is one of
-`config`, `theme`, `grammar` and `agent`. To open a file with one of those names, write `wend ./theme`
+`config`, `theme`, `grammar`, `agent` and `mcp`. To open a file with one of those names, write `wend ./theme`
 or `wend -- theme`.";
 
 /// What the command line asks wend to do.
@@ -28,6 +30,8 @@ or `wend -- theme`.";
 pub(crate) enum Command {
     /// Edit the file at this path, or an unnamed buffer when there is none.
     Edit(Option<Box<Path>>),
+    /// Browse every `wend-core` UI element interactively with fixture data.
+    Ui(Option<Box<str>>),
     /// Print this text and end, for `--help` and `--version`.
     Print(Box<str>),
     /// Print the default config.
@@ -42,6 +46,8 @@ pub(crate) enum Command {
     Grammar(Task),
     /// Run a task on an agent CLI and show what it does.
     Agent(agent::Request),
+    /// Run the MCP server over stdio for the project store.
+    Mcp { root: Option<Box<Path>> },
 }
 
 pub(crate) fn parse_args() -> Result<Command> {
@@ -57,6 +63,7 @@ fn parse(args: Vec<OsString>) -> Result<Command> {
         Some("theme") => theme(&args[1..]),
         Some("grammar") => grammar(&args[1..]),
         Some("agent") => agent(&args[1..]),
+        Some("mcp") => mcp(&args[1..]),
         _ => edit(args),
     }
 }
@@ -114,13 +121,15 @@ fn grammar(args: &[OsString]) -> Result<Command> {
 fn agent(args: &[OsString]) -> Result<Command> {
     use lexopt::prelude::*;
 
-    let usage = "usage: wend agent [--model <name>] [--access read|edit|full] <prompt>";
+    let usage = "usage: wend agent [--runner agy|opencode] [--model <name>] [--access read|edit|full] <prompt>";
     let mut prompt: Vec<String> = Vec::new();
+    let mut runner: Box<str> = "agy".into();
     let mut model = None;
     let mut access = Access::ReadOnly;
     let mut parser = lexopt::Parser::from_args(args.iter().cloned());
     while let Some(argument) = parser.next()? {
         match argument {
+            Long("runner") | Short('r') => runner = parser.value()?.string()?.into(),
             Long("model") | Short('m') => model = Some(parser.value()?.string()?.into()),
             Long("access") => {
                 access = match parser.value()?.string()?.as_str() {
@@ -139,10 +148,26 @@ fn agent(args: &[OsString]) -> Result<Command> {
         bail!("{usage}");
     }
     Ok(Command::Agent(agent::Request {
+        runner,
         prompt: prompt.join(" ").into(),
         model,
         access,
     }))
+}
+
+fn mcp(args: &[OsString]) -> Result<Command> {
+    use lexopt::prelude::*;
+
+    let usage = "usage: wend mcp [--root <path>]";
+    let mut root = None;
+    let mut parser = lexopt::Parser::from_args(args.iter().cloned());
+    while let Some(argument) = parser.next()? {
+        match argument {
+            Long("root") => root = Some(PathBuf::from(parser.value()?).into_boxed_path()),
+            _ => bail!("{usage}"),
+        }
+    }
+    Ok(Command::Mcp { root })
 }
 
 /// The arguments as text, which a subcommand takes no flags among.
@@ -159,9 +184,14 @@ fn edit(args: Vec<OsString>) -> Result<Command> {
     use lexopt::prelude::*;
 
     let mut file = None;
+    let mut ui = false;
+    let mut scene = None;
     let mut parser = lexopt::Parser::from_args(args);
     while let Some(argument) = parser.next()? {
         match argument {
+            Long("ui") => ui = true,
+            Value(value) if ui && scene.is_none() => scene = Some(value.string()?.into()),
+            Value(_) if ui => bail!("usage: wend --ui [scene]"),
             Value(value) if file.is_none() => file = Some(PathBuf::from(value).into_boxed_path()),
             Value(_) => bail!("only one file can be opened\n\n{HELP}"),
             Long("help") | Short('h') => return Ok(Command::Print(HELP.into())),
@@ -172,6 +202,18 @@ fn edit(args: Vec<OsString>) -> Result<Command> {
             }
             _ => return Err(argument.unexpected().into()),
         }
+    }
+    if ui {
+        if let Some(first) = file {
+            let text = first
+                .to_str()
+                .ok_or_else(|| anyhow::anyhow!("{} is not text", first.display()))?;
+            if scene.is_some() {
+                bail!("usage: wend --ui [scene]");
+            }
+            scene = Some(text.into());
+        }
+        return Ok(Command::Ui(scene));
     }
     Ok(Command::Edit(file))
 }
@@ -263,6 +305,7 @@ mod tests {
         assert_eq!(
             parsed(&["agent", "what", "does", "main", "do?"]).unwrap(),
             Command::Agent(agent::Request {
+                runner: "agy".into(),
                 prompt: "what does main do?".into(),
                 model: None,
                 access: Access::ReadOnly,
@@ -271,6 +314,8 @@ mod tests {
         assert_eq!(
             parsed(&[
                 "agent",
+                "--runner",
+                "opencode",
                 "--model",
                 "haiku",
                 "--access",
@@ -280,6 +325,7 @@ mod tests {
             ])
             .unwrap(),
             Command::Agent(agent::Request {
+                runner: "opencode".into(),
                 prompt: "-x is odd".into(),
                 model: Some("haiku".into()),
                 access: Access::Edit,
@@ -363,5 +409,28 @@ mod tests {
             matches!(parse(vec![raw]), Ok(Command::Edit(Some(_)))),
             "Unix paths need not be valid UTF-8"
         );
+    }
+
+    #[test]
+    fn ui_flag_accepts_optional_scene_name() {
+        assert_eq!(parsed(&["--ui"]).unwrap(), Command::Ui(None));
+        assert_eq!(
+            parsed(&["--ui", "diff"]).unwrap(),
+            Command::Ui(Some("diff".into()))
+        );
+        assert!(parsed(&["--ui", "diff", "extra"]).is_err());
+    }
+
+    #[test]
+    fn mcp_accepts_optional_root_and_rejects_unknown_flags() {
+        assert_eq!(parsed(&["mcp"]).unwrap(), Command::Mcp { root: None });
+        assert_eq!(
+            parsed(&["mcp", "--root", "/tmp/project"]).unwrap(),
+            Command::Mcp {
+                root: Some(Path::new("/tmp/project").into()),
+            }
+        );
+        assert!(parsed(&["mcp", "--nope"]).is_err());
+        assert!(parsed(&["mcp", "extra"]).is_err());
     }
 }

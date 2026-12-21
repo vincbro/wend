@@ -81,6 +81,13 @@ impl ServersOverlay {
 }
 
 impl Overlay for ServersOverlay {
+    fn title(&self) -> &'static str {
+        "Language Servers"
+    }
+
+    fn footer_hint(&self) -> Option<&'static str> {
+        Some("Enter log · Esc close")
+    }
     /// Feeds `key` to the list and leaves the editor's requests in `requests`, which this clears
     /// first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {

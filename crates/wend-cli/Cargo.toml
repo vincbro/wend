@@ -13,15 +13,14 @@ categories = ["text-editors", "command-line-utilities"]
 [dependencies]
 anyhow.workspace = true
 az.workspace = true
+gix.workspace = true
 lexopt.workspace = true
 lsp-types.workspace = true
 notify.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-wend-claude.workspace = true
 wend-core.workspace = true
 wend-harness.workspace = true
-wend-orchestra.workspace = true
 wend-term.workspace = true
 
 [dev-dependencies]

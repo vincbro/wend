@@ -22,9 +22,9 @@ run *args:
 agent *args:
     cargo run -p wend -- agent ${@+"$@"}
 
-# Run the gallery of what wend draws, for trying new features: just dummy [scene]
-dummy *args:
-    cargo run -p wend-dummy -- {{ args }}
+# Run the gallery of wend-core's UI elements: just ui [scene]
+ui *args:
+    cargo run -p wend -- --ui {{ args }}
 
 # Create a theme that ships with wend, a copy of the default to edit: just theme NAME
 theme name:

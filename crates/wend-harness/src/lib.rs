@@ -1,30 +1,46 @@
-//! What wend asks of an agent CLI and what comes back, as plain data and a parser, with nothing
-//! attached: no process, no pipe, no file.
+//! Sans-IO agent harness for wend: the bidirectional [`Protocol`] contract, the [`Acp`] driver
+//! (`agy` and `opencode` over `agent-client-protocol-schema`), and the [`Orchestra`] that tracks
+//! runs and emits [`Effect`]s.
 //!
-//! A [`Task`] goes in, and a [`Driver`] turns it into the [`Command`] to run. The frontend runs
-//! it, and gives what the command prints to the driver's [`Parser`], which says what happened as
-//! [`Event`]s. Every agent CLI has its own driver in a crate of its own, and this crate is what
-//! they share, so what runs them can't tell one from another.
-//!
-//! What a task can ask for is what the agent CLIs have in common (a model, a reasoning effort,
-//! extra instructions, a session to resume, a schema for the reply, how much it may do), and
-//! each [`Feature`] a CLI lacks is something its driver says it doesn't support. Nothing here is
-//! the name of one vendor's flag.
+//! Nothing here spawns a process, reads a pipe or touches a file: the frontend does all I/O, so
+//! every protocol transition and orchestra decision can be tested deterministically from recorded
+//! bytes.
 
+mod acp;
 mod command;
 mod driver;
 mod error;
 mod event;
 mod feature;
 mod lines;
+mod log;
+mod models;
+mod orchestra;
+mod run;
+mod store;
 mod task;
 
+pub use acp::{Acp, AcpModelProbe, ProbeOutcome};
 pub use command::Command;
-pub use driver::{Driver, Exit, Parser};
+pub use driver::{Driver, Exit, McpServer, Protocol};
 pub use error::{Error, Result};
-pub use event::{Event, Usage};
+pub use event::{
+    Choice, Event, InputKind, InputOption, InputRequest, OptionKind, Reply, SubagentState, Usage,
+};
 pub use feature::Feature;
 pub use lines::Lines;
+pub use log::{LoggedEvent, format_event_line, parse_events_jsonl, render_state_md};
+pub use models::{
+    ModelGroup, RawModelOption, ReasoningVariant, encode_model_override, group_models,
+    split_model_override,
+};
+pub use orchestra::{Effect, Orchestra, PermissionPolicy, WEND_MCP_TOOLS, is_wend_mcp_tool};
+pub use run::{Run, RunId, Status, Subagent, ToolCall, ToolOutput};
+pub use store::{
+    InboxItem, InboxOwner, InboxStatus, ModelOverrides, ModelTier, OrchestraFlow, ProjectRecord,
+    RunnerUsage, StorePaths, TaskRecord, TaskStatus, WorktreeRecord, can_dispatch, from_toml,
+    should_spawn_inbox_reader, to_toml, unblocked_ready_tasks,
+};
 pub use task::{Access, Effort, Session, Task};
 
 /// Runs the examples in the README as doctests, so they can't go stale.

@@ -1,10 +1,15 @@
-use std::sync::mpsc;
+use std::{fs, path::Path, sync::mpsc, thread};
 
 use anyhow::Result;
-use wend_core::{frame::Frame, input::Input, output::Output};
+use wend_core::{
+    frame::Frame,
+    input::{DirEntry, Input},
+    output::Output,
+};
 
 use crate::{
     files::Files,
+    harness_worker::HarnessWorker,
     language::Languages,
     lsp::{Document, Lsp},
     preview::Previews,
@@ -32,6 +37,7 @@ pub(crate) struct Router {
     search: Search,
     previews: Previews,
     shell: Shell,
+    harness: HarnessWorker,
     lsp: Lsp,
     languages: Languages,
     watch: Watch,
@@ -39,10 +45,15 @@ pub(crate) struct Router {
 }
 
 impl Router {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "wires every background worker into the single router"
+    )]
     pub(crate) fn new(
         files: Files,
         search: Search,
         shell: Shell,
+        harness: HarnessWorker,
         lsp: Lsp,
         languages: Languages,
         watch: Watch,
@@ -53,6 +64,7 @@ impl Router {
             search,
             previews: Previews::new(input.clone()),
             shell,
+            harness,
             lsp,
             languages,
             watch,
@@ -66,6 +78,7 @@ impl Router {
         match output {
             Output::Frame(frame) => return Ok(Routed::Frame(frame)),
             Output::Quit => return Ok(Routed::Quit),
+            Output::Harness(command) => self.harness.send(command),
             // The thread of the editor waits for it, and sends none on
             Output::Wake(_) => {}
             Output::Document {
@@ -121,6 +134,7 @@ impl Router {
             Output::Read { path, line } => self.files.read(path, line)?,
             Output::Search { id, kind, query } => self.search.start(id, kind, &query),
             Output::Preview { id, path } => self.previews.read(id, path),
+            Output::ListDir { path } => spawn_list_dir(path, self.input.clone()),
             Output::Shell { id, command } => self.shell.start(id, &command),
             Output::ShellStop { id } => self.shell.stop(id),
             Output::Language { tag, path } => self.languages.ask(tag, &path, &self.input),
@@ -130,9 +144,50 @@ impl Router {
     }
 }
 
+fn spawn_list_dir(path: Box<Path>, tx: mpsc::Sender<Input>) {
+    thread::spawn(move || {
+        let entries = read_dir_entries(&path);
+        drop(tx.send(Input::DirEntries { path, entries }));
+    });
+}
+
+fn read_dir_entries(path: &Path) -> Box<[DirEntry]> {
+    let Ok(read_dir) = fs::read_dir(path) else {
+        return Box::default();
+    };
+    let mut entries: Vec<DirEntry> = read_dir
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            if name == ".git" {
+                return None;
+            }
+            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
+            Some(DirEntry {
+                name: name.into(),
+                is_dir,
+            })
+        })
+        .collect();
+    entries.sort_by(|left, right| {
+        right.is_dir.cmp(&left.is_dir).then_with(|| {
+            left.name
+                .bytes()
+                .map(|byte| byte.to_ascii_lowercase())
+                .cmp(right.name.bytes().map(|byte| byte.to_ascii_lowercase()))
+        })
+    });
+    entries.into_boxed_slice()
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{fs, iter, path::Path, time::Duration};
+    use std::{
+        env, fs, iter,
+        path::{Path, PathBuf},
+        process,
+        time::Duration,
+    };
 
     use wend_core::{
         FilePath, Rope, config::Config, frame::Area, input::action::SearchKind, output::SaveTarget,
@@ -154,6 +209,12 @@ mod tests {
             Files::new(input.clone(), |_| {}),
             Search::new(&config.search, input.clone()),
             Shell::new(input.clone()),
+            HarnessWorker::new(
+                config.harness.clone(),
+                config.runners.clone(),
+                PathBuf::from("."),
+                input.clone(),
+            ),
             Lsp::new(
                 Languages::new("", Config::default().grammars, None).unwrap(),
                 Trust::default(),
@@ -260,6 +321,12 @@ mod tests {
             Files::new(input.clone(), |_| {}),
             Search::new(&Config::default().search, input.clone()),
             Shell::new(input.clone()),
+            HarnessWorker::new(
+                Config::default().harness,
+                Config::default().runners,
+                PathBuf::from("."),
+                input.clone(),
+            ),
             Lsp::new(languages.clone(), Trust::default(), input.clone()),
             languages,
             Watch::new(input.clone()),
@@ -289,5 +356,32 @@ mod tests {
             )),
             "the server of the document was tried once its folder was trusted"
         );
+    }
+
+    #[test]
+    fn read_dir_entries_hides_git_and_sorts_dirs_before_files_case_insensitively() {
+        let dir = env::temp_dir().join(format!("wend-router-listdir-{}", process::id()));
+        drop(fs::remove_dir_all(&dir));
+        fs::create_dir_all(dir.join(".git")).unwrap();
+        fs::create_dir_all(dir.join("Beta")).unwrap();
+        fs::create_dir_all(dir.join("alpha")).unwrap();
+        fs::write(dir.join("Zed.rs"), "").unwrap();
+        fs::write(dir.join("a.rs"), "").unwrap();
+
+        let entries = read_dir_entries(&dir);
+        let names: Vec<(&str, bool)> = entries
+            .iter()
+            .map(|entry| (entry.name.as_ref(), entry.is_dir))
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("alpha", true),
+                ("Beta", true),
+                ("a.rs", false),
+                ("Zed.rs", false),
+            ]
+        );
+        drop(fs::remove_dir_all(&dir));
     }
 }

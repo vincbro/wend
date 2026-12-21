@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, path::Path, time::Duration, vec::Drain};
 
+use wend_harness::Event as HarnessEvent;
 use wend_term::units;
 use wend_ui::{Id, Size, Spec};
 
@@ -9,10 +10,14 @@ use crate::{
     config::Config,
     diagnostics::{self, Diagnostic, Unit},
     frame::{Area, Frame, Rect},
-    input::{Failure, Input, Message, Mode, PreviewFile, ShellEvent, action::Action},
+    harness::HarnessSurface,
+    input::{
+        Failure, HarnessInput, Input, Message, Mode, PreviewFile, ShellEvent, action::Action,
+        key::Key,
+    },
     layout::{Canvas, text},
     output::Output,
-    overlay::Overlays,
+    overlay::{Overlays, key_hints},
     places::Places,
     scratch::Scratch,
     server::{ServerKey, ServerState},
@@ -81,8 +86,15 @@ impl Parts {
     }
 }
 
-/// Holds the whole editor: the terminal's area, the scratch and the overlay over it, with the
-/// workspace of the documents that aren't shown.
+/// Which full-screen surface fills the area above the status bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Scratch,
+    Harness,
+}
+
+/// Holds the whole editor: the terminal's area, the scratch, the harness surface and the overlay
+/// over it, with the workspace of the documents that aren't shown.
 ///
 /// After every public call the scratch fills what the status bar leaves of the terminal, the
 /// scratch and the workspace keep their own invariants, and the editor is only out of date when
@@ -94,8 +106,10 @@ pub struct Editor {
     /// its memory is reused.
     layout: wend_ui::Layout,
     parts: Parts,
+    surface: Surface,
     workspace: Workspace,
     scratch: Scratch,
+    harness: HarnessSurface,
     /// What the language servers find wrong, in the files that are open and the ones that aren't.
     diagnostics: diagnostics::Store,
     /// What the frontend last said of each language server.
@@ -122,6 +136,10 @@ pub struct Editor {
     status_bar: StatusBar,
     /// The name of the file shown as the status bar says it, kept so that its memory is reused.
     shown_name: String,
+    /// Harness status note formatted into a reused buffer so `Editor::apply` allocates nothing.
+    harness_status: String,
+    /// Pending combo key hints filled into a reused buffer so `Editor::draw` allocates nothing.
+    pending_hints: Vec<(Key, &'static str)>,
     /// The windows floating over the editor, and what it told, which is over them.
     overlays: Overlays,
     /// What the editor follows, kept for the text boxes of the windows it opens.
@@ -152,6 +170,7 @@ impl Editor {
     /// Starts an editor that follows `config` and loads grammars with `loader`.
     fn with_loader(area: Area, config: &Config, loader: Loader) -> Result<Self> {
         let scratch = Scratch::new(Rect::new(0, 0, area), config)?;
+        let harness = HarnessSurface::new(Rect::new(0, 0, area), config)?;
         let mut editor = Self {
             area,
             layout: wend_ui::Layout::new(),
@@ -160,8 +179,10 @@ impl Editor {
                 scratch: Rect::new(0, 0, area),
                 status_bar: Rect::new(0, 0, area),
             },
+            surface: Surface::Scratch,
             workspace: Workspace::new(loader),
             scratch,
+            harness,
             diagnostics: diagnostics::Store::default(),
             marked: None,
             servers: BTreeMap::new(),
@@ -175,6 +196,8 @@ impl Editor {
             annotations: AnnotationList::default(),
             status_bar: StatusBar::new(),
             shown_name: String::new(),
+            harness_status: String::new(),
+            pending_hints: Vec::new(),
             overlays: Overlays::new(config)?,
             config: config.clone(),
             theme: Theme::default(),
@@ -236,6 +259,7 @@ impl Editor {
             self.completion.next_wake(),
             self.reads.next_wake(),
             self.saves.next_wake(),
+            self.harness.next_wake(),
         ]
         .into_iter()
         .flatten()
@@ -255,6 +279,7 @@ impl Editor {
         self.tick_completion(now);
         self.reads.tick(now);
         self.saves.tick(now);
+        self.harness.tick(now);
         self.asked = self.asked.filter(|&asked| asked > now);
     }
 
@@ -315,6 +340,10 @@ impl Editor {
         let is_stale = self.is_stale
             || self.status_bar.is_dirty()
             || self.scratch.is_dirty()
+            || match self.surface {
+                Surface::Harness => self.harness.is_dirty(),
+                Surface::Scratch => self.harness.is_background_dirty(),
+            }
             || self.reads.is_dirty()
             || self.overlays.is_dirty();
         if !is_stale {
@@ -379,6 +408,28 @@ impl Editor {
                     (errors + counts.errors, warnings + counts.warnings)
                 })
         });
+        if self.surface == Surface::Harness {
+            let active_box = self.harness.active_text_box();
+            let active_line = active_box.head_line() + 1;
+            let active_column = active_box.head_column() + 1;
+            let active_lines = active_box.buffer().rope().line_len().max(1);
+            self.status_bar.update(&Facts {
+                mode: self.harness.mode(),
+                name: "[harness]",
+                is_unsaved: false,
+                saving: self.saves.frame(),
+                language: None,
+                line: active_line,
+                column: active_column,
+                lines: active_lines,
+                server: None,
+                errors: 0,
+                warnings: 0,
+                harness: None,
+            });
+            return;
+        }
+        let has_harness_note = self.harness.write_status_note(&mut self.harness_status);
         self.status_bar.update(&Facts {
             mode: self.scratch.mode(),
             name: &self.shown_name,
@@ -391,6 +442,7 @@ impl Editor {
             server,
             errors,
             warnings,
+            harness: has_harness_note.then_some(self.harness_status.as_str()),
         });
     }
 
@@ -423,11 +475,13 @@ impl Editor {
                 line,
             } => {
                 self.reads.answered();
+                self.surface = Surface::Scratch;
                 self.take_file(path, name, &bytes, line)?;
             }
             Input::Changed { path, bytes } => self.take_changed(&path, &bytes)?,
             Input::Missing { path, name, line } => {
                 self.reads.answered();
+                self.surface = Surface::Scratch;
                 self.take_missing(path, name, line);
             }
             Input::Saved {
@@ -435,16 +489,7 @@ impl Editor {
                 name,
                 from,
                 rope,
-            } => {
-                self.saves.answered();
-                let message = format!("saved {}", self.places.shown(&name));
-                self.overlays
-                    .notifications_mut()
-                    .push(MessageKind::Info, &message);
-                let file = Named { path, name };
-                self.workspace
-                    .saved(&mut self.scratch, file, from.as_ref(), rope);
-            }
+            } => self.take_saved(path, name, from.as_ref(), rope),
             Input::Renamed { from, to } => self.take_renamed(&from, to)?,
             Input::Drawn(frame) => self.frame_pool.place(frame),
             Input::Language {
@@ -481,6 +526,11 @@ impl Editor {
             Input::Tick(now) => self.tick(now),
             Input::SearchResults { id, text } => self.search_results(id, &text),
             Input::Preview { id, file } => self.take_preview(id, file)?,
+            Input::DirEntries { path, entries } => {
+                self.overlays
+                    .take_dir_entries(&path, entries, &mut self.outputs);
+                self.is_stale = true;
+            }
             Input::Shell { id, event } => match event {
                 ShellEvent::Output(text) => {
                     self.outputs.extend(self.overlays.shell_print(id, &text));
@@ -510,8 +560,137 @@ impl Editor {
                 self.is_server_list_stale = true;
                 self.refresh_diagnostics();
             }
+            Input::Harness(input) => self.apply_harness(*input),
         }
         Ok(())
+    }
+
+    fn take_saved(
+        &mut self,
+        path: FilePath,
+        name: Box<Path>,
+        from: Option<&FilePath>,
+        rope: crop::Rope,
+    ) {
+        self.saves.answered();
+        let message = format!("saved {}", self.places.shown(&name));
+        self.overlays
+            .notifications_mut()
+            .push(MessageKind::Info, &message);
+        let file = Named { path, name };
+        self.workspace.saved(&mut self.scratch, file, from, rope);
+    }
+
+    fn apply_harness(&mut self, input: HarnessInput) {
+        match input {
+            HarnessInput::Event {
+                run,
+                event: HarnessEvent::NeedsInput(request),
+                ..
+            } => {
+                self.overlays.open_permission(run, request);
+                self.is_stale = true;
+            }
+            HarnessInput::TaskPreview { task_id, markdown } => {
+                let _ = self.overlays.show_task_preview(&task_id, &markdown);
+                self.is_stale = true;
+            }
+            HarnessInput::Models { runner, groups } => {
+                self.overlays.refresh_runners_models(&runner, &groups);
+                self.harness
+                    .apply_input(HarnessInput::Models { runner, groups });
+                self.is_stale = true;
+            }
+            other => {
+                let is_state = matches!(other, HarnessInput::State(_));
+                let notify = self.harness_notification(&other);
+                self.harness.apply_input(other);
+                if is_state {
+                    self.sync_harness_state();
+                }
+                if let Some((kind, text)) = notify {
+                    self.overlays.notifications_mut().push(kind, &text);
+                }
+                self.is_stale = true;
+            }
+        }
+    }
+
+    fn sync_harness_state(&mut self) {
+        let stats = self.harness.progress_stats();
+        self.overlays
+            .refresh_tasks(self.harness.tasks(), stats, &mut self.outputs);
+        self.overlays.refresh_inbox(self.harness.inbox());
+        if let Some(item_id) = self.harness.take_pending_question()
+            && self.surface == Surface::Harness
+            && !self.overlays.is_open()
+        {
+            self.overlays
+                .open_inbox_question(self.harness.inbox(), &item_id);
+        }
+    }
+
+    fn harness_notification(&self, input: &HarnessInput) -> Option<(MessageKind, String)> {
+        if self.surface != Surface::Scratch {
+            return None;
+        }
+        match input {
+            HarnessInput::Event {
+                is_orchestra: true,
+                event: HarnessEvent::Finished { .. },
+                ..
+            } => Some((MessageKind::Info, "Orchestra finished".to_owned())),
+            HarnessInput::Event {
+                is_orchestra: false,
+                event: HarnessEvent::Finished { .. },
+                ..
+            } => Some((MessageKind::Info, "Task run finished".to_owned())),
+            HarnessInput::Event {
+                event: HarnessEvent::Failed(why),
+                ..
+            } => Some((MessageKind::Error, format!("Agent failed: {why}"))),
+            HarnessInput::Error(why) => Some((MessageKind::Error, format!("Harness error: {why}"))),
+            HarnessInput::State(_)
+            | HarnessInput::Activity { .. }
+            | HarnessInput::TaskPreview { .. }
+            | HarnessInput::Models { .. }
+            | HarnessInput::Event {
+                event:
+                    HarnessEvent::Started { .. }
+                    | HarnessEvent::Text(_)
+                    | HarnessEvent::Thinking(_)
+                    | HarnessEvent::Tool { .. }
+                    | HarnessEvent::ToolResult { .. }
+                    | HarnessEvent::Subagent { .. }
+                    | HarnessEvent::NeedsInput(_)
+                    | HarnessEvent::Usage(_),
+                ..
+            } => None,
+        }
+    }
+
+    /// Applies the choice picked in `FlowOverlay`, if any.
+    pub(super) fn apply_picked_flow(&mut self) {
+        let Some(choice) = self.overlays.take_flow_choice() else {
+            return;
+        };
+        self.surface = Surface::Harness;
+        self.harness.apply_flow_choice(choice, &mut self.outputs);
+        self.is_stale = true;
+    }
+
+    /// Sends a quick note submitted from `QuickNoteOverlay` to the Orchestra without leaving the
+    /// current surface.
+    pub(super) fn apply_picked_quick_note(&mut self) {
+        let Some(prompt) = self.overlays.take_quick_note() else {
+            return;
+        };
+        self.harness.ensure_initialized(&mut self.outputs);
+        self.harness.send_quick_note(prompt, &mut self.outputs);
+        self.overlays
+            .notifications_mut()
+            .push(MessageKind::Info, "Sent note to Orchestra");
+        self.is_stale = true;
     }
 
     /// Follows an external rename from `from` to `to`, clearing stale diagnostics for the old path.
@@ -724,6 +903,7 @@ impl Editor {
         // Validate every key target upfront so a failure leaves the editor completely untouched
         config.keys.check_all_trees()?;
         self.scratch.set_config(config)?;
+        self.harness.set_config(config)?;
         self.workspace.apply_settings(&mut self.scratch);
         self.overlays.set_config(config)?;
         self.docs.set_config(config);
@@ -808,11 +988,36 @@ impl Editor {
             // The text is as the cover leaves it, until the file is shown
             text::cover(&mut canvas, self.parts.scratch, usize::from(frame));
             self.scratch.mark_drawn();
+            self.harness.mark_drawn();
+        } else if self.surface == Surface::Harness {
+            self.harness.render(&mut canvas);
+            self.scratch.mark_drawn();
         } else {
             self.scratch.render(&mut canvas);
+            self.harness.render_scratch_sidebars(
+                self.parts.scratch,
+                self.scratch.left_margin(),
+                self.scratch.right_margin(),
+                &mut canvas,
+            );
         }
         self.reads.mark_drawn();
         self.saves.mark_drawn();
+        if !self.overlays.is_open() {
+            let active_box = match self.surface {
+                Surface::Scratch => self.scratch.text_box(),
+                Surface::Harness => self.harness.active_text_box(),
+            };
+            if let Some(prefix) = active_box.pending_hints(&mut self.pending_hints) {
+                key_hints::render(
+                    prefix,
+                    &self.pending_hints,
+                    self.config.keys.leader.0,
+                    self.parts.scratch,
+                    &mut canvas,
+                );
+            }
+        }
         self.overlays
             .render(bounds, self.parts.scratch, &mut self.scratch, &mut canvas);
         frame.finish_cursor();
@@ -839,6 +1044,7 @@ impl Editor {
     fn fit_parts(&mut self) {
         self.parts = Parts::of(&mut self.layout, self.area);
         self.scratch.resize(self.parts.scratch);
+        self.harness.resize(self.parts.scratch);
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
@@ -865,6 +1071,7 @@ impl Editor {
         }
 
         self.scratch.check_invariants();
+        self.harness.check_invariants();
         self.docs.check_invariants();
         self.completion.check_invariants();
         self.reads.check_invariants();

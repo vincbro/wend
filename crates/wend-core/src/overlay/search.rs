@@ -364,6 +364,12 @@ fn pick_action() -> Action {
 }
 
 impl Overlay for SearchOverlay {
+    fn title(&self) -> &'static str {
+        match self.kind {
+            SearchKind::Files => "Search Files",
+            SearchKind::Text => "Search Text",
+        }
+    }
     /// Feeds `key` to the box that has the focus and runs what it asked for: picking is dealt
     /// with here, and the editor's requests are left in `requests`, which this clears first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
@@ -494,6 +500,7 @@ impl SearchOverlay {
             return;
         };
         draw_outline(beside, Content::Border, canvas);
+        super::draw_window_chrome(beside, "Preview", None, canvas);
         // The box is there with no file in it, so the search doesn't move when one comes
         self.preview.render(beside.inset(1), canvas);
     }
@@ -502,6 +509,7 @@ impl SearchOverlay {
     /// results in what is left.
     fn render_search(&mut self, parts: &Parts, canvas: &mut Canvas<'_>) {
         draw_outline(parts.window, Content::Border, canvas);
+        super::draw_window_chrome(parts.window, self.title(), None, canvas);
         if let Some(line) = parts.divider {
             divider::draw(line, canvas);
         }

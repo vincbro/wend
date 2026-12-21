@@ -25,13 +25,26 @@ proptest! {
                 any::<bool>(),
                 prop::option::of(text_box_fuzz::text()),
                 (1..200usize, 1..200usize, 1..200usize),
-                (prop::option::of((text_box_fuzz::text(), any::<bool>())), 0..3usize, 0..3usize),
+                (
+                    prop::option::of((text_box_fuzz::text(), any::<bool>())),
+                    0..3usize,
+                    0..3usize,
+                    prop::option::of(text_box_fuzz::text()),
+                ),
             ),
             0..12,
         ),
     ) {
         let mut status_bar = StatusBar::new();
-        for ((area, millis), name, is_unsaved, language, (line, column, lines), (server, errors, warnings)) in calls {
+        for (
+            (area, millis),
+            name,
+            is_unsaved,
+            language,
+            (line, column, lines),
+            (server, errors, warnings, harness),
+        ) in calls
+        {
             let server = server.map(|(task, is_busy)| {
                 let state = if is_busy {
                     ServerState::Busy {
@@ -55,6 +68,7 @@ proptest! {
                 server: server.as_ref().map(|(name, state)| (*name, state)),
                 errors,
                 warnings,
+                harness: harness.as_deref(),
             });
             status_bar.check_invariants();
             status_bar.tick(Duration::from_millis(millis));

@@ -15,6 +15,18 @@ pub struct Search {
     pub text: Box<str>,
 }
 
+/// Agent harness settings carried by the config for the frontend.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Harness {
+    /// Where wend creates and reuses pooled worktrees. `None` means a `.wend-worktrees` sibling
+    /// next to the repository.
+    #[serde(default, deserialize_with = "super::runners::deserialize_non_empty")]
+    pub worktree_dir: Option<Box<str>>,
+    /// Default ACP runner (`agy` or `opencode`).
+    pub runner: Box<str>,
+}
+
 /// What the editor keeps of what it told, and how long each message stays on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
