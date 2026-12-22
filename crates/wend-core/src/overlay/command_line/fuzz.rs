@@ -10,7 +10,7 @@ use crate::{
     input::key::{Key, KeyCode},
     layout::Canvas,
     overlay::Overlay,
-    text_box::fuzz as text_box_fuzz,
+    text::fuzz as text_fuzz,
     theme::Theme,
 };
 
@@ -26,7 +26,7 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         2 => Just(Call::Open),
         8 => key.prop_map(Call::Key),
-        2 => text_box_fuzz::area().prop_map(Call::Render),
+        2 => text_fuzz::area().prop_map(Call::Render),
     ]
 }
 

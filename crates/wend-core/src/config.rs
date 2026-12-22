@@ -128,6 +128,25 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_of_the_text_after_a_line_are_gone() {
+        for setting in [
+            "inline = \"hint\"",
+            "marker = \"x\"",
+            "show_count = true",
+            "gap = 4",
+        ] {
+            let error = Config::parse(&format!("[diagnostics]\n{setting}\n")).unwrap_err();
+            let Error::Invalid(error) = error else {
+                panic!("{setting}: {error}");
+            };
+            assert!(
+                error.to_string().contains("unknown field"),
+                "a config of the old kind says what is unknown: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn the_default_file_is_a_config() {
         let config = Config::default();
 

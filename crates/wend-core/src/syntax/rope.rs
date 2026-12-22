@@ -1,7 +1,9 @@
 use std::ops::Range;
 
 use crop::{Rope, RopeSlice};
-use tree_sitter::{InputEdit, Point};
+use tree_sitter::InputEdit;
+
+use crate::buffer::{Located, Point};
 
 /// Returns the slice of `rope` for `range`, clamped to the rope and aligned down to UTF-8 char
 /// boundaries so a malformed or stale tree-sitter node range can never panic.
@@ -38,41 +40,35 @@ pub(super) fn text_from(rope: &Rope, byte: usize) -> &[u8] {
     &chunk.as_bytes()[byte - start..]
 }
 
-/// Describes replacing `range` of `rope` with `text` the way tree-sitter needs it, in rows
-/// and columns as well as bytes. Takes the rope from before the replace.
-pub(super) fn input_edit(rope: &Rope, range: &Range<usize>, text: &str) -> InputEdit {
-    let start_position = point(rope, range.start);
+/// Describes an edit of a buffer the way tree-sitter needs it, from where the buffer says it was.
+pub(super) fn input_edit_of(located: &Located) -> InputEdit {
+    let removed = located.change().removed();
     InputEdit {
-        start_byte: range.start,
-        old_end_byte: range.end,
-        new_end_byte: range.start + text.len(),
-        start_position,
-        old_end_position: point(rope, range.end),
-        new_end_position: end_point(start_position, text),
+        start_byte: removed.start,
+        old_end_byte: removed.end,
+        new_end_byte: removed.start + located.change().inserted_len(),
+        start_position: tree_sitter_point(located.start()),
+        old_end_position: tree_sitter_point(located.old_end()),
+        new_end_position: tree_sitter_point(located.new_end()),
     }
 }
 
-/// The row and column of `byte` the way tree-sitter counts them: rows end at `\n`, and the
-/// column is in bytes from the start of the row.
-fn point(rope: &Rope, byte: usize) -> Point {
-    let row = rope.line_of_byte(byte);
-    Point::new(row, byte - rope.byte_of_line(row))
-}
-
-/// Where `text` ends once it's inserted at `start`.
-fn end_point(start: Point, text: &str) -> Point {
-    match text.rfind('\n') {
-        None => Point::new(start.row, start.column + text.len()),
-        Some(last_break) => Point::new(
-            start.row + text.matches('\n').count(),
-            text.len() - last_break - 1,
-        ),
-    }
+/// `point` as tree-sitter has it.
+fn tree_sitter_point(point: Point) -> tree_sitter::Point {
+    tree_sitter::Point::new(point.row, point.column)
 }
 
 #[cfg(test)]
 mod tests {
+    use tree_sitter::Point as TreePoint;
+
     use super::*;
+
+    /// Describes replacing `range` of `rope` with `text` the way tree-sitter needs it. Takes the
+    /// rope from before the replace.
+    fn input_edit(rope: &Rope, range: &Range<usize>, text: &str) -> InputEdit {
+        input_edit_of(&Located::new(rope, range, text))
+    }
 
     /// Reads the rope from `byte` the way tree-sitter does, one piece after another.
     fn read_from(rope: &Rope, byte: usize) -> Vec<u8> {
@@ -128,9 +124,9 @@ mod tests {
             (edit.start_byte, edit.old_end_byte, edit.new_end_byte),
             (2, 2, 4)
         );
-        assert_eq!(edit.start_position, Point::new(0, 2));
-        assert_eq!(edit.old_end_position, Point::new(0, 2));
-        assert_eq!(edit.new_end_position, Point::new(0, 4));
+        assert_eq!(edit.start_position, TreePoint::new(0, 2));
+        assert_eq!(edit.old_end_position, TreePoint::new(0, 2));
+        assert_eq!(edit.new_end_position, TreePoint::new(0, 4));
     }
 
     #[test]
@@ -138,7 +134,7 @@ mod tests {
         // "ab|cd" insert "X\nYZ\nW" at 2: the end moves two rows down, one byte in
         let rope = Rope::from("abcd");
         let edit = input_edit(&rope, &(2..2), "X\nYZ\nW");
-        assert_eq!(edit.new_end_position, Point::new(2, 1));
+        assert_eq!(edit.new_end_position, TreePoint::new(2, 1));
     }
 
     #[test]
@@ -146,13 +142,13 @@ mod tests {
         // "a[b\ncd\ne]f" delete b..e, the old end is on the third row
         let rope = Rope::from("ab\ncd\nef");
         let edit = input_edit(&rope, &(1..7), "");
-        assert_eq!(edit.start_position, Point::new(0, 1));
+        assert_eq!(edit.start_position, TreePoint::new(0, 1));
         assert_eq!(
             edit.old_end_position,
-            Point::new(2, 1),
+            TreePoint::new(2, 1),
             "measured in the old text"
         );
-        assert_eq!(edit.new_end_position, Point::new(0, 1));
+        assert_eq!(edit.new_end_position, TreePoint::new(0, 1));
     }
 
     #[test]
@@ -161,10 +157,10 @@ mod tests {
         let edit = input_edit(&rope, &(3..3), "c");
         assert_eq!(
             edit.start_position,
-            Point::new(1, 0),
+            TreePoint::new(1, 0),
             "after the last break is the start of an empty row"
         );
-        assert_eq!(edit.new_end_position, Point::new(1, 1));
+        assert_eq!(edit.new_end_position, TreePoint::new(1, 1));
     }
 
     #[test]
@@ -172,8 +168,8 @@ mod tests {
         // é is two bytes
         let rope = Rope::from("éa");
         assert_eq!(
-            point(&rope, 2),
-            Point::new(0, 2),
+            Point::of(&rope, 2),
+            Point { row: 0, column: 2 },
             "tree-sitter columns are bytes, not chars"
         );
     }

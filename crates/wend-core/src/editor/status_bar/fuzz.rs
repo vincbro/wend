@@ -11,7 +11,7 @@ use crate::{
     input::Mode,
     layout::Canvas,
     server::ServerState,
-    text_box::fuzz as text_box_fuzz,
+    text::fuzz as text_fuzz,
     theme::Theme,
 };
 
@@ -20,16 +20,16 @@ proptest! {
     fn no_sequence_of_facts_breaks_the_invariants(
         calls in collection::vec(
             (
-                (text_box_fuzz::area(), 0..2000u64),
-                text_box_fuzz::text(),
+                (text_fuzz::area(), 0..2000u64),
+                text_fuzz::text(),
                 any::<bool>(),
-                prop::option::of(text_box_fuzz::text()),
+                prop::option::of(text_fuzz::text()),
                 (1..200usize, 1..200usize, 1..200usize),
                 (
-                    prop::option::of((text_box_fuzz::text(), any::<bool>())),
+                    prop::option::of((text_fuzz::text(), any::<bool>())),
                     0..3usize,
                     0..3usize,
-                    prop::option::of(text_box_fuzz::text()),
+                    prop::option::of(text_fuzz::text()),
                 ),
             ),
             0..12,

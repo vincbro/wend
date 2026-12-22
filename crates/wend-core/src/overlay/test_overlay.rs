@@ -8,7 +8,7 @@ use super::{
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         action::{Action, OverlayAction, OverlayKind},
         key::Key,
@@ -16,6 +16,7 @@ use crate::{
     layout::{self, Canvas, Element},
     output::Output,
     text_box::TextBox,
+    theme::Tag,
 };
 
 /// How much of the window, in percent, the left pane takes.
@@ -128,7 +129,7 @@ impl Element for TestOverlay {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         let (left, right) = rect.split_left(rect.area.cols * LEFT_SHARE / 100);
         for (pane, text_box) in [(left, &mut self.left), (right, &mut self.right)] {
-            layout::draw_outline(pane, Content::Border, canvas);
+            layout::draw_outline(pane, Tag::Border, canvas);
             canvas.child(text_box, pane.inset(1));
         }
     }

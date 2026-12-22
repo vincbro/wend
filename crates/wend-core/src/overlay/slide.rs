@@ -141,13 +141,6 @@ impl Slides {
         self.check_invariants();
     }
 
-    /// Lets every window that is on its way be where it is going, for a test that reads the
-    /// screen without waiting for time.
-    #[cfg(test)]
-    pub(super) fn finish(&mut self) {
-        self.tick(self.now.saturating_add(Duration::from_secs(3600)));
-    }
-
     /// When it next looks different, none while nothing unfolds.
     pub(super) fn next_wake(&self) -> Option<Duration> {
         self.animator.next_wake()

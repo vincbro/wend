@@ -8,12 +8,10 @@ use serde::Deserialize;
 use toml_edit::de;
 use wend_term::style::Style;
 
-use crate::{
-    diagnostics::Severity,
-    frame::{Content, Look, Selected},
-    input::Mode,
-    syntax::Highlight,
-};
+use crate::frame::Look;
+
+mod tag;
+pub use tag::{Tag, Tier};
 
 /// Who draws the cursor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -57,12 +55,8 @@ pub struct Theme {
     pub diagnostic_warning: Style,
     pub diagnostic_information: Style,
     pub diagnostic_hint: Style,
-    /// The message after the end of a line with an error, and likewise for the other
-    /// severities.
-    pub inline_error: Style,
-    pub inline_warning: Style,
-    pub inline_information: Style,
-    pub inline_hint: Style,
+    /// The ghost text of a completion, what taking it would put at the cursor.
+    pub suggestion: Style,
     /// The text and the border of the box under the cursor for an error, and likewise for the
     /// other severities.
     pub hover_error: Style,
@@ -123,16 +117,6 @@ impl FromStr for Theme {
     }
 }
 
-/// The style of a layer in `mode`: `base` as it is in normal mode, with the style of the mode
-/// laid over it in the others.
-fn in_mode(base: Style, mode: Mode, select: Style, insert: Style) -> Style {
-    match mode {
-        Mode::Normal => base,
-        Mode::Select => base.over(select),
-        Mode::Insert => base.over(insert),
-    }
-}
-
 impl Theme {
     /// A theme that changes nothing.
     pub const PLAIN: Self = Self {
@@ -154,10 +138,7 @@ impl Theme {
         diagnostic_warning: Style::NONE,
         diagnostic_information: Style::NONE,
         diagnostic_hint: Style::NONE,
-        inline_error: Style::NONE,
-        inline_warning: Style::NONE,
-        inline_information: Style::NONE,
-        inline_hint: Style::NONE,
+        suggestion: Style::NONE,
         diff_removed: Style::NONE,
         diff_added: Style::NONE,
         diff_hunk: Style::NONE,
@@ -198,91 +179,83 @@ impl Theme {
     /// then the cursor.
     #[must_use]
     pub fn resolve(&self, look: Look) -> Style {
-        let mut style = self.plain.over(self.content(look.content));
-        if let Some(severity) = look.diagnostic {
-            style = style.over(self.diagnostic(severity));
+        let mut style = self.plain.over(self.style(look.content));
+        if let Some(tag) = look.diagnostic {
+            style = style.over(self.style(tag));
         }
-        if look.line {
-            style = style.over(self.current_line);
+        if let Some(tag) = look.line {
+            style = style.over(self.style(tag));
         }
-        match look.selected {
-            Some(Selected::In(mode)) => {
-                let [select, insert] = [self.selection_select, self.selection_insert];
-                style = style.over(in_mode(self.selection, mode, select, insert));
-            }
-            Some(Selected::Match) => style = style.over(self.search_match),
-            None => {}
+        if let Some(tag) = look.selected {
+            style = style.over(self.style(tag));
         }
-        if let Some(mode) = look.cursor
+        if let Some(tag) = look.cursor
             && self.cursor_drawn_by == CursorDrawnBy::Wend
         {
-            let [select, insert] = [self.cursor_select, self.cursor_insert];
-            style = style.over(in_mode(self.cursor, mode, select, insert));
+            style = style.over(self.style(tag));
         }
         style
     }
 
-    fn diagnostic(&self, severity: Severity) -> Style {
-        match severity {
-            Severity::Error => self.diagnostic_error,
-            Severity::Warning => self.diagnostic_warning,
-            Severity::Information => self.diagnostic_information,
-            Severity::Hint => self.diagnostic_hint,
-        }
-    }
-
-    fn content(&self, content: Content) -> Style {
-        match content {
-            Content::Plain => Style::NONE,
-            Content::Text(highlight) => self.highlight(highlight),
-            Content::LineNumber => self.line_number,
-            Content::CurrentLineNumber => self.current_line_number,
-            Content::Marker => self.marker,
-            Content::Border => self.border,
-            Content::InlineError => self.inline_error,
-            Content::InlineWarning => self.inline_warning,
-            Content::InlineInformation => self.inline_information,
-            Content::InlineHint => self.inline_hint,
-            Content::HoverError => self.hover_error,
-            Content::HoverWarning => self.hover_warning,
-            Content::HoverInformation => self.hover_information,
-            Content::HoverHint => self.hover_hint,
-            Content::Status => self.status,
-            Content::StatusError => self.status.over(self.error),
-            Content::StatusWarning => self.status.over(self.warning),
-            Content::StatusNormal => self.status.over(self.status_normal),
-            Content::StatusSelect => self.status.over(self.status_select),
-            Content::StatusInsert => self.status.over(self.status_insert),
-            Content::DiffRemoved => self.diff_removed,
-            Content::DiffAdded => self.diff_added,
-            Content::DiffHunk => self.diff_hunk,
-            Content::Error => self.error,
-            Content::Info => self.info,
-            Content::Warning => self.warning,
-        }
-    }
-
-    fn highlight(&self, highlight: Highlight) -> Style {
-        match highlight {
-            Highlight::Attribute => self.attribute,
-            Highlight::Comment => self.comment,
-            Highlight::Constant => self.constant,
-            Highlight::Constructor => self.constructor,
-            Highlight::Emphasis => self.emphasis,
-            Highlight::Escape => self.escape,
-            Highlight::Function => self.function,
-            Highlight::Heading => self.heading,
-            Highlight::Keyword => self.keyword,
-            Highlight::Label => self.label,
-            Highlight::Link => self.link,
-            Highlight::Operator => self.operator,
-            Highlight::Property => self.property,
-            Highlight::Punctuation => self.punctuation,
-            Highlight::Raw => self.raw,
-            Highlight::String => self.string,
-            Highlight::Strong => self.strong,
-            Highlight::Type => self.type_name,
-            Highlight::Variable => self.variable,
+    /// How `tag` is drawn on its own: its rule, and for the tags that are a rule laid over
+    /// another, the two together. These are the status bar's blocks and counts over `status`,
+    /// and the selection and the cursor in select and insert mode over their normal mode.
+    #[must_use]
+    pub fn style(&self, tag: Tag) -> Style {
+        match tag {
+            Tag::Plain => self.plain,
+            Tag::LineNumber => self.line_number,
+            Tag::CurrentLineNumber => self.current_line_number,
+            Tag::Marker => self.marker,
+            Tag::Border => self.border,
+            Tag::Status => self.status,
+            Tag::StatusNormal => self.status.over(self.status_normal),
+            Tag::StatusSelect => self.status.over(self.status_select),
+            Tag::StatusInsert => self.status.over(self.status_insert),
+            Tag::StatusError => self.status.over(self.error),
+            Tag::StatusWarning => self.status.over(self.warning),
+            Tag::DiffRemoved => self.diff_removed,
+            Tag::DiffAdded => self.diff_added,
+            Tag::DiffHunk => self.diff_hunk,
+            Tag::Error => self.error,
+            Tag::Info => self.info,
+            Tag::Warning => self.warning,
+            Tag::HoverError => self.hover_error,
+            Tag::HoverWarning => self.hover_warning,
+            Tag::HoverInformation => self.hover_information,
+            Tag::HoverHint => self.hover_hint,
+            Tag::Suggestion => self.suggestion,
+            Tag::Attribute => self.attribute,
+            Tag::Comment => self.comment,
+            Tag::Constant => self.constant,
+            Tag::Constructor => self.constructor,
+            Tag::Emphasis => self.emphasis,
+            Tag::Escape => self.escape,
+            Tag::Function => self.function,
+            Tag::Heading => self.heading,
+            Tag::Keyword => self.keyword,
+            Tag::Label => self.label,
+            Tag::Link => self.link,
+            Tag::Operator => self.operator,
+            Tag::Property => self.property,
+            Tag::Punctuation => self.punctuation,
+            Tag::Raw => self.raw,
+            Tag::String => self.string,
+            Tag::Strong => self.strong,
+            Tag::TypeName => self.type_name,
+            Tag::Variable => self.variable,
+            Tag::DiagnosticError => self.diagnostic_error,
+            Tag::DiagnosticWarning => self.diagnostic_warning,
+            Tag::DiagnosticInformation => self.diagnostic_information,
+            Tag::DiagnosticHint => self.diagnostic_hint,
+            Tag::CurrentLine => self.current_line,
+            Tag::Selection => self.selection,
+            Tag::SelectionSelect => self.selection.over(self.selection_select),
+            Tag::SelectionInsert => self.selection.over(self.selection_insert),
+            Tag::SearchMatch => self.search_match,
+            Tag::Cursor => self.cursor,
+            Tag::CursorSelect => self.cursor.over(self.cursor_select),
+            Tag::CursorInsert => self.cursor.over(self.cursor_insert),
         }
     }
 }
@@ -292,6 +265,7 @@ mod tests {
     use wend_term::style::{Color, Modifiers};
 
     use super::*;
+    use crate::{diagnostics::Severity, input::Mode};
 
     const RED: Color = Color::rgb(255, 0, 0);
     const BLUE: Color = Color::rgb(0, 0, 255);
@@ -338,7 +312,7 @@ mod tests {
 
     fn keyword() -> Look {
         Look {
-            content: Content::Text(Highlight::Keyword),
+            content: Tag::Keyword,
             ..Look::default()
         }
     }
@@ -373,7 +347,7 @@ mod tests {
             ..theme()
         };
         let on_line = Look {
-            line: true,
+            line: Some(Tag::CurrentLine),
             ..keyword()
         };
 
@@ -386,7 +360,7 @@ mod tests {
         );
 
         let selected = theme.resolve(Look {
-            selected: Some(Selected::In(Mode::Normal)),
+            selected: Some(Mode::Normal.selection_tag()),
             ..on_line
         });
         assert_eq!(
@@ -399,7 +373,7 @@ mod tests {
     #[test]
     fn a_selected_keyword_keeps_its_color_and_gets_the_selection_background() {
         let style = theme().resolve(Look {
-            selected: Some(Selected::In(Mode::Normal)),
+            selected: Some(Mode::Normal.selection_tag()),
             ..keyword()
         });
 
@@ -411,8 +385,8 @@ mod tests {
     #[test]
     fn the_cursor_layers_over_the_selection() {
         let style = theme().resolve(Look {
-            selected: Some(Selected::In(Mode::Normal)),
-            cursor: Some(Mode::Normal),
+            selected: Some(Mode::Normal.selection_tag()),
+            cursor: Some(Mode::Normal.cursor_tag()),
             ..keyword()
         });
 
@@ -437,18 +411,18 @@ mod tests {
             selection_insert: Style::NONE,
             ..theme()
         };
-        let cursor = |mode| {
+        let cursor = |mode: Mode| {
             theme
                 .resolve(Look {
-                    cursor: Some(mode),
+                    cursor: Some(mode.cursor_tag()),
                     ..Look::default()
                 })
                 .background
         };
-        let selection = |mode| {
+        let selection = |mode: Mode| {
             theme
                 .resolve(Look {
-                    selected: Some(Selected::In(mode)),
+                    selected: Some(mode.selection_tag()),
                     ..Look::default()
                 })
                 .background
@@ -486,7 +460,7 @@ mod tests {
         };
 
         let style = theme.resolve(Look {
-            cursor: Some(Mode::Normal),
+            cursor: Some(Mode::Normal.cursor_tag()),
             ..keyword()
         });
 
@@ -501,5 +475,343 @@ mod tests {
                 .is_err(),
             "the other styles are missing"
         );
+    }
+
+    /// How `Theme::resolve` was written when the layers of a look were not tags, copied as it
+    /// was, with the types of the look it read.
+    mod before {
+        use super::*;
+
+        #[derive(Clone, Copy)]
+        pub(super) struct OldLook {
+            pub(super) content: Tag,
+            pub(super) diagnostic: Option<Severity>,
+            pub(super) line: bool,
+            pub(super) selected: Option<Selected>,
+            pub(super) cursor: Option<Mode>,
+        }
+
+        #[derive(Clone, Copy)]
+        pub(super) enum Selected {
+            Match,
+            In(Mode),
+        }
+
+        fn in_mode(base: Style, mode: Mode, select: Style, insert: Style) -> Style {
+            match mode {
+                Mode::Normal => base,
+                Mode::Select => base.over(select),
+                Mode::Insert => base.over(insert),
+            }
+        }
+
+        pub(super) fn resolve(theme: &Theme, look: OldLook) -> Style {
+            let mut style = theme.plain.over(content(theme, look.content));
+            if let Some(severity) = look.diagnostic {
+                style = style.over(diagnostic(theme, severity));
+            }
+            if look.line {
+                style = style.over(theme.current_line);
+            }
+            match look.selected {
+                Some(Selected::In(mode)) => {
+                    let [select, insert] = [theme.selection_select, theme.selection_insert];
+                    style = style.over(in_mode(theme.selection, mode, select, insert));
+                }
+                Some(Selected::Match) => style = style.over(theme.search_match),
+                None => {}
+            }
+            if let Some(mode) = look.cursor
+                && theme.cursor_drawn_by == CursorDrawnBy::Wend
+            {
+                let [select, insert] = [theme.cursor_select, theme.cursor_insert];
+                style = style.over(in_mode(theme.cursor, mode, select, insert));
+            }
+            style
+        }
+
+        fn diagnostic(theme: &Theme, severity: Severity) -> Style {
+            match severity {
+                Severity::Error => theme.diagnostic_error,
+                Severity::Warning => theme.diagnostic_warning,
+                Severity::Information => theme.diagnostic_information,
+                Severity::Hint => theme.diagnostic_hint,
+            }
+        }
+
+        fn content(theme: &Theme, content: Tag) -> Style {
+            match content {
+                Tag::Plain => Style::NONE,
+                Tag::LineNumber => theme.line_number,
+                Tag::CurrentLineNumber => theme.current_line_number,
+                Tag::Marker => theme.marker,
+                Tag::Border => theme.border,
+                Tag::Suggestion => theme.suggestion,
+                Tag::HoverError => theme.hover_error,
+                Tag::HoverWarning => theme.hover_warning,
+                Tag::HoverInformation => theme.hover_information,
+                Tag::HoverHint => theme.hover_hint,
+                Tag::Status => theme.status,
+                Tag::StatusError => theme.status.over(theme.error),
+                Tag::StatusWarning => theme.status.over(theme.warning),
+                Tag::StatusNormal => theme.status.over(theme.status_normal),
+                Tag::StatusSelect => theme.status.over(theme.status_select),
+                Tag::StatusInsert => theme.status.over(theme.status_insert),
+                Tag::DiffRemoved => theme.diff_removed,
+                Tag::DiffAdded => theme.diff_added,
+                Tag::DiffHunk => theme.diff_hunk,
+                Tag::Error => theme.error,
+                Tag::Info => theme.info,
+                Tag::Warning => theme.warning,
+                Tag::Attribute => theme.attribute,
+                Tag::Comment => theme.comment,
+                Tag::Constant => theme.constant,
+                Tag::Constructor => theme.constructor,
+                Tag::Emphasis => theme.emphasis,
+                Tag::Escape => theme.escape,
+                Tag::Function => theme.function,
+                Tag::Heading => theme.heading,
+                Tag::Keyword => theme.keyword,
+                Tag::Label => theme.label,
+                Tag::Link => theme.link,
+                Tag::Operator => theme.operator,
+                Tag::Property => theme.property,
+                Tag::Punctuation => theme.punctuation,
+                Tag::Raw => theme.raw,
+                Tag::String => theme.string,
+                Tag::Strong => theme.strong,
+                Tag::TypeName => theme.type_name,
+                Tag::Variable => theme.variable,
+                Tag::DiagnosticError
+                | Tag::DiagnosticWarning
+                | Tag::DiagnosticInformation
+                | Tag::DiagnosticHint
+                | Tag::CurrentLine
+                | Tag::Selection
+                | Tag::SelectionSelect
+                | Tag::SelectionInsert
+                | Tag::SearchMatch
+                | Tag::Cursor
+                | Tag::CursorSelect
+                | Tag::CursorInsert => unreachable!("{content:?} is not content"),
+            }
+        }
+    }
+
+    /// The tag of a look from what the old one said.
+    fn new_look(old: before::OldLook) -> Look {
+        Look {
+            content: old.content,
+            diagnostic: old.diagnostic.map(Severity::tag),
+            line: old.line.then_some(Tag::CurrentLine),
+            selected: old.selected.map(|selected| match selected {
+                before::Selected::Match => Tag::SearchMatch,
+                before::Selected::In(mode) => mode.selection_tag(),
+            }),
+            cursor: old.cursor.map(Mode::cursor_tag),
+        }
+    }
+
+    /// The body of the rule of the tag at `index` of `Tag::ALL`, which no other rule has the same
+    /// as: its own foreground, a background on half of them, and a set of modifiers and an
+    /// underline on others.
+    fn rule_body(index: usize) -> String {
+        let byte = u8::try_from(index + 1).unwrap();
+        let modifiers = ["bold", "dim", "italic", "underline", "strikethrough"];
+        let mut lines = vec![
+            format!("foreground = \"#{byte:02x}{byte:02x}{byte:02x}\""),
+            format!(
+                "modifiers = [\"{}\", \"{}\"]",
+                modifiers[index % 5],
+                modifiers[(index / 5) % 5]
+            ),
+        ];
+        if index.is_multiple_of(2) {
+            lines.push(format!("background = \"#{byte:02x}00{byte:02x}\""));
+        }
+        if index.is_multiple_of(3) {
+            lines.push(String::from("underline = \"curly\""));
+        }
+        lines.join("\n") + "\n"
+    }
+
+    /// A theme file with a rule of its own for every rule of every tag.
+    fn theme_of_every_rule() -> String {
+        let rules: Vec<_> = Tag::ALL
+            .into_iter()
+            .enumerate()
+            .filter(|&(_, tag)| !has_no_rule(tag))
+            .map(|(index, tag)| format!("[{}]\n{}", tag.name(), rule_body(index)))
+            .collect();
+        format!("cursor_drawn_by = \"wend\"\n{}", rules.concat())
+    }
+
+    /// The status bar's count of errors and of warnings are two rules laid together.
+    fn has_no_rule(tag: Tag) -> bool {
+        matches!(tag, Tag::StatusError | Tag::StatusWarning)
+    }
+
+    /// The style of the rule of the name of `tag`, read from its text alone.
+    fn rule_of(tag: Tag) -> Style {
+        let index = Tag::ALL.iter().position(|&other| other == tag).unwrap();
+        de::from_str(&rule_body(index)).unwrap()
+    }
+
+    /// The two tags whose rules are laid over each other as `style` says, for the tags that have
+    /// two.
+    fn composed_of(tag: Tag) -> Option<(Tag, Tag)> {
+        match tag {
+            Tag::StatusNormal | Tag::StatusSelect | Tag::StatusInsert => Some((Tag::Status, tag)),
+            Tag::StatusError => Some((Tag::Status, Tag::Error)),
+            Tag::StatusWarning => Some((Tag::Status, Tag::Warning)),
+            Tag::SelectionSelect | Tag::SelectionInsert => Some((Tag::Selection, tag)),
+            Tag::CursorSelect | Tag::CursorInsert => Some((Tag::Cursor, tag)),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn every_tag_is_drawn_with_the_rule_of_its_name() {
+        let theme: Theme = theme_of_every_rule().parse().unwrap();
+
+        for tag in Tag::ALL {
+            if composed_of(tag).is_some() {
+                continue;
+            }
+            assert_eq!(theme.style(tag), rule_of(tag), "{}", tag.name());
+        }
+    }
+
+    #[test]
+    fn a_tag_that_is_two_rules_is_the_first_with_the_second_over_it() {
+        let theme: Theme = theme_of_every_rule().parse().unwrap();
+
+        for tag in Tag::ALL {
+            let Some((base, over)) = composed_of(tag) else {
+                continue;
+            };
+            let expected = rule_of(base).over(rule_of(over));
+            assert_eq!(theme.style(tag), expected, "{}", tag.name());
+        }
+    }
+
+    #[test]
+    fn a_theme_file_cant_name_a_rule_that_is_not_a_tag() {
+        let file = theme_of_every_rule() + "[no_such_rule]\nforeground = \"#ffffff\"\n";
+
+        assert!(file.parse::<Theme>().is_err());
+    }
+
+    /// The themes the layers of a look are compared in: the ones of the files, which paint
+    /// different layers, and one that gives every rule a style of its own.
+    fn themes_of_files() -> Vec<(&'static str, Theme)> {
+        let files = [
+            ("default", include_str!("../../../themes/default.toml")),
+            ("nord", include_str!("../../../themes/nord.toml")),
+            (
+                "solarized-light",
+                include_str!("../../../themes/solarized-light.toml"),
+            ),
+            ("dracula", include_str!("../../../themes/dracula.toml")),
+        ];
+        let mut themes: Vec<_> = files
+            .into_iter()
+            .map(|(name, file)| (name, file.parse().unwrap()))
+            .collect();
+        themes.push(("every rule", theme_of_every_rule().parse().unwrap()));
+        themes.push(("theme of the tests", theme()));
+        themes
+    }
+
+    /// Every look in `looks` with each of `options` set by `set`.
+    fn times<T: Copy, U: Copy>(looks: &[T], options: &[U], set: fn(T, U) -> T) -> Vec<T> {
+        looks
+            .iter()
+            .flat_map(|&look| options.iter().map(move |&option| set(look, option)))
+            .collect()
+    }
+
+    /// Every look there is: every content, a diagnostic of each severity or none, the line or
+    /// not, a match or the selection in each mode or neither, and the cursor in each mode or none.
+    fn every_old_look() -> Vec<before::OldLook> {
+        let none = before::OldLook {
+            content: Tag::Plain,
+            diagnostic: None,
+            line: false,
+            selected: None,
+            cursor: None,
+        };
+        let contents = Tag::ALL
+            .into_iter()
+            .filter(|tag| tag.tier() == Tier::Content)
+            .map(|content| before::OldLook { content, ..none })
+            .collect::<Vec<_>>();
+        let diagnostics = [
+            None,
+            Some(Severity::Error),
+            Some(Severity::Warning),
+            Some(Severity::Information),
+            Some(Severity::Hint),
+        ];
+        let selected = [
+            None,
+            Some(before::Selected::Match),
+            Some(before::Selected::In(Mode::Normal)),
+            Some(before::Selected::In(Mode::Select)),
+            Some(before::Selected::In(Mode::Insert)),
+        ];
+        let cursors = [
+            None,
+            Some(Mode::Normal),
+            Some(Mode::Select),
+            Some(Mode::Insert),
+        ];
+
+        let looks = times(&contents, &diagnostics, |look, diagnostic| {
+            before::OldLook { diagnostic, ..look }
+        });
+        let looks = times(&looks, &[false, true], |look, line| before::OldLook {
+            line,
+            ..look
+        });
+        let looks = times(&looks, &selected, |look, selected| before::OldLook {
+            selected,
+            ..look
+        });
+        times(&looks, &cursors, |look, cursor| before::OldLook {
+            cursor,
+            ..look
+        })
+    }
+
+    #[test]
+    fn a_look_of_tags_resolves_to_the_style_the_layers_gave_before_they_were_tags() {
+        let looks = every_old_look();
+        // 41 contents, 5 diagnostics, 2 lines, 5 selections, 4 cursors
+        assert_eq!(looks.len(), 41 * 5 * 2 * 5 * 4);
+
+        let themes = themes_of_files().into_iter().flat_map(|(name, theme)| {
+            [CursorDrawnBy::Terminal, CursorDrawnBy::Wend].map(|cursor_drawn_by| {
+                let theme = Theme {
+                    cursor_drawn_by,
+                    ..theme
+                };
+                (format!("{name}, {cursor_drawn_by:?}"), theme)
+            })
+        });
+
+        for (name, theme) in themes {
+            for old in &looks {
+                assert_eq!(
+                    theme.resolve(new_look(*old)),
+                    before::resolve(&theme, *old),
+                    "{name}: {:?} {:?} line {} {:?}",
+                    old.content,
+                    old.diagnostic,
+                    old.line,
+                    old.cursor
+                );
+            }
+        }
     }
 }

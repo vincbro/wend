@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::{Editor, PreviewFile, Result, workspace::Dressed};
-use crate::{buffer::Buffer, output::Output};
+use crate::{buffer::Buffer, output::Output, syntax::Highlighter};
 
 impl Editor {
     /// Asks the frontend for the file the search wants to preview, when that changed.
@@ -18,29 +18,29 @@ impl Editor {
     /// buffer of its document, so it is the text as it is edited, parsed already.
     pub(super) fn take_preview(&mut self, id: u64, file: PreviewFile) -> Result<()> {
         let file = match self.overlays.show_explorer_preview(id, file) {
-            Ok((text_box, path)) => {
+            Ok((shown, path)) => {
                 let language = self.config.languages.detect(&path).cloned();
                 let tab_width = self.config.text.tab_width;
                 let languages = &self.config.languages;
                 let dressed = self
                     .workspace
-                    .dress(text_box, language, tab_width, languages)?;
+                    .dress(shown, language, tab_width, languages)?;
                 self.ask_about(dressed, path.into_boxed_path());
                 self.is_stale = true;
                 return Ok(());
             }
             Err(file) => file,
         };
-        let buffer = match file {
+        let (buffer, highlighter) = match file {
             PreviewFile::Text { path, text } => {
-                match self.workspace.buffer_of(&self.scratch, &path) {
-                    Some(open) => open.clone(),
-                    None => Buffer::from(&*text),
+                match self.workspace.pair_of(&self.scratch, &path) {
+                    Some((open, highlighter)) => (open.clone(), highlighter.clone()),
+                    None => (Buffer::from(&*text), Highlighter::new()),
                 }
             }
-            PreviewFile::Unavailable { reason } => Buffer::from(&*reason),
+            PreviewFile::Unavailable { reason } => (Buffer::from(&*reason), Highlighter::new()),
         };
-        if self.overlays.show_preview(id, buffer) {
+        if self.overlays.show_preview(id, buffer, highlighter) {
             self.highlight_preview()?;
         }
         Ok(())
@@ -49,15 +49,15 @@ impl Editor {
     /// Highlights the preview if the grammar of its file is loaded, and asks for the grammar if
     /// nobody has yet.
     pub(super) fn highlight_preview(&mut self) -> Result<()> {
-        let Some((text_box, name)) = self.overlays.preview_text_mut() else {
+        let Some((shown, name)) = self.overlays.preview_text_mut() else {
             return Ok(());
         };
         let language = self.config.languages.detect(name).cloned();
         let path = self.places.expand(name);
         let tab_width = self.config.text.tab_width;
-        let dressed =
-            self.workspace
-                .dress(text_box, language, tab_width, &self.config.languages)?;
+        let dressed = self
+            .workspace
+            .dress(shown, language, tab_width, &self.config.languages)?;
         self.ask_about(dressed, path);
         Ok(())
     }
@@ -128,8 +128,8 @@ mod tests {
         });
 
         let document = editor.scratch.buffer();
-        let (text_box, _) = editor.overlays.preview_text_mut().unwrap();
-        let shown = text_box.buffer();
+        let (preview, _) = editor.overlays.preview_text_mut().unwrap();
+        let shown = preview.buffer();
         assert_eq!(shown.rope(), document.rope(), "the text as it is edited");
         assert!(shown.is_dirty(), "unsaved like the document");
         assert_eq!(shown.version(), document.version(), "and not a new buffer");

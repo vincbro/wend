@@ -112,18 +112,10 @@ pub enum Border {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Diagnostics {
-    /// The least severe shown after the end of its line.
-    pub inline: Level,
     /// The least severe shown in the box under the cursor.
     pub hover: Level,
     /// The least severe underlined.
     pub underline: Level,
-    /// What is in front of the text after a line.
-    pub marker: Box<str>,
-    /// Whether that text says how many more the line has.
-    pub show_count: bool,
-    /// The blank columns between a line and its text, at least one.
-    pub gap: u16,
     /// Whether a message says who found it, and the code it has.
     pub show_source: bool,
 }

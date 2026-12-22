@@ -58,9 +58,9 @@ impl DiagnosticsOverlay {
             config,
             Target::Overlay(OverlayKind::Diagnostics),
         )?;
-        text.set_read_only(true);
+        text.text_mut().set_read_only(true);
         text.set_searchable(true);
-        text.set_growable();
+        text.text_mut().set_growable();
         Ok(Self {
             text,
             entries: Vec::new(),
@@ -73,7 +73,7 @@ impl DiagnosticsOverlay {
         self.entries.clear();
         self.wanted = None;
         drop(self.text.open_buffer(Buffer::new()));
-        self.text.set_mode(Mode::Normal);
+        self.text.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
@@ -83,6 +83,7 @@ impl DiagnosticsOverlay {
         self.entries = entries;
         // Messages are UTF-8 and short of what a buffer holds, so they are never refused
         self.text
+            .text_mut()
             .update(text.as_bytes())
             .expect("the messages of a file fit a buffer");
         self.check_invariants();
@@ -91,7 +92,7 @@ impl DiagnosticsOverlay {
     /// Puts the cursor on the first line of the entry number `at`.
     pub(crate) fn go_to_entry(&mut self, at: usize) {
         if let Some(entry) = self.entries.get(at) {
-            self.text.go_to_line(entry.line + 1);
+            self.text.text_mut().go_to_line(entry.line + 1);
         }
     }
 
@@ -102,7 +103,7 @@ impl DiagnosticsOverlay {
 
     /// The entry the cursor is in.
     fn picked(&self) -> Option<&Entry> {
-        let line = self.text.head_line();
+        let line = self.text.text().head_line();
         self.entries.iter().rev().find(|entry| entry.line <= line)
     }
 }
@@ -120,8 +121,8 @@ impl Overlay for DiagnosticsOverlay {
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         let handled = self.text.key_press(key, requests);
         // The text is the servers', so there is nothing to type
-        if self.text.mode() == Mode::Insert {
-            self.text.set_mode(Mode::Normal);
+        if self.text.text().mode() == Mode::Insert {
+            self.text.text_mut().set_mode(Mode::Normal);
         }
         let pick = Action::Overlay(OverlayAction::Diagnostics(DiagnosticsAction::Pick));
         if requests.contains(&pick) {
@@ -155,9 +156,9 @@ impl Overlay for DiagnosticsOverlay {
             return;
         }
         self.text.check_invariants();
-        assert!(self.text.is_read_only(), "the text is the servers'");
+        assert!(self.text.text().is_read_only(), "the text is the servers'");
         assert!(
-            self.text.mode() != Mode::Insert,
+            self.text.text().mode() != Mode::Insert,
             "key_press takes the box out of insert mode"
         );
         assert!(

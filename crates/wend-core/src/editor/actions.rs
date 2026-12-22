@@ -8,10 +8,10 @@ use super::{
 use crate::{
     FilePath,
     actions::{self, ActionsAnswer, Change, CodeAction},
-    frame::Content,
     input::Mode,
     output::Output,
-    syntax::Highlight,
+    text::Paint,
+    theme::Tag,
 };
 
 /// What a preview says of an action that can't be done here, after why.
@@ -29,15 +29,15 @@ pub(super) struct Offered {
 }
 
 /// The character that stands for what an action does at the start of its row, and its color.
-fn glyph_of(action: &CodeAction) -> (char, Highlight) {
+fn glyph_of(action: &CodeAction) -> (char, Tag) {
     match &action.change {
-        Change::Beyond(_) => ('x', Highlight::Comment),
-        Change::Edits(_) if action.is_preferred => ('*', Highlight::String),
+        Change::Beyond(_) => ('x', Tag::Comment),
+        Change::Edits(_) if action.is_preferred => ('*', Tag::String),
         Change::Edits(_) => match action.kind.as_deref() {
-            Some(kind) if kind.starts_with("quickfix") => ('!', Highlight::Function),
-            Some(kind) if kind.starts_with("refactor") => ('r', Highlight::Type),
-            Some(kind) if kind.starts_with("source") => ('s', Highlight::Keyword),
-            _ => ('.', Highlight::Variable),
+            Some(kind) if kind.starts_with("quickfix") => ('!', Tag::Function),
+            Some(kind) if kind.starts_with("refactor") => ('r', Tag::TypeName),
+            Some(kind) if kind.starts_with("source") => ('s', Tag::Keyword),
+            _ => ('.', Tag::Variable),
         },
     }
 }
@@ -106,7 +106,7 @@ impl Editor {
         actions.sort_by_key(|action| !action.is_preferred);
         let rope = self.scratch.buffer().rope();
         let mut titles = String::new();
-        let mut tints = Vec::new();
+        let mut paints = Vec::new();
         let mut previews = Vec::with_capacity(actions.len());
         for (at, action) in actions.iter().enumerate() {
             if at > 0 {
@@ -116,7 +116,10 @@ impl Editor {
             let (glyph, highlight) = glyph_of(action);
             let from = titles.len();
             titles.push(glyph);
-            tints.push((from..titles.len(), Content::Text(highlight)));
+            paints.push(Paint {
+                range: from..titles.len(),
+                tag: highlight,
+            });
             titles.push(' ');
             titles.extend(
                 action
@@ -129,7 +132,12 @@ impl Editor {
                 titles.push_str("  ");
                 let from = titles.len();
                 titles.push_str(kind);
-                tints.push((from..titles.len(), Content::Text(Highlight::Comment)));
+                // A kind of nothing has nothing to paint
+                let is_painted = titles.len() > from;
+                paints.extend(is_painted.then_some(Paint {
+                    range: from..titles.len(),
+                    tag: Tag::Comment,
+                }));
             }
             previews.push(match &action.change {
                 Change::Edits(edits) => actions::preview(edits, rope).into(),
@@ -138,7 +146,7 @@ impl Editor {
         }
         self.overlays.open_actions(&mut self.outputs);
         if let Some(window) = self.overlays.actions_mut() {
-            window.fill(&titles, &tints, previews.into());
+            window.fill(&titles, &paints, previews.into());
         }
         self.offered = Some(Offered {
             path,
@@ -193,10 +201,11 @@ mod tests {
             Input,
             key::{Key, KeyCode},
         },
+        probe,
     };
 
     fn editor() -> Editor {
-        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(80, 24), &probe::still(Config::default())).unwrap();
         let path = FilePath::new(Path::new("/a.txt")).unwrap();
         editor.apply(Input::File {
             path: path.clone(),
@@ -255,7 +264,6 @@ mod tests {
     }
 
     fn screen(editor: &mut Editor) -> String {
-        editor.finish_sliding();
         let frame = editor.frame();
         (0..frame.area().rows)
             .flat_map(|row| {

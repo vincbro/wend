@@ -9,7 +9,7 @@ use wend_core::{
     FilePath,
     config::{Config, LanguageSettings},
     editor::Editor,
-    frame::{Area, CellPosition, Content, Frame},
+    frame::{Area, CellPosition, Frame},
     input::{
         Failure, GrammarFiles, HoverAnswer, Input, Message, Mode, OverlayFiles, PreviewFile,
         ShellEvent,
@@ -18,8 +18,8 @@ use wend_core::{
     },
     output::Output,
     places::Places,
-    syntax::{Highlight, LanguageTag},
-    theme::{CursorDrawnBy, Theme},
+    syntax::LanguageTag,
+    theme::{CursorDrawnBy, Tag, Theme},
 };
 
 /// The path of `name` in the root of the file system.
@@ -621,19 +621,15 @@ mod tests {
         let plain = send(&mut editor, file);
         assert_eq!(
             probe::content(plain[0].get(CellPosition::new(GUTTER, 0))),
-            Content::Plain,
+            Tag::Plain,
             "no colors until the grammar is there"
         );
 
         let loaded = send(&mut editor, rust_language());
 
         let content = |col: u16| probe::content(loaded[0].get(CellPosition::new(GUTTER + col, 0)));
-        assert_eq!(content(0), Content::Text(Highlight::Keyword), "the f of fn");
-        assert_eq!(
-            content(3),
-            Content::Text(Highlight::Function),
-            "the m of main"
-        );
+        assert_eq!(content(0), Tag::Keyword, "the f of fn");
+        assert_eq!(content(3), Tag::Function, "the m of main");
     }
 
     fn rust_file() -> Input {
@@ -693,7 +689,7 @@ mod tests {
         );
         assert_eq!(
             probe::content(frames[0].get(CellPosition::new(GUTTER, 0))),
-            Content::Plain,
+            Tag::Plain,
             "without a grammar it is plain text"
         );
         assert!(
@@ -799,7 +795,7 @@ mod tests {
 
     /// The content of the cells of row `row` of the last frame the editor made, from the first
     /// column of the text.
-    fn row_of(editor: &mut Editor, row: u16) -> Vec<Content> {
+    fn row_of(editor: &mut Editor, row: u16) -> Vec<Tag> {
         let frame = editor.frame();
         (0..30)
             .map(|col| probe::content(frame.get(CellPosition::new(GUTTER + col, row))))
@@ -816,15 +812,15 @@ mod tests {
         );
         assert_eq!(
             row_of(&mut editor, 1)[0],
-            Content::Text(Highlight::Raw),
+            Tag::Raw,
             "until it arrives the block is raw text"
         );
 
         editor.apply(rust_grammar_answer());
 
         let row = row_of(&mut editor, 1);
-        assert_eq!(row[0], Content::Text(Highlight::Keyword), "the f of fn");
-        assert_eq!(row[3], Content::Text(Highlight::Function), "the a of a()");
+        assert_eq!(row[0], Tag::Keyword, "the f of fn");
+        assert_eq!(row[3], Tag::Function, "the a of a()");
     }
 
     #[test]
@@ -847,7 +843,7 @@ mod tests {
             Vec::<String>::new(),
             "the loader has Rust, so there is nothing to ask for"
         );
-        assert_eq!(row_of(&mut editor, 1)[0], Content::Text(Highlight::Keyword));
+        assert_eq!(row_of(&mut editor, 1)[0], Tag::Keyword);
     }
 
     #[test]
@@ -862,13 +858,13 @@ mod tests {
         let (mut editor, outputs) = markdown_with("```klingon\nfn a() {}\n```\n");
 
         assert_eq!(grammars_asked(&outputs), Vec::<String>::new());
-        assert_eq!(row_of(&mut editor, 1)[0], Content::Text(Highlight::Raw));
+        assert_eq!(row_of(&mut editor, 1)[0], Tag::Raw);
     }
 
     /// How many cells of the screen are colored as a keyword.
     fn keywords(editor: &mut Editor) -> usize {
         let frame = editor.frame();
-        let is_keyword = |cell| probe::content(cell) == Content::Text(Highlight::Keyword);
+        let is_keyword = |cell| probe::content(cell) == Tag::Keyword;
         frame.iter().filter(|(_, cell)| is_keyword(cell)).count()
     }
 
@@ -1000,12 +996,12 @@ mod tests {
             Vec::<String>::new(),
             "it said there is none, so it isn't asked again, by the answer or by the keys after"
         );
-        assert_eq!(row_of(&mut editor, 1)[1], Content::Text(Highlight::Raw));
+        assert_eq!(row_of(&mut editor, 1)[1], Tag::Raw);
     }
 
     /// What the cells of row `row` of the text of `a.md` are, from the first column of the text,
     /// once the grammars are loaded.
-    fn markdown_row(text: &str, row: u16) -> Vec<Content> {
+    fn markdown_row(text: &str, row: u16) -> Vec<Tag> {
         let mut editor = Editor::new(Area::new(40, 6), &still()).unwrap();
         exchange(&mut editor, Input::Theme(Box::new(probe::theme())));
         send(
@@ -1027,24 +1023,20 @@ mod tests {
     fn the_inline_parts_of_markdown_are_colored_by_the_inline_grammar() {
         let row = markdown_row("some *text* and **bold**\n", 0);
 
-        assert_eq!(row[5], Content::Text(Highlight::Punctuation), "the first *");
-        assert_eq!(row[6], Content::Text(Highlight::Emphasis), "the t of text");
-        assert_eq!(row[18], Content::Text(Highlight::Strong), "the b of bold");
-        assert_eq!(row[0], Content::Plain, "the words around them stay plain");
+        assert_eq!(row[5], Tag::Punctuation, "the first *");
+        assert_eq!(row[6], Tag::Emphasis, "the t of text");
+        assert_eq!(row[18], Tag::Strong, "the b of bold");
+        assert_eq!(row[0], Tag::Plain, "the words around them stay plain");
     }
 
     #[test]
     fn a_heading_has_the_colors_of_both_grammars() {
         let row = markdown_row("# a *b*\n", 0);
 
-        assert_eq!(
-            row[2],
-            Content::Text(Highlight::Heading),
-            "the a, from the block grammar"
-        );
+        assert_eq!(row[2], Tag::Heading, "the a, from the block grammar");
         assert_eq!(
             row[5],
-            Content::Text(Highlight::Emphasis),
+            Tag::Emphasis,
             "the b, from the inline grammar, over the heading's"
         );
     }
@@ -1055,7 +1047,7 @@ mod tests {
 
         assert_eq!(
             row[1],
-            Content::Text(Highlight::Raw),
+            Tag::Raw,
             "the n of not is raw text, and no emphasis"
         );
     }
@@ -1067,25 +1059,17 @@ mod tests {
 
         assert_eq!(
             row[3],
-            Content::Plain,
+            Tag::Plain,
             "the b is no emphasis, as nothing closes it"
         );
-        assert_eq!(
-            next[0],
-            Content::Plain,
-            "nor is the c, as nothing opened it"
-        );
+        assert_eq!(next[0], Tag::Plain, "nor is the c, as nothing opened it");
     }
 
     #[test]
     fn the_cells_of_a_table_are_inline_markdown() {
         let row = markdown_row("| a | *b* |\n| - | - |\n| c | d |\n", 0);
 
-        assert_eq!(
-            row[7],
-            Content::Text(Highlight::Emphasis),
-            "the b in the second cell"
-        );
+        assert_eq!(row[7], Tag::Emphasis, "the b in the second cell");
     }
 
     #[test]
@@ -1094,7 +1078,7 @@ mod tests {
 
         assert_eq!(
             row[3],
-            Content::Text(Highlight::Emphasis),
+            Tag::Emphasis,
             "the b, on the second line of the quote"
         );
     }
@@ -1129,7 +1113,7 @@ mod tests {
             .expect("a frame is drawn for the new file");
         assert_eq!(
             probe::content(frame.get(CellPosition::new(GUTTER, 0))),
-            Content::Text(Highlight::Keyword),
+            Tag::Keyword,
             "the fn of the second file"
         );
     }
@@ -1477,12 +1461,12 @@ mod tests {
         let row = popup_row(&frame, said).expect("it pops up");
         assert_eq!(
             probe::content(frame.get(CellPosition::new(frame.area().cols - 3, row))),
-            Content::Error,
+            Tag::Error,
             "in the style of an error"
         );
         assert_eq!(
             probe::content(frame.get(CellPosition::new(frame.area().cols - 1, row))),
-            Content::Error,
+            Tag::Error,
             "and so is its outline"
         );
         let frame = press(&mut editor, "ia");
@@ -2071,7 +2055,7 @@ mod search {
             probe::content(&found.next().expect("the text is shown")[0])
         };
         let plain = frame_at(&mut editor, Duration::from_secs(2));
-        assert_eq!(keyword(&plain), Content::Plain, "no grammar yet");
+        assert_eq!(keyword(&plain), Tag::Plain, "no grammar yet");
 
         let (wasm, highlights) =
             grammar::rust_grammar().expect("the grammar of the tests is built");
@@ -2087,7 +2071,7 @@ mod search {
         };
         let colored = last_frame(exchange(&mut editor, language));
 
-        assert_eq!(keyword(&colored), Content::Text(Highlight::Keyword));
+        assert_eq!(keyword(&colored), Tag::Keyword);
     }
 
     fn tab(editor: &mut Editor) -> Vec<Output> {
@@ -3340,53 +3324,18 @@ mod problems {
     }
 
     #[test]
-    fn each_line_with_a_problem_says_it_after_its_text() {
-        let mut editor = with_problems();
-
-        let rows = rows_of(&mut editor);
-
-        assert!(!rows[0].contains('●'), "{rows:?}");
-        assert!(
-            rows[1].starts_with("the bad    ● bad thing (rustc)"),
-            "{rows:?}"
-        );
-        assert!(
-            rows[2].starts_with("and odd    ● odd thing (rustc)"),
-            "{rows:?}"
-        );
-    }
-
-    #[test]
-    fn the_config_says_what_is_written_after_a_line() {
-        let mut editor = with_problems();
-        let config = Config::parse(
-            "[diagnostics]\ninline = \"error\"\nmarker = \"\"\ngap = 1\nshow_source = false\n",
-        )
-        .unwrap();
-
-        exchange(&mut editor, Input::Config(Box::new(config)));
-        let rows = rows_of(&mut editor);
-
-        assert_eq!(rows[1], "the bad bad thing");
-        assert_eq!(rows[2], "and odd", "a warning is below the level");
-    }
-
-    #[test]
-    fn the_cursor_on_flagged_text_opens_a_box_that_takes_the_place_of_the_line_note() {
+    fn the_cursor_on_flagged_text_opens_a_box() {
         let mut editor = with_problems();
 
         let shown = screen(&press(&mut editor, "gn"));
         assert!(shown.contains("│ bad thing"), "{shown}");
         assert!(shown.contains("│ and why (rustc)"), "{shown}");
-        assert!(!shown.contains("● bad thing"), "the box says it: {shown}");
 
         let shown = screen(&press(&mut editor, "\u{1b}i"));
         assert!(!shown.contains('╭'), "hidden while typing: {shown}");
-        assert!(shown.contains("● bad thing"), "{shown}");
 
         let shown = screen(&press(&mut editor, "\u{1b}gs"));
         assert!(!shown.contains('╭'), "not on anything flagged: {shown}");
-        assert!(shown.contains("● bad thing"), "{shown}");
     }
 
     #[test]

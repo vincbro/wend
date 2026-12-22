@@ -122,21 +122,6 @@ impl Trees {
         Ok(())
     }
 
-    /// The bytes each tree was parsed over, which tests compare with a syntax made from the text.
-    #[cfg(test)]
-    pub(super) fn ranges(&self) -> Vec<Vec<(usize, usize)>> {
-        self.parts
-            .iter()
-            .map(|part| {
-                part.tree
-                    .included_ranges()
-                    .iter()
-                    .map(|range| (range.start_byte, range.end_byte))
-                    .collect()
-            })
-            .collect()
-    }
-
     /// Checks the rules every function has to leave the trees in. Debug builds only.
     pub(super) fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
@@ -377,7 +362,7 @@ mod tests {
         let kinds = [grammar.language.id_for_node_kind(kind, true)];
         let mut syntax = Syntax::new(grammar);
         loader.parse(&Rope::from(text), &mut syntax).unwrap();
-        let tree = syntax.root().tree().unwrap();
+        let tree = syntax.root.tree().unwrap();
         let mut found = vec![];
         let mut ranges = vec![];
 

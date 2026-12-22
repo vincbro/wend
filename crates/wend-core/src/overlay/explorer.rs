@@ -16,7 +16,8 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
+    highlighted::Highlighted,
     input::{
         DirEntry, Mode, PreviewFile,
         action::{Action, EditorAction, ExplorerAction, OverlayAction, OverlayKind},
@@ -25,6 +26,7 @@ use crate::{
     layout::{Canvas, Element},
     output::Output,
     text_box::{StyledText, TextBox},
+    theme::Tag,
 };
 
 /// Preview request IDs used by `ExplorerOverlay` sit in a disjoint high range so they never
@@ -60,9 +62,9 @@ impl ExplorerOverlay {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut tree = TextBox::new(empty, config, Target::Overlay(OverlayKind::Explorer))?;
-        tree.set_read_only(true);
+        tree.text_mut().set_read_only(true);
         tree.set_searchable(true);
-        tree.set_growable();
+        tree.text_mut().set_growable();
 
         let preview = PreviewPane::new(config, "Select a file to preview its contents.")?;
         let overlay = Self {
@@ -123,7 +125,7 @@ impl ExplorerOverlay {
         &mut self,
         id: u64,
         file: PreviewFile,
-    ) -> result::Result<(&mut TextBox, PathBuf), PreviewFile> {
+    ) -> result::Result<(Highlighted<'_>, PathBuf), PreviewFile> {
         let Some((expected_id, path)) = self.active_preview_id.as_ref() else {
             return Err(file);
         };
@@ -140,7 +142,7 @@ impl ExplorerOverlay {
             PreviewFile::Text { text, .. } => {
                 self.preview.set_text(&label, &text);
                 self.check_invariants();
-                Ok((self.preview.text_box_mut(), path))
+                Ok((self.preview.highlighted(), path))
             }
             PreviewFile::Unavailable { reason } => {
                 self.preview
@@ -159,20 +161,20 @@ impl ExplorerOverlay {
     fn rebuild_tree(&mut self) {
         let prev_path = self
             .rows
-            .get(self.tree.head_line())
+            .get(self.tree.text().head_line())
             .map(|row| row.path.clone());
         self.rows.clear();
         let mut styled = StyledText::new();
         let root = self.root.clone();
         self.append_children(&root, &[], &mut styled);
         if self.rows.is_empty() {
-            styled.push_styled("(empty folder)", Content::LineNumber);
+            styled.push_styled("(empty folder)", Tag::LineNumber);
         }
         styled.apply(&mut self.tree);
         if let Some(prev) = prev_path
             && let Some(line) = self.rows.iter().position(|row| row.path == prev)
         {
-            self.tree.go_to_line(line + 1);
+            self.tree.text_mut().go_to_line(line + 1);
         }
     }
 
@@ -205,7 +207,7 @@ impl ExplorerOverlay {
     }
 
     fn toggle_selected_dir(&mut self) {
-        let Some(row) = self.rows.get(self.tree.head_line()).cloned() else {
+        let Some(row) = self.rows.get(self.tree.text().head_line()).cloned() else {
             return;
         };
         if !row.is_dir {
@@ -224,7 +226,7 @@ impl ExplorerOverlay {
     }
 
     fn collapse_or_parent(&mut self) {
-        let Some(row) = self.rows.get(self.tree.head_line()).cloned() else {
+        let Some(row) = self.rows.get(self.tree.text().head_line()).cloned() else {
             return;
         };
         if row.is_dir && self.expanded.remove(row.path.as_ref()) {
@@ -234,13 +236,13 @@ impl ExplorerOverlay {
         if let Some(parent) = row.parent
             && let Some(line) = self.rows.iter().position(|item| item.path == parent)
         {
-            self.tree.go_to_line(line + 1);
+            self.tree.text_mut().go_to_line(line + 1);
             self.follow_selected_file();
         }
     }
 
     fn follow_selected_file(&mut self) {
-        let Some(row) = self.rows.get(self.tree.head_line()).cloned() else {
+        let Some(row) = self.rows.get(self.tree.text().head_line()).cloned() else {
             return;
         };
         if row.is_dir {
@@ -277,13 +279,13 @@ impl ExplorerOverlay {
 
 fn format_entry_label(entry: &DirEntry, is_expanded: bool, styled: &mut StyledText) {
     if !entry.is_dir {
-        styled.push_styled("  ", Content::LineNumber);
+        styled.push_styled("  ", Tag::LineNumber);
         styled.push(&entry.name);
         return;
     }
     let icon = if is_expanded { "▾ " } else { "▸ " };
-    styled.push_styled(icon, Content::Info);
-    styled.push_styled(&format!("{}/", entry.name), Content::Info);
+    styled.push_styled(icon, Tag::Info);
+    styled.push_styled(&format!("{}/", entry.name), Tag::Info);
 }
 
 impl Overlay for ExplorerOverlay {
@@ -310,23 +312,23 @@ impl Overlay for ExplorerOverlay {
         }
 
         if key == Key::new(KeyCode::Char('l'))
-            && self.tree.mode() == Mode::Normal
-            && let Some(row) = self.rows.get(self.tree.head_line())
+            && self.tree.text().mode() == Mode::Normal
+            && let Some(row) = self.rows.get(self.tree.text().head_line())
             && row.is_dir
         {
             self.toggle_selected_dir();
             self.check_invariants();
             return Ok(Handled::Consumed);
         }
-        if key == Key::new(KeyCode::Char('h')) && self.tree.mode() == Mode::Normal {
+        if key == Key::new(KeyCode::Char('h')) && self.tree.text().mode() == Mode::Normal {
             self.collapse_or_parent();
             self.check_invariants();
             return Ok(Handled::Consumed);
         }
 
         let handled = self.tree.key_press(key, requests);
-        if self.tree.mode() == Mode::Insert {
-            self.tree.set_mode(Mode::Normal);
+        if self.tree.text().mode() == Mode::Insert {
+            self.tree.text_mut().set_mode(Mode::Normal);
         }
         let picked = requests.iter().any(|action| {
             matches!(
@@ -345,7 +347,7 @@ impl Overlay for ExplorerOverlay {
                 Action::Overlay(OverlayAction::Explorer(ExplorerAction::Pick))
             )
         });
-        let Some(row) = self.rows.get(self.tree.head_line()).cloned() else {
+        let Some(row) = self.rows.get(self.tree.text().head_line()).cloned() else {
             self.check_invariants();
             return Ok(Handled::Consumed);
         };
@@ -387,9 +389,12 @@ impl Overlay for ExplorerOverlay {
         }
         self.tree.check_invariants();
         self.preview.check_invariants();
-        assert!(self.tree.is_read_only(), "explorer tree is read-only");
         assert!(
-            self.tree.mode() != Mode::Insert,
+            self.tree.text().is_read_only(),
+            "explorer tree is read-only"
+        );
+        assert!(
+            self.tree.text().mode() != Mode::Insert,
             "explorer tree never enters insert mode"
         );
     }

@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         Mode,
         action::{Action, CommandAction, OverlayAction, OverlayKind, Scope},
@@ -15,7 +15,9 @@ use crate::{
     },
     layout::{Canvas, Element, divider},
     output::Output,
-    text_box::{Direction, StyledText, TextBox, input_box::InputBox},
+    text::Direction,
+    text_box::{StyledText, TextBox, input_box::InputBox},
+    theme::Tag,
 };
 
 #[cfg(test)]
@@ -48,9 +50,9 @@ impl CommandLine {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut list = TextBox::new(empty, config, Target::TextBox)?;
-        list.set_read_only(true);
+        list.text_mut().set_read_only(true);
         list.set_frozen(true);
-        list.set_growable();
+        list.text_mut().set_growable();
 
         let mut line = Self {
             input: InputBox::new(config, Target::Overlay(OverlayKind::Command), PROMPT)?,
@@ -103,13 +105,13 @@ impl CommandLine {
                 styled.newline();
             }
             if self.selected == Some(index) {
-                styled.push_styled("> ", Content::DiffAdded);
-                styled.push_styled(&format!("{name:<18} "), Content::DiffAdded);
+                styled.push_styled("> ", Tag::DiffAdded);
+                styled.push_styled(&format!("{name:<18} "), Tag::DiffAdded);
             } else {
                 styled.push("  ");
-                styled.push_styled(&format!("{name:<18} "), Content::Info);
+                styled.push_styled(&format!("{name:<18} "), Tag::Info);
             }
-            styled.push_styled(description, Content::LineNumber);
+            styled.push_styled(description, Tag::LineNumber);
         }
         styled.apply(&mut self.list);
     }
@@ -192,11 +194,11 @@ impl Overlay for CommandLine {
         self.list.check_invariants();
         if cfg!(debug_assertions) {
             assert!(
-                self.list.is_read_only(),
+                self.list.text().is_read_only(),
                 "command completions are read-only"
             );
             assert!(
-                self.list.mode() != Mode::Insert,
+                self.list.text().mode() != Mode::Insert,
                 "command completions never enter insert mode"
             );
             assert!(
@@ -228,6 +230,9 @@ impl Element for CommandLine {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         if self.matches.is_empty() || rect.area.rows <= 2 {
             canvas.child(&mut self.input, rect);
+            // The list is not shown, which leaves what was put in it dirty, and the editor
+            // would draw again and again
+            self.list.text_mut().mark_drawn();
             return;
         }
         let input_rows = self
@@ -245,6 +250,39 @@ impl Element for CommandLine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{frame::Frame, theme::Theme};
+
+    /// A command line opened, with `typed` typed in it.
+    fn line_with(typed: &str) -> CommandLine {
+        let mut line = CommandLine::new(&Config::default()).unwrap();
+        line.open();
+        let mut requests = Vec::new();
+        for c in typed.chars() {
+            drop(line.key_press(Key::new(KeyCode::Char(c)), &mut requests));
+        }
+        line
+    }
+
+    #[test]
+    fn drawing_at_any_height_with_or_without_matches_leaves_nothing_dirty() {
+        // The empty text matches every command, the other matches none
+        for typed in ["", "zzzzzz"] {
+            for rows in [0, 1, 2, 3, 4, 12] {
+                let mut line = line_with(typed);
+                assert!(line.is_dirty(), "new text changes what is shown");
+
+                let area = Area::new(40, rows);
+                let mut frame = Frame::new(area, None);
+                let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
+                line.render(Rect::new(0, 0, area), &mut canvas);
+
+                assert!(
+                    !line.is_dirty(),
+                    "typed {typed:?}, {rows} rows: a drawn command line is not dirty, or the editor redraws forever"
+                );
+            }
+        }
+    }
 
     #[test]
     fn typing_filters_commands_and_tab_cycles_matches() {

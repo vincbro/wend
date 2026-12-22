@@ -8,7 +8,10 @@ use wend_term::{cover, number};
 use wend_ui::Loading;
 
 use super::Canvas;
-use crate::frame::{Cell, CellPosition, Content, Grapheme, Look, Rect};
+use crate::{
+    frame::{Cell, CellPosition, Grapheme, Look, Rect},
+    theme::Tag,
+};
 
 /// Writes `text` on the row `row` of `rect` from its column `col`, up to the last grapheme that
 /// fits whole. Returns the column after it.
@@ -75,7 +78,7 @@ pub(crate) fn cover(canvas: &mut Canvas<'_>, rect: Rect, frame: usize) {
         words.row,
         usize::from(words.col),
         &words.text,
-        Look::from(Content::Plain),
+        Look::from(Tag::Plain),
     );
 }
 

@@ -21,7 +21,7 @@ use wend_core::{
 use crate::{
     files::testing,
     language::Languages,
-    lsp::{Document, Lsp},
+    lsp::{Document, Lsp, Message},
     trust::Trust,
 };
 
@@ -135,7 +135,12 @@ impl Client {
     /// sent. The server has to exit when it is told to, or this waits until it is killed.
     pub(super) fn stop(&mut self) -> Vec<Value> {
         let lsp = self.lsp.take().expect("the client is stopped once");
-        lsp.stop_within(Duration::from_secs(10));
+        // Ends the servers like a drop does, but gives them time to end by themselves
+        drop(lsp.messages.send(Message::Stop {
+            wait: Duration::from_secs(10),
+        }));
+        // The drop waits for the thread, which is when the servers have exited
+        drop(lsp);
         let received = fs::read_to_string(self.folder.join("received")).unwrap();
         received
             .lines()

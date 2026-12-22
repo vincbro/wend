@@ -1,8 +1,8 @@
 use std::ops;
 
-use super::{Glyph, TextBox};
+use super::{Glyph, Text};
 
-impl TextBox {
+impl Text {
     /// Returns the glyph holding `byte`, none if it is off screen or the wrap is out of date.
     fn glyph_on_screen(&self, byte: usize) -> Option<Glyph> {
         if self.viewport.is_dirty() {
@@ -47,7 +47,7 @@ impl TextBox {
 
     /// Returns where the grapheme starting at `start` ends, inside the text even for the end
     /// of buffer slot.
-    pub(super) fn clamped_grapheme_end(&self, start: usize) -> usize {
+    pub(crate) fn clamped_grapheme_end(&self, start: usize) -> usize {
         self.grapheme_end(start).min(self.buffer.rope().byte_len())
     }
 

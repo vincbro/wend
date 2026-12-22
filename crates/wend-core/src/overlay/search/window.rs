@@ -177,7 +177,7 @@ impl Window {
         let parts = self.solve(bounds, query);
         let border = 2 * BORDER;
         let room = tallest(bounds.area.rows).saturating_sub(border + parts.query.area.rows);
-        let target = if results.buffer().rope().byte_len() == 0 {
+        let target = if results.text().buffer().rope().byte_len() == 0 {
             0
         } else {
             let rows = results.rows(parts.query.area.cols, room.saturating_sub(1));

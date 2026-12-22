@@ -5,11 +5,11 @@ use proptest::{collection, prelude::*};
 use super::HoverBox;
 use crate::{
     config::{Config, Target},
-    frame::{Area, Content, Frame, Rect},
+    frame::{Area, Frame, Rect},
     input::key::{Key, KeyCode},
     layout::Canvas,
-    text_box::fuzz as text_box_fuzz,
-    theme::Theme,
+    text::fuzz as text_fuzz,
+    theme::{Tag, Theme},
 };
 
 #[derive(Debug, Clone)]
@@ -23,10 +23,10 @@ enum Call {
 fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     prop_oneof![
-        3 => text_box_fuzz::text().prop_map(Call::Set),
+        3 => text_fuzz::text().prop_map(Call::Set),
         2 => any::<bool>().prop_map(Call::Focus),
         4 => key.prop_map(Call::Key),
-        3 => text_box_fuzz::rect().prop_map(Call::Render),
+        3 => text_fuzz::rect().prop_map(Call::Render),
     ]
 }
 
@@ -37,7 +37,7 @@ proptest! {
         let mut requests = vec![];
         for call in calls {
             match call {
-                Call::Set(text) => hover.set(&text, &[], Content::Border),
+                Call::Set(text) => hover.set(&text, &[], Tag::Border),
                 Call::Focus(focused) => hover.set_focused(focused),
                 Call::Key(c) => {
                     let code = match c {

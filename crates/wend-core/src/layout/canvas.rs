@@ -123,27 +123,6 @@ impl<'frame> Canvas<'frame> {
         }
     }
 
-    /// The same canvas let `cols` further to the right, for what an element may draw past the
-    /// room it was given when its owner has that room to spare.
-    pub(crate) fn widen(&mut self, cols: u16) -> Canvas<'_> {
-        let mut clip = self.clip;
-        let to_edge = self
-            .frame
-            .area()
-            .cols
-            .saturating_sub(clip.col + clip.area.cols);
-        clip.area.cols += cols.min(to_edge);
-        Canvas {
-            frame: &mut *self.frame,
-            theme: self.theme,
-            clip,
-            layer: self.layer,
-            border: self.border,
-            last_look: self.last_look,
-            last_style: self.last_style,
-        }
-    }
-
     /// The same canvas on the top layer, which nothing floats over. What draws on it takes no
     /// child that floats.
     pub(crate) fn on_top(&mut self) -> Canvas<'_> {

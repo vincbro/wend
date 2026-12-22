@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use wend_ui::Handled;
 
 use super::{
@@ -9,7 +7,7 @@ use super::{
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         Mode,
         action::{Action, ActionsAction, OverlayAction, OverlayKind},
@@ -17,7 +15,9 @@ use crate::{
     },
     layout::{Canvas, Element, divider},
     output::Output,
+    text::{Paint, PaintSource},
     text_box::TextBox,
+    theme::Tag,
 };
 
 #[cfg(test)]
@@ -46,7 +46,7 @@ pub(crate) struct ActionsOverlay {
     /// What the preview says of each entry, in the order of the lines of the list.
     previews: Box<[Box<str>]>,
     /// Scratch space for `show_preview`, kept so that its memory is reused.
-    tints: Vec<(Range<usize>, Content)>,
+    paints: Vec<Paint>,
     /// The entry the preview shows, which is the one the list's cursor was on at the last key.
     shown: Option<usize>,
     /// What was picked and not yet taken.
@@ -58,18 +58,19 @@ impl ActionsOverlay {
         let target = Target::Overlay(OverlayKind::Actions);
         let area = Rect::new(0, 0, Area::new(0, 0));
         let mut list = TextBox::new(area, config, target)?;
-        list.set_read_only(true);
+        list.text_mut().set_read_only(true);
         list.set_searchable(true);
-        list.set_growable();
+        list.text_mut().set_growable();
         let mut preview = TextBox::new(area, config, target)?;
-        preview.set_read_only(true);
-        preview.set_growable();
+        let text = preview.text_mut();
+        text.set_read_only(true);
+        text.set_growable();
         preview.set_frozen(true);
         Ok(Self {
             list,
             preview,
             previews: Box::default(),
-            tints: Vec::new(),
+            paints: Vec::new(),
             shown: None,
             wanted: None,
         })
@@ -82,25 +83,22 @@ impl ActionsOverlay {
         self.wanted = None;
         drop(self.list.open_buffer(Buffer::new()));
         drop(self.preview.open_buffer(Buffer::new()));
-        self.list.set_mode(Mode::Normal);
+        self.list.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
     /// Makes the window list `titles`, one to a line, with `previews` for them in the same order.
     /// The cursor starts on the first.
-    pub(crate) fn fill(
-        &mut self,
-        titles: &str,
-        tints: &[(Range<usize>, Content)],
-        previews: Box<[Box<str>]>,
-    ) {
+    pub(crate) fn fill(&mut self, titles: &str, paints: &[Paint], previews: Box<[Box<str>]>) {
         self.previews = previews;
         // Titles are UTF-8 and short of what a buffer holds, so they are never refused
-        self.list
-            .update(titles.as_bytes())
+        let text = self.list.text_mut();
+        text.update(titles.as_bytes())
             .expect("the titles of the actions fit a buffer");
-        self.list.set_tints(tints);
-        self.list.go_to_line(1);
+        self.paints.clear();
+        self.paints.extend_from_slice(paints);
+        text.set_paints(PaintSource::Tint, &mut self.paints);
+        text.go_to_line(1);
         self.show_preview();
         self.check_invariants();
     }
@@ -114,41 +112,44 @@ impl ActionsOverlay {
     fn show_preview(&mut self) {
         let at = self
             .list
+            .text()
             .head_line()
             .min(self.previews.len().saturating_sub(1));
         let text = self.previews.get(at).map_or("", |text| &**text);
         self.shown = (!self.previews.is_empty()).then_some(at);
         self.preview
+            .text_mut()
             .update(text.as_bytes())
             .expect("a preview of what fits a buffer fits one");
-        diff_tints(text, &mut self.tints);
-        self.preview.set_tints(&self.tints);
+        diff_paints(text, &mut self.paints);
+        self.preview
+            .text_mut()
+            .set_paints(PaintSource::Tint, &mut self.paints);
     }
 }
 
-/// Replaces `tints` with how each line of `preview` is drawn: the lines taken away, the lines put
+/// Replaces `paints` with how each line of `preview` is drawn: the lines taken away, the lines put
 /// in, and the ones that say where.
-pub(crate) fn diff_tints(preview: &str, tints: &mut Vec<(Range<usize>, Content)>) {
-    tints.clear();
-    extend_diff_tints(preview, 0, tints);
+pub(crate) fn diff_paints(preview: &str, paints: &mut Vec<Paint>) {
+    paints.clear();
+    extend_diff_paints(preview, 0, paints);
 }
 
-/// Appends how each line of `preview` is drawn to `tints`, with every range shifted by `offset`.
-pub(crate) fn extend_diff_tints(
-    preview: &str,
-    offset: usize,
-    tints: &mut Vec<(Range<usize>, Content)>,
-) {
+/// Appends how each line of `preview` is drawn to `paints`, with every range shifted by `offset`.
+pub(crate) fn extend_diff_paints(preview: &str, offset: usize, paints: &mut Vec<Paint>) {
     let mut start = offset;
     for line in preview.split('\n') {
         let content = match line.chars().next() {
-            Some('-') => Some(Content::DiffRemoved),
-            Some('+') => Some(Content::DiffAdded),
-            Some('@') => Some(Content::DiffHunk),
+            Some('-') => Some(Tag::DiffRemoved),
+            Some('+') => Some(Tag::DiffAdded),
+            Some('@') => Some(Tag::DiffHunk),
             _ => None,
         };
         if let Some(content) = content {
-            tints.push((start..start + line.len(), content));
+            paints.push(Paint {
+                range: start..start + line.len(),
+                tag: content,
+            });
         }
         start += line.len() + 1;
     }
@@ -167,8 +168,8 @@ impl Overlay for ActionsOverlay {
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         let handled = self.list.key_press(key, requests);
         // The titles are the server's, so there is nothing to type
-        if self.list.mode() == Mode::Insert {
-            self.list.set_mode(Mode::Normal);
+        if self.list.text().mode() == Mode::Insert {
+            self.list.text_mut().set_mode(Mode::Normal);
         }
         let pick = Action::Overlay(OverlayAction::Actions(ActionsAction::Pick));
         if requests.contains(&pick) {
@@ -177,7 +178,7 @@ impl Overlay for ActionsOverlay {
             self.check_invariants();
             return Ok(Handled::Close);
         }
-        if self.shown != Some(self.list.head_line()) {
+        if self.shown != Some(self.list.text().head_line()) {
             self.show_preview();
         }
         self.check_invariants();
@@ -208,14 +209,14 @@ impl Overlay for ActionsOverlay {
         self.list.check_invariants();
         self.preview.check_invariants();
         assert!(
-            self.list.is_read_only() && self.preview.is_read_only(),
+            self.list.text().is_read_only() && self.preview.text().is_read_only(),
             "the actions are the server's"
         );
         assert!(
-            self.list.mode() != Mode::Insert,
+            self.list.text().mode() != Mode::Insert,
             "key_press takes the box out of insert mode"
         );
-        let lines = self.list.buffer().rope().line_len();
+        let lines = self.list.text().buffer().rope().line_len();
         assert!(
             self.previews.is_empty() || self.previews.len() == lines,
             "there is a preview for every action listed"
@@ -256,18 +257,18 @@ mod tests {
     #[test]
     fn a_preview_is_tinted_by_what_its_lines_say() {
         let text = "@@ line 2\n-old\n+new\nwend can't";
-        let mut tints = Vec::new();
-        diff_tints(text, &mut tints);
-        let words: Vec<_> = tints
+        let mut paints = Vec::new();
+        diff_paints(text, &mut paints);
+        let words: Vec<_> = paints
             .iter()
-            .map(|(range, content)| (&text[range.clone()], *content))
+            .map(|paint| (&text[paint.range.clone()], paint.tag))
             .collect();
         assert_eq!(
             words,
             [
-                ("@@ line 2", Content::DiffHunk),
-                ("-old", Content::DiffRemoved),
-                ("+new", Content::DiffAdded),
+                ("@@ line 2", Tag::DiffHunk),
+                ("-old", Tag::DiffRemoved),
+                ("+new", Tag::DiffAdded),
             ]
         );
     }

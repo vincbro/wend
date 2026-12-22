@@ -1,13 +1,21 @@
 use std::result;
 
-use crate::{buffer, config};
+use crate::{config, text};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("buffer operation failed")]
-    Buffer(#[from] buffer::Error),
+    // Boxed since a config error is large and the text one next to it is not. It is the source,
+    // so a message that walks the sources says what made the config invalid.
     #[error("config is invalid")]
-    Config(#[from] config::Error),
+    Config(#[source] Box<config::Error>),
+    #[error("text operation failed")]
+    Text(#[from] text::Error),
+}
+
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        Self::Config(Box::new(error))
+    }
 }
 
 pub type Result<T> = result::Result<T, Error>;

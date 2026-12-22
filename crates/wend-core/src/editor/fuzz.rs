@@ -6,7 +6,10 @@ use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path, ti
 use crop::Rope;
 use proptest::{collection, prelude::*};
 
-use super::{Editor, FRAME_COUNT};
+use super::{
+    Editor, FRAME_COUNT,
+    workspace::testing::{into_loader, texts},
+};
 use crate::{
     FilePath,
     config::{Config, LanguageSettings},
@@ -21,7 +24,8 @@ use crate::{
     places::Places,
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
-    text_box::fuzz as text_box_fuzz,
+    text::fuzz as text_fuzz,
+    text_box,
 };
 
 /// The tags a grammar is answered for: languages that exist, and one that doesn't.
@@ -136,16 +140,16 @@ fn call() -> impl Strategy<Value = Call> {
         key
     });
     let action = prop_oneof![
-        4 => text_box_fuzz::text_box_action().prop_map(Action::TextBox),
+        4 => text_box::fuzz::text_box_action().prop_map(Action::TextBox),
         1 => Just(Action::Editor(EditorAction::OpenTestOverlay)),
         1 => Just(Action::Editor(EditorAction::OpenCommandLine)),
         1 => Just(Action::Editor(EditorAction::OpenSearch(SearchKind::Files))),
         1 => Just(Action::Editor(EditorAction::Shell("ls".into()))),
         1 => Just(Action::Scratch(ScratchAction::Save(None))),
     ];
-    let area = text_box_fuzz::area();
+    let area = text_fuzz::area();
     let bytes = prop_oneof![
-        4 => text_box_fuzz::text().prop_map(String::into_bytes),
+        4 => text_fuzz::text().prop_map(String::into_bytes),
         1 => collection::vec(any::<u8>(), 0..16),
     ];
     let wide_area = (260..=320u16, 1..=4u16).prop_map(|(cols, rows)| Area::new(cols, rows));
@@ -163,7 +167,7 @@ fn call() -> impl Strategy<Value = Call> {
         2 => resize_area.prop_map(Call::Resize),
         2 => (0..PATHS.len(), bytes).prop_map(|(path, bytes)| Call::File { path, bytes }),
         1 => (0..PATHS.len()).prop_map(|path| Call::Missing { path }),
-        1 => (0..PATHS.len(), prop::option::of(0..PATHS.len()), text_box_fuzz::text())
+        1 => (0..PATHS.len(), prop::option::of(0..PATHS.len()), text_fuzz::text())
             .prop_map(|(path, from, text)| Call::Saved { path, from, text }),
         1 => (0..PATHS.len(), 0..PATHS.len())
             .prop_map(|(from, to)| Call::Renamed { from, to }),
@@ -174,7 +178,7 @@ fn call() -> impl Strategy<Value = Call> {
         )
             .prop_map(|(path, version, found)| Call::Diagnostics { path, version, found }),
         1 => (0..2usize, 0..5usize).prop_map(|(root, state)| Call::Server { root, state }),
-        1 => (0..2usize, text_box_fuzz::text())
+        1 => (0..2usize, text_fuzz::text())
             .prop_map(|(root, text)| Call::ServerLog { root, text }),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenServers))),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenFileDiagnostics))),
@@ -194,11 +198,11 @@ fn call() -> impl Strategy<Value = Call> {
         )
             .prop_map(|(tag, bytes)| Call::Grammar { tag, bytes }),
         1 => any::<bool>().prop_map(|is_trusted| Call::Start { is_trusted }),
-        2 => (0..5usize, 0..PATHS.len(), text_box_fuzz::text())
+        2 => (0..5usize, 0..PATHS.len(), text_fuzz::text())
             .prop_map(|(kind, path, reason)| Call::Failed { kind, path, reason }),
-        2 => (1..=4u64, text_box_fuzz::text())
+        2 => (1..=4u64, text_fuzz::text())
             .prop_map(|(id, text)| Call::SearchResults { id, text }),
-        2 => (1..=4u64, text_box_fuzz::text())
+        2 => (1..=4u64, text_fuzz::text())
             .prop_map(|(id, text)| Call::ShellOutput { id, text }),
         1 => (1..=4u64, prop::option::of(0..3i32))
             .prop_map(|(id, status)| Call::ShellExit { id, status }),
@@ -505,7 +509,7 @@ impl Frontend {
     /// Checks that the frontend knows every document as it is now, since the editor tells it
     /// before a call returns, so a server is never behind what is shown.
     fn check_told(&self) {
-        for (path, rope) in self.editor.workspace.texts(&self.editor.scratch) {
+        for (path, rope) in texts(&self.editor.workspace, &self.editor.scratch) {
             let told = self.told.get(path).map(|told| &told.rope);
             assert!(
                 told == Some(rope),
@@ -521,7 +525,7 @@ impl Frontend {
 impl Frontend {
     /// Checks that what is said of an open document is placed in its text, or lost.
     fn check_placed(&self) {
-        for (path, rope) in self.editor.workspace.texts(&self.editor.scratch) {
+        for (path, rope) in texts(&self.editor.workspace, &self.editor.scratch) {
             for report in self.editor.diagnostics.reports(path) {
                 check_ranges(report.ranges(), path, rope);
             }
@@ -567,7 +571,7 @@ proptest! {
 
     #[test]
     fn no_sequence_of_inputs_breaks_the_invariants(
-        area in text_box_fuzz::area(),
+        area in text_fuzz::area(),
         batches in collection::vec(collection::vec(call(), 1..5), 0..16),
     ) {
         let loader = LOADER.take().unwrap_or_else(|| Loader::new().unwrap());
@@ -581,6 +585,6 @@ proptest! {
             frontend.run_all(batch);
             frontend.editor.check_invariants();
         }
-        LOADER.set(Some(frontend.editor.workspace.into_loader()));
+        LOADER.set(Some(into_loader(frontend.editor.workspace)));
     }
 }

@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Content, Rect},
+    frame::Rect,
     input::{
         action::{Action, FlowAction, OverlayAction, OverlayKind},
         key::Key,
@@ -16,6 +16,7 @@ use crate::{
     layout::{Canvas, Element},
     output::Output,
     text_box::StyledText,
+    theme::Tag,
 };
 
 const WIDTH: u8 = 70;
@@ -74,25 +75,21 @@ impl FlowOverlay {
                 styled.newline();
             }
             let is_active = *choice == FlowChoice::SetFlow(current);
-            let name_color = if is_active {
-                Content::DiffAdded
-            } else {
-                Content::Info
-            };
+            let name_color = if is_active { Tag::DiffAdded } else { Tag::Info };
             if is_active {
-                styled.push_styled("● ", Content::DiffAdded);
+                styled.push_styled("● ", Tag::DiffAdded);
             } else {
                 styled.push("  ");
             }
             if let Some((name, desc)) = label.split_once(" — ") {
                 styled.push_styled(name, name_color);
-                styled.push_styled(" — ", Content::Border);
-                styled.push_styled(desc, Content::LineNumber);
+                styled.push_styled(" — ", Tag::Border);
+                styled.push_styled(desc, Tag::LineNumber);
             } else {
                 styled.push(label);
             }
         }
-        self.list.set_styled(&styled);
+        self.list.set_styled(&mut styled);
         self.check_invariants();
     }
 
@@ -170,14 +167,14 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{frame::Area, input::key::KeyCode};
+    use crate::{frame::Area, input::key::KeyCode, probe};
 
     #[test]
     fn picking_second_entry_selects_ask_flow() {
         let config = Config::default();
         let mut overlay = FlowOverlay::new(&config).expect("default config builds overlay");
         overlay.open(OrchestraFlow::Ideas);
-        overlay.list.resize(Rect::new(0, 0, Area::new(80, 8)));
+        probe::draw(&mut overlay.list, Rect::new(0, 0, Area::new(80, 8)));
 
         let mut requests = Vec::new();
         assert_eq!(

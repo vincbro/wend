@@ -11,11 +11,11 @@ use crate::{
     FilePath,
     actions::{self, TextEdit},
     completion::{self, CompletionAnswer, CompletionItem, Resolved, Trigger},
-    frame::Content,
     input::Mode,
     output::Output,
     overlay::{self, Place},
-    syntax::Highlight,
+    text::Paint,
+    theme::Tag,
 };
 
 #[cfg(test)]
@@ -78,7 +78,7 @@ struct MenuScratch {
     typed_spans: Vec<(usize, Option<Range<usize>>)>,
     scores: Vec<(u32, usize)>,
     text: String,
-    tints: Vec<(Range<usize>, Content)>,
+    paints: Vec<Paint>,
 }
 
 impl MenuScratch {
@@ -88,7 +88,7 @@ impl MenuScratch {
             typed_spans: Vec::new(),
             scores: Vec::new(),
             text: String::new(),
-            tints: Vec::new(),
+            paints: Vec::new(),
         }
     }
 }
@@ -538,7 +538,7 @@ impl Editor {
         }
         let (label_width, row_width) = (menu.label_width, menu.row_width);
         scratch.text.clear();
-        scratch.tints.clear();
+        scratch.paints.clear();
         for (row, &at) in menu.shown.iter().skip(menu.top).take(rows).enumerate() {
             let item = &menu.items[at];
             if row > 0 {
@@ -546,10 +546,10 @@ impl Editor {
             }
             let glyph = scratch.text.len();
             scratch.text.push(item.kind.glyph());
-            scratch.tints.push((
-                glyph..scratch.text.len(),
-                Content::Text(item.kind.highlight()),
-            ));
+            scratch.paints.push(Paint {
+                range: glyph..scratch.text.len(),
+                tag: item.kind.tag(),
+            });
             scratch.text.push(' ');
             let used = push_fitted(&item.label, label_width, &mut scratch.text);
             let mut row_cols = 2 + used;
@@ -559,9 +559,12 @@ impl Editor {
                 scratch.text.extend(iter::repeat_n(' ', gap));
                 let from = scratch.text.len();
                 let detail_cols = push_fitted(detail, room, &mut scratch.text);
-                scratch
-                    .tints
-                    .push((from..scratch.text.len(), Content::Text(Highlight::Comment)));
+                // A detail of nothing has nothing to paint
+                let is_painted = scratch.text.len() > from;
+                scratch.paints.extend(is_painted.then_some(Paint {
+                    range: from..scratch.text.len(),
+                    tag: Tag::Comment,
+                }));
                 row_cols += gap + detail_cols;
             }
             // Every row is as wide as the widest, so the box is as wide for every entry
@@ -576,20 +579,20 @@ impl Editor {
                 menu.selected + 1,
                 menu.shown.len()
             );
-            scratch.tints.push((
-                from + 1..scratch.text.len(),
-                Content::Text(Highlight::Comment),
-            ));
+            scratch.paints.push(Paint {
+                range: from + 1..scratch.text.len(),
+                tag: Tag::Comment,
+            });
         }
         let marked = menu.selected - menu.top;
         let item = &menu.items[menu.shown[menu.selected]];
         if !item.extra.is_empty() && actions::check_edits(&item.extra, rope).is_none() {
             let preview = actions::preview(&item.extra, rope);
-            push_preview_diff(&preview, row_width, &mut scratch.text, &mut scratch.tints);
+            push_preview_diff(&preview, row_width, &mut scratch.text, &mut scratch.paints);
         }
         let suggestion = suggestion_for(item, rope, head);
         self.overlays
-            .show_menu(&scratch.text, &scratch.tints, marked, suggestion);
+            .show_menu(&scratch.text, &scratch.paints, marked, suggestion);
     }
 
     fn close_menu(&mut self) {
@@ -748,17 +751,17 @@ impl Editor {
     }
 }
 
-/// Appends a divider and the fitted diff lines of `preview` to `text` and `tints`.
-fn push_preview_diff(
-    preview: &str,
-    row_width: usize,
-    text: &mut String,
-    tints: &mut Vec<(Range<usize>, Content)>,
-) {
+/// Appends a divider and the fitted diff lines of `preview` to `text` and `paints`.
+fn push_preview_diff(preview: &str, row_width: usize, text: &mut String, paints: &mut Vec<Paint>) {
     let from = text.len();
     text.push('\n');
     text.extend(iter::repeat_n('─', row_width));
-    tints.push((from + 1..text.len(), Content::Text(Highlight::Comment)));
+    // A menu with no width has a divider of nothing, which has nothing to paint
+    let is_painted = text.len() > from + 1;
+    paints.extend(is_painted.then_some(Paint {
+        range: from + 1..text.len(),
+        tag: Tag::Comment,
+    }));
     let base = text.len() + 1;
     text.push('\n');
     for (index, line) in preview.split('\n').enumerate() {
@@ -767,7 +770,7 @@ fn push_preview_diff(
         }
         push_fitted(line, row_width, text);
     }
-    overlay::extend_diff_tints(&text[base..], base, tints);
+    overlay::extend_diff_paints(&text[base..], base, paints);
 }
 
 /// What taking `item` would put after what is typed, when that is only more of the word and the
@@ -795,10 +798,11 @@ mod tests {
             Input,
             key::{Key, KeyCode},
         },
+        probe,
     };
 
     fn editor() -> Editor {
-        let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(80, 24), &probe::still(Config::default())).unwrap();
         let path = FilePath::new(Path::new("/a.txt")).unwrap();
         editor.apply(Input::File {
             path: path.clone(),
@@ -1016,7 +1020,6 @@ mod tests {
         }]);
         offer(&mut editor, id, vec![with_import], false);
 
-        editor.finish_sliding();
         let frame = editor.frame();
         let drawn: String = (0..frame.area().rows)
             .flat_map(|row| {
@@ -1136,5 +1139,23 @@ mod tests {
         control(&mut editor, 'y');
 
         assert_eq!(text(&editor), "v.p\n");
+    }
+
+    #[test]
+    fn a_preview_under_a_menu_with_no_width_paints_no_empty_divider() {
+        let mut text = String::from("row");
+        let mut paints = Vec::new();
+
+        push_preview_diff("-old\n+new", 0, &mut text, &mut paints);
+
+        let empty: Vec<_> = paints
+            .iter()
+            .filter(|paint| paint.range.is_empty())
+            .collect();
+        assert_eq!(
+            empty,
+            Vec::<&Paint>::new(),
+            "a paint has bytes or is left out"
+        );
     }
 }

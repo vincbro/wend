@@ -6,9 +6,10 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::{
     config::notation,
-    frame::{Area, Cell, CellPosition, Content, Grapheme, Look, Rect},
+    frame::{Area, Cell, CellPosition, Grapheme, Look, Rect},
     input::key::Key,
     layout::{self, Canvas, text},
+    theme::Tag,
 };
 
 const MAX_ROWS: usize = 16;
@@ -74,7 +75,7 @@ pub(crate) fn render(
     let rect = Rect::new(col, row, Area::new(box_cols, box_rows));
 
     clear_rect(rect, canvas);
-    layout::draw_outline(rect, Content::Border, canvas);
+    layout::draw_outline(rect, Tag::Border, canvas);
 
     if rect.area.cols > 4 {
         let title_rect = Rect::new(
@@ -82,7 +83,7 @@ pub(crate) fn render(
             rect.row,
             Area::new(rect.area.cols.saturating_sub(4), 1),
         );
-        let look = Look::from(Content::Info);
+        let look = Look::from(Tag::Info);
         let mut cursor = text::write(canvas, title_rect, 0, 0, " ", look);
         for (index, &key) in prefix.iter().enumerate() {
             if index > 0 {
@@ -102,8 +103,8 @@ pub(crate) fn render(
             rect.area.rows.saturating_sub(2),
         ),
     );
-    let key_look = Look::from(Content::Info);
-    let description_look = Look::from(Content::Plain);
+    let key_look = Look::from(Tag::Info);
+    let description_look = Look::from(Tag::Plain);
     for (line, &(key, description)) in entries[..visible_count].iter().enumerate() {
         let row_index: u16 = line.saturating_as();
         write_hint_key(key, leader, &mut label_buf);
@@ -131,7 +132,7 @@ fn write_hint_key(key: Key, leader: Key, out: &mut String) {
 fn clear_rect(rect: Rect, canvas: &mut Canvas<'_>) {
     let blank = Cell {
         grapheme: Grapheme::from_char(' '),
-        look: Look::from(Content::Plain),
+        look: Look::from(Tag::Plain),
         ..Cell::default()
     };
     for row in rect.row..rect.row.saturating_add(rect.area.rows) {

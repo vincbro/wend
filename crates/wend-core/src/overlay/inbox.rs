@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         Mode,
         action::{Action, InboxAction, OverlayAction, OverlayKind},
@@ -17,6 +17,7 @@ use crate::{
     layout::{Canvas, Element},
     output::{HarnessOutput, Output},
     text_box::{StyledText, TextBox},
+    theme::Tag,
 };
 
 const WIDTH: u8 = 85;
@@ -50,9 +51,9 @@ impl InboxOverlay {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut list = TextBox::new(empty, config, Target::Overlay(OverlayKind::Inbox))?;
-        list.set_read_only(true);
+        list.text_mut().set_read_only(true);
         list.set_searchable(true);
-        list.set_growable();
+        list.text_mut().set_growable();
 
         let form = QuestionForm::new(config)?;
         let mut overlay = Self {
@@ -127,7 +128,7 @@ impl InboxOverlay {
         if styled.is_empty() {
             styled.push_styled(
                 "(inbox empty — questions from tasks or orchestra appear here)",
-                Content::LineNumber,
+                Tag::LineNumber,
             );
         }
         styled.apply(&mut self.list);
@@ -200,8 +201,8 @@ impl Overlay for InboxOverlay {
         }
 
         let handled = self.list.key_press(key, requests);
-        if self.list.mode() == Mode::Insert {
-            self.list.set_mode(Mode::Normal);
+        if self.list.text().mode() == Mode::Insert {
+            self.list.text_mut().set_mode(Mode::Normal);
         }
         let pick = Action::Overlay(OverlayAction::Inbox(InboxAction::Pick));
         if !requests.contains(&pick) {
@@ -209,7 +210,7 @@ impl Overlay for InboxOverlay {
             return Ok(handled);
         }
         requests.retain(|action| *action != pick);
-        if let Some(item) = self.items.get(self.list.head_line()).cloned()
+        if let Some(item) = self.items.get(self.list.text().head_line()).cloned()
             && item.status == InboxStatus::Open
         {
             self.start_question(&item);
@@ -251,9 +252,9 @@ impl Overlay for InboxOverlay {
         }
         self.list.check_invariants();
         self.form.check_invariants();
-        assert!(self.list.is_read_only(), "inbox list is read-only");
+        assert!(self.list.text().is_read_only(), "inbox list is read-only");
         assert!(
-            self.list.mode() != Mode::Insert,
+            self.list.text().mode() != Mode::Insert,
             "inbox list never enters insert mode"
         );
     }
@@ -284,23 +285,23 @@ impl Element for InboxOverlay {
 
 fn append_inbox_row(item: &InboxItem, styled: &mut StyledText) {
     let (status, color) = match item.status {
-        InboxStatus::Open => ("Open", Content::Warning),
-        InboxStatus::Answered => ("Answered", Content::DiffAdded),
-        InboxStatus::Escalated => ("Escalated", Content::Error),
-        InboxStatus::Dismissed => ("Dismissed", Content::LineNumber),
+        InboxStatus::Open => ("Open", Tag::Warning),
+        InboxStatus::Answered => ("Answered", Tag::DiffAdded),
+        InboxStatus::Escalated => ("Escalated", Tag::Error),
+        InboxStatus::Dismissed => ("Dismissed", Tag::LineNumber),
     };
     styled.push_styled(&format!("[{status}] "), color);
-    styled.push_styled(&format!("({}) ", item.from), Content::Info);
+    styled.push_styled(&format!("({}) ", item.from), Tag::Info);
     styled.push(item.summary());
     if !item.options.is_empty() && item.status == InboxStatus::Open {
         let kind = if item.multi { "multi" } else { "choice" };
         styled.push_styled(
             &format!(" [{} {kind}]", item.options.len()),
-            Content::LineNumber,
+            Tag::LineNumber,
         );
     }
     if let Some(answer) = item.answer_summary() {
-        styled.push_styled("  → ", Content::DiffAdded);
+        styled.push_styled("  → ", Tag::DiffAdded);
         styled.push(&answer);
     }
 }

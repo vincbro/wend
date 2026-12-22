@@ -1,16 +1,13 @@
 //! Drives a buffer with random calls, checks its invariants after each one (S-INVARIANTS)
 //! and compares its text with a plain `String` that gets the same edits.
 
-use std::sync::Arc;
+use std::ops::Range;
 
 use crop::Rope;
 use proptest::{collection, option, prelude::*};
 
-use super::{Buffer, Error};
-use crate::{
-    syntax::{Grammar, LanguageTag, Loader, tests as syntax_tests},
-    text_box::fuzz as text_box_fuzz,
-};
+use super::{Buffer, Error, Point};
+use crate::text::fuzz as text_fuzz;
 
 /// One public call on a buffer, with its arguments. Edit ranges are fractions of the text
 /// the buffer holds when the call runs, so they are always inside it.
@@ -25,58 +22,33 @@ enum Call {
     /// A save that is written, of the given text, or of the one there when it is None.
     Saved(Option<String>),
     Update(Vec<u8>),
-    SetLanguage(Option<&'static str>),
-    Attach,
-    Reparse,
     TakeChanges,
 }
 
-/// The text of an edit: mostly what any text box takes, and often code with strings in it, so
-/// that the overlay of strings that the grammar of the test has always has something to parse.
+/// The text of an edit: mostly what any text box takes, and sometimes whole lines, for the rows
+/// and columns of the edits to move.
 fn edit_text() -> impl Strategy<Value = String> {
     prop_oneof![
-        4 => text_box_fuzz::text(),
-        1 => Just("\"fn a() {}\"".to_owned()),
-        1 => Just("let s = \"x\";".to_owned()),
-        1 => Just("\"".to_owned()),
-        1 => Just("fn a() {}".to_owned()),
+        4 => text_fuzz::text(),
+        1 => Just("fn a() {}\n".to_owned()),
+        1 => Just("\n\nx".to_owned()),
     ]
 }
 
 fn call() -> impl Strategy<Value = Call> {
-    let language = prop_oneof![Just(None), Just(Some("rust")), Just(Some("other"))];
     // Mostly text, sometimes bytes that aren't UTF-8
     let bytes = prop_oneof![
-        4 => text_box_fuzz::text().prop_map(String::into_bytes),
+        4 => text_fuzz::text().prop_map(String::into_bytes),
         1 => collection::vec(any::<u8>(), 0..16),
     ];
     prop_oneof![
         8 => (any::<usize>(), any::<usize>(), edit_text())
             .prop_map(|(at, len, text)| Call::Edit { at, len, text }),
         1 => Just(Call::Revert),
-        1 => option::of(text_box_fuzz::text()).prop_map(Call::Saved),
+        1 => option::of(text_fuzz::text()).prop_map(Call::Saved),
         1 => bytes.prop_map(Call::Update),
-        1 => language.prop_map(Call::SetLanguage),
-        1 => Just(Call::Attach),
-        1 => Just(Call::Reparse),
         2 => Just(Call::TakeChanges),
     ]
-}
-
-/// Parses `buffer` and does with a language the text names what the editor does: says what it is,
-/// which is the Rust grammar, and parses again.
-fn settle(buffer: &mut Buffer, loader: &mut Loader, grammar: &Arc<Grammar>) {
-    buffer.reparse(loader).unwrap();
-    loop {
-        let waiting: Vec<String> = buffer.waiting_injections().map(str::to_owned).collect();
-        if waiting.is_empty() {
-            return;
-        }
-        for name in waiting {
-            buffer.resolve_injection(&name, Some(grammar));
-        }
-        buffer.reparse(loader).unwrap();
-    }
 }
 
 /// Moves `byte` back onto a char boundary of `text`.
@@ -95,21 +67,34 @@ struct Model {
 }
 
 impl Model {
-    /// Checks that the highlights of the buffer, once it is parsed, are of the text that is there
-    /// and not of text that is gone, and that they come in the order they start, whichever layer
-    /// they are from.
-    fn check_highlights(&self, buffer: &mut Buffer) {
-        let len = self.text.len();
-        let found: Vec<_> = buffer.highlights(0..len).collect();
-        assert!(
-            found.iter().all(|(bytes, _)| bytes.end <= len),
-            "a parse leaves no tree of text that is gone, got {found:?} over {len} bytes"
+    /// Where `byte` is in `text`, by counting the line breaks before it.
+    fn point_in(text: &str, byte: usize) -> Point {
+        let before = &text[..byte];
+        Point {
+            row: before.matches('\n').count(),
+            column: byte - before.rfind('\n').map_or(0, |at| at + 1),
+        }
+    }
+
+    /// Checks that the edit the buffer listed last is the one that was made, with its rows and
+    /// columns counted by hand in the text from before it and the text after it.
+    fn check_located(&self, buffer: &Buffer, before: &str, range: &Range<usize>, text: &str) {
+        let last = buffer
+            .located_since(buffer.version() - 1)
+            .expect("the edit that made the version is listed")
+            .last()
+            .copied()
+            .expect("and it is the only one since");
+        assert_eq!(
+            last.change(),
+            super::Change::new(range.start, range.len(), text.len())
         );
-        assert!(
-            found
-                .windows(2)
-                .all(|pair| pair[0].0.start <= pair[1].0.start),
-            "the highlights of every layer are merged in the order they start, got {found:?}"
+        assert_eq!(last.start(), Self::point_in(before, range.start));
+        assert_eq!(last.old_end(), Self::point_in(before, range.end));
+        assert_eq!(
+            last.new_end(),
+            Self::point_in(&self.text, range.start + text.len()),
+            "the new end is measured in the text after the edit"
         );
     }
 
@@ -118,9 +103,14 @@ impl Model {
             Call::Edit { at, len, text } => {
                 let start = snap(&self.text, at % (self.text.len() + 1));
                 let end = snap(&self.text, (start + len % 8).min(self.text.len()));
+                let before = self.text.clone();
+                let version = buffer.version();
                 buffer.edit(start..end, &text);
                 self.text.replace_range(start..end, &text);
                 self.is_dirty |= start != end || !text.is_empty();
+                if buffer.version() > version {
+                    self.check_located(buffer, &before, &(start..end), &text);
+                }
             }
             Call::TakeChanges => drop(buffer.take_changes()),
             Call::Revert => {
@@ -147,14 +137,6 @@ impl Model {
                     "bytes that aren't UTF-8 are refused"
                 ),
             },
-            Call::SetLanguage(tag) => buffer.set_language(tag.map(LanguageTag::new)),
-            Call::Attach => syntax_tests::with_rust_in_strings(|_, grammar| buffer.attach(grammar)),
-            Call::Reparse => {
-                syntax_tests::with_rust_in_strings(|loader, grammar| {
-                    settle(buffer, loader, grammar);
-                });
-                self.check_highlights(buffer);
-            }
         }
     }
 }
@@ -162,7 +144,7 @@ impl Model {
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
-        initial in text_box_fuzz::text(),
+        initial in text_fuzz::text(),
         calls in collection::vec(call(), 0..40),
     ) {
         let mut buffer = Buffer::from_bytes(initial.as_bytes()).unwrap();
@@ -172,11 +154,25 @@ proptest! {
             is_dirty: false,
         };
 
+        let id = buffer.id();
         for call in calls {
             let before = (buffer.rope().clone(), buffer.version());
+            let replaces = matches!(call, Call::Revert | Call::Update(_));
             model.run(call, &mut buffer);
             buffer.check_invariants();
+            prop_assert_eq!(buffer.id(), id, "no call makes it another buffer");
             prop_assert!(buffer.version() >= before.1, "the version never goes down");
+            match buffer.located_since(before.1) {
+                Some(edits) => prop_assert_eq!(
+                    u64::try_from(edits.count()).unwrap(),
+                    buffer.version() - before.1,
+                    "one edit is listed for each version the text went up"
+                ),
+                None => prop_assert!(
+                    replaces && buffer.version() > before.1,
+                    "only a call that replaced the text leaves no edits to follow it by"
+                ),
+            }
             prop_assert!(
                 buffer.version() > before.1 || *buffer.rope() == before.0,
                 "the version goes up with every change of the text"

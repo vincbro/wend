@@ -7,10 +7,11 @@ use wend_ui::{Animator, Fixed, Id, Layout, Size, Source, Spec};
 
 use super::servers;
 use crate::{
-    frame::{Content, Look, Rect},
+    frame::{Look, Rect},
     input::Mode,
     layout::{Canvas, text},
     server::ServerState,
+    theme::Tag,
 };
 
 /// What the row says of the document shown.
@@ -111,7 +112,7 @@ struct Piece<'a> {
     /// The columns between it and the piece before it.
     gap: usize,
     text: &'a str,
-    content: Content,
+    content: Tag,
 }
 
 /// The bottom row of the editor: the mode on the left, the name of the file in the middle of
@@ -310,24 +311,24 @@ impl StatusBar {
             text,
             content,
         };
-        let plain = Content::Status;
+        let plain = Tag::Status;
         let has_percent = least <= Segment::ServerPercent && !self.server_percent.is_empty();
         let mark_gap = if has_percent { 1 } else { 2 };
         [
-            piece(HARNESS, Segment::Harness, 2, &self.harness, Content::Info),
+            piece(HARNESS, Segment::Harness, 2, &self.harness, Tag::Info),
             piece(
                 ERRORS,
                 Segment::Counts,
                 2,
                 &*self.error_count,
-                Content::StatusError,
+                Tag::StatusError,
             ),
             piece(
                 WARNINGS,
                 Segment::Counts,
                 1,
                 &self.warning_count,
-                Content::StatusWarning,
+                Tag::StatusWarning,
             ),
             // Before the mark, since the row is right aligned: what appears here moves neither the
             // mark nor the name
@@ -471,7 +472,7 @@ impl StatusBar {
         let mut canvas = canvas.clipped(rect);
         // The background reaches the end of the row, past what is said
         for col in 0..rect.area.width() {
-            text::write(&mut canvas, rect, 0, col, " ", Look::from(Content::Status));
+            text::write(&mut canvas, rect, 0, col, " ", Look::from(Tag::Status));
         }
         if rect.area.width() < MODE_COLS {
             return;
@@ -487,13 +488,13 @@ impl StatusBar {
             text::write(&mut canvas, at, 0, 0, text, Look::from(content));
         };
         let (mode, content) = match self.mode {
-            Mode::Normal => (" NOR ", Content::StatusNormal),
-            Mode::Select => (" SEL ", Content::StatusSelect),
-            Mode::Insert => (" INS ", Content::StatusInsert),
+            Mode::Normal => (" NOR ", Tag::StatusNormal),
+            Mode::Select => (" SEL ", Tag::StatusSelect),
+            Mode::Insert => (" INS ", Tag::StatusInsert),
         };
         write(MODE, mode, content);
         if let Some(name) = layout.rect(NAME).map(units::to_cells) {
-            let style = Look::from(Content::Status);
+            let style = Look::from(Tag::Status);
             let end = text::write(&mut canvas, name, 0, 0, &self.name, style);
             if let Some(frame) = self.saving {
                 let frame = spinner::FRAMES[usize::from(frame) % spinner::FRAMES.len()];

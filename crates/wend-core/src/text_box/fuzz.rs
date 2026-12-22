@@ -1,24 +1,27 @@
-//! Drives a text box with random calls and checks its invariants after each one (S-INVARIANTS).
+//! Drives a text box with random calls and checks its invariants after each one (S-INVARIANTS),
+//! with the text checked against the model of the text's own fuzz test.
 
-use std::num::NonZeroUsize;
+use std::{mem, num::NonZeroUsize};
 
 use proptest::{collection, prelude::*};
-use unicode_segmentation::UnicodeSegmentation;
 
-use super::{
-    Direction, Motion, Selection, TextBox, annotations::AnnotationList, hover_box::HoverBox,
-};
+use super::{TextBox, annotations::AnnotationList, hover_box::HoverBox};
 use crate::{
-    buffer::Buffer,
-    config::{Config, Target},
+    buffer::{Buffer, Change, Changes},
+    config::{Config, Level, Target},
     diagnostics::Severity,
-    frame::{Area, Rect},
+    frame::{Area, Frame, Rect},
     input::{
-        Mode,
-        action::TextBoxAction,
+        action::{TextAction, TextBoxAction},
         key::{Key, KeyCode, Modifiers},
     },
-    layout::Element,
+    layout::{Canvas, Element},
+    probe,
+    text::{
+        PaintSource, Selection, TextSettings,
+        fuzz::{PaintModel, TextModel, direction, problems_of, rect, severity, text, text_action},
+        tests::paints_of,
+    },
 };
 
 /// One public call on a text box, with its arguments.
@@ -27,63 +30,144 @@ enum Call {
     Perform(TextBoxAction),
     Resize(Rect),
     CursorPosition,
+    /// Draws the box, which lays it out and draws what the owner and the prompt put over it.
+    Draw,
     Update(String),
-    /// Stretches to draw as wrong, as starts and lengths that may be past the text.
-    Mark(Vec<(usize, usize)>),
+    /// What is said to be wrong, as starts, lengths and severities, the stretches possibly past
+    /// the text.
+    Mark(Vec<(usize, usize, Severity)>),
+    /// Says again what is wrong, as the editor does when its diagnostics changed: the ranges the
+    /// diagnostics hold, which followed the edits of the text since they were said.
+    Annotate,
+    /// Lends the box next to the cursor, and brings it up to date.
     LendHover,
+    EndHover,
+    HoverOff(bool),
+    /// Settings that show the annotations as bad as `Level` says and worse, as a new config does.
+    Diagnostics(Level),
     OpenBuffer(String),
-    /// What `Motion::Match` looks for, and what a prompt searches from.
+    /// What a match action looks for, and what a prompt searches from.
     Query(String, usize),
     Freeze(bool),
+    /// A key for the prompt, sent only while it is open, so it never reaches the text.
+    PromptKey(Key),
+    /// Settings that change the scroll margin, as a new config does while a prompt is open.
+    Margin(usize),
+    /// Gives the text new settings for its tab width and margin, as its owner can through
+    /// `text_mut`.
+    Settings(usize, usize),
     /// Grows the box to its text, as the owner of one that is sized by it does.
     Grow(u16),
 }
 
 impl Call {
-    fn run(self, view: &mut TextBox) {
+    fn run(self, view: &mut TextBox, model: &Model) {
         match self {
-            Self::Perform(action) => view.perform(action),
-            Self::Resize(rect) => view.resize(rect),
+            Self::Perform(action) => {
+                let is_frozen = view.text().is_frozen();
+                view.perform(action);
+                // An action is for the text, so a box lent for what is said of it is taken back
+                // by it, unless a frozen box ignored it
+                if !is_frozen {
+                    let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
+                    assert!(
+                        !view.refresh_hover(&mut hover),
+                        "{action:?} ends the loan of the box next to the cursor"
+                    );
+                }
+            }
+            Self::Resize(rect) => view.text_mut().resize(rect),
             Self::Freeze(is_frozen) => view.set_frozen(is_frozen),
+            Self::PromptKey(key) => {
+                if view.is_finding() {
+                    view.key_press(key, &mut vec![]);
+                }
+            }
+            Self::Margin(margin) => {
+                let mut config = Config::default();
+                config.scroll.margin = margin;
+                view.set_config(&config).unwrap();
+                assert_eq!(
+                    view.text().settings(),
+                    TextSettings::from(&config),
+                    "a config reaches the text"
+                );
+            }
+            Self::Settings(tab_width, margin) => {
+                let settings = TextSettings {
+                    tab_width: NonZeroUsize::new(tab_width).unwrap(),
+                    scroll_margin: margin,
+                };
+                view.text_mut().set_settings(settings);
+                assert_eq!(view.text().settings(), settings);
+            }
+            Self::Diagnostics(level) => {
+                let mut config = Config::default();
+                config.diagnostics.underline = level;
+                config.diagnostics.hover = level;
+                view.set_config(&config).unwrap();
+            }
+            Self::EndHover => view.end_hover(),
+            Self::HoverOff(is_off) => view.set_hover_off(is_off),
             Self::Grow(max) => {
-                view.set_growable();
-                let rect = view.rect();
+                view.text_mut().set_growable();
+                let rect = view.text().rect();
                 let rows = view.rows(rect.area.cols, max);
                 assert!(rows <= max, "never more than asked for");
-                view.resize(Rect::new(
+                view.text_mut().resize(Rect::new(
                     rect.col,
                     rect.row,
                     Area::new(rect.area.cols, rows),
                 ));
             }
             Self::CursorPosition => {
-                view.cursor_position();
+                view.text_mut().cursor_position();
+            }
+            Self::Draw => {
+                let rect = view.text().rect();
+                let mut frame = Frame::new(rect.area, None);
+                view.render(rect, &mut Canvas::root(&mut frame, &probe::theme()));
+                assert!(
+                    !view.is_dirty(),
+                    "drawing the box takes back what was dirty"
+                );
             }
             Self::LendHover => {
                 let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
-                view.lend_hover(&mut hover);
+                let is_lent = view.lend_hover(&mut hover);
+                assert_eq!(
+                    view.refresh_hover(&mut hover),
+                    is_lent,
+                    "what is lent is still to be shown right after, or it was never lent"
+                );
+                hover.check_invariants();
             }
-            Self::Mark(marks) => {
-                let mut list = AnnotationList::default();
-                for (start, len) in marks {
-                    let annotation = list.add(start..start + len, Severity::Error);
-                    annotation.message.push_str("wrong");
-                }
-                view.set_annotations(&mut list);
-            }
+            Self::Mark(marks) => view.set_annotations(&mut list_of(&marks)),
+            Self::Annotate => view.set_annotations(&mut list_of(&model.annotations)),
             Self::Update(text) => view.update(text.as_bytes()).unwrap(),
             Self::Query(query, from) => {
                 view.set_query(&query);
-                let origin = Selection::point(from.min(view.buffer().rope().byte_len()));
-                view.find_from(&query, view.selection());
+                let origin = Selection::point(from.min(view.text().buffer().rope().byte_len()));
+                let selection = view.text().selection();
+                view.find_from(&query, selection);
                 // The origin may be inside a grapheme, which the selection snaps
-                view.restore_selection(origin);
+                view.text_mut().restore_selection(origin);
             }
             Self::OpenBuffer(text) => {
                 view.open_buffer(Buffer::from(text.as_str()));
             }
         }
     }
+}
+
+/// The list of annotations `marks` say, as starts, lengths and severities.
+fn list_of(marks: &[(usize, usize, Severity)]) -> AnnotationList {
+    let mut list = AnnotationList::default();
+    for &(start, len, severity) in marks {
+        let annotation = list.add(start..start + len, severity);
+        annotation.message.push_str("wrong");
+    }
+    list
 }
 
 /// Keys the default bindings start combos with, others they leave unbound, and the named keys.
@@ -106,75 +190,22 @@ pub(crate) fn key() -> impl Strategy<Value = Key> {
     })
 }
 
-/// Text made of the pieces that break naive code: wide, zero-width and combining glyphs,
-/// tabs, both line breaks and empty lines.
-pub(crate) fn text() -> impl Strategy<Value = String> {
-    let pieces = prop::sample::select(vec![
-        "a",
-        "b",
-        " ",
-        "\t",
-        "\n",
-        "\r\n",
-        "\n\n",
-        "é",
-        "e\u{301}",
-        "漢",
-        "🦀",
-        "👨‍👩‍👧",
-        "\u{200b}",
-        "word_word",
-        "a line long enough to wrap around a narrow view, more than once",
-    ]);
-    collection::vec(pieces, 0..40).prop_map(|pieces| pieces.concat())
-}
-
-/// From no cells at all to wider than the text ever gets.
-pub(crate) fn rect() -> impl Strategy<Value = Rect> {
-    (0..=150u16, 0..=12u16).prop_map(|(cols, rows)| Rect::new(0, 0, Area::new(cols, rows)))
-}
-
-/// Any size a terminal reports, from no cells at all to a big one.
-pub(crate) fn area() -> impl Strategy<Value = Area> {
-    (0..=150u16, 0..=40u16).prop_map(|(cols, rows)| Area::new(cols, rows))
-}
-
-fn direction() -> impl Strategy<Value = Direction> {
-    prop_oneof![Just(Direction::Backward), Just(Direction::Forward)]
-}
-
-fn motion() -> impl Strategy<Value = Motion> {
-    prop_oneof![
-        direction().prop_map(Motion::Horizontal),
-        direction().prop_map(Motion::Vertical),
-        direction().prop_map(Motion::Word),
-        direction().prop_map(Motion::Line),
-        direction().prop_map(Motion::Page),
-        direction().prop_map(Motion::File),
-        direction().prop_map(Motion::Match),
-    ]
-}
-
-fn mode() -> impl Strategy<Value = Mode> {
-    prop_oneof![Just(Mode::Normal), Just(Mode::Select), Just(Mode::Insert)]
-}
-
 /// Any action a text box performs, with its arguments.
 pub(crate) fn text_box_action() -> impl Strategy<Value = TextBoxAction> {
     prop_oneof![
-        motion().prop_map(TextBoxAction::Motion),
-        mode().prop_map(TextBoxAction::Mode),
-        any::<char>().prop_map(TextBoxAction::Insert),
-        Just(TextBoxAction::Delete),
-        Just(TextBoxAction::DeleteSelection),
-        Just(TextBoxAction::OpenLine),
-        Just(TextBoxAction::CollapseSelection),
-        Just(TextBoxAction::CollapseStart),
-        Just(TextBoxAction::CollapseEnd),
-        Just(TextBoxAction::OpenLineAbove),
-        Just(TextBoxAction::SelectRow),
-        Just(TextBoxAction::Revert),
-        Just(TextBoxAction::Find),
+        12 => text_action().prop_map(TextBoxAction::Text),
+        1 => direction().prop_map(TextBoxAction::Match),
+        1 => Just(TextBoxAction::Find),
+    ]
+}
+
+fn level() -> impl Strategy<Value = Level> {
+    prop_oneof![
+        Just(Level::Error),
+        Just(Level::Warning),
+        Just(Level::Info),
+        Just(Level::Hint),
+        Just(Level::Off),
     ]
 }
 
@@ -183,253 +214,179 @@ fn call() -> impl Strategy<Value = Call> {
         8 => text_box_action().prop_map(Call::Perform),
         2 => rect().prop_map(Call::Resize),
         1 => Just(Call::CursorPosition),
+        2 => Just(Call::Draw),
+        3 => key().prop_map(Call::PromptKey),
+        1 => (0..12usize).prop_map(Call::Margin),
+        1 => (1..9usize, 0..12usize).prop_map(|(tab_width, margin)| Call::Settings(tab_width, margin)),
         1 => any::<bool>().prop_map(Call::Freeze),
         1 => (0..12_u16).prop_map(Call::Grow),
         1 => text().prop_map(Call::Update),
-        1 => collection::vec((0..80usize, 0..8usize), 0..4).prop_map(Call::Mark),
+        2 => collection::vec((0..80usize, 0..8usize, severity()), 0..4).prop_map(Call::Mark),
+        2 => Just(Call::Annotate),
         1 => Just(Call::LendHover),
+        1 => Just(Call::EndHover),
+        1 => any::<bool>().prop_map(Call::HoverOff),
+        1 => level().prop_map(Call::Diagnostics),
         1 => text().prop_map(Call::OpenBuffer),
         2 => (prop::sample::select(vec!["a", "b", "é", "ab", "漢", "A", " ", "word", ""]), 0..80usize)
             .prop_map(|(query, from)| Call::Query(query.to_owned(), from)),
     ]
 }
 
-/// Naive plain-`String` model of a `TextBox`'s text (TODO 19.3). Independently predicts the
-/// exact resulting text after every edit, revert, update, open, line-limit, read-only, and
-/// frozen transition, without sharing any rope or wrap logic with `TextBox`.
+/// What the text box should hold: the model of its text, and of what is said to be wrong with
+/// it, without sharing any logic with `TextBox`.
 struct Model {
-    text: String,
-    clean: String,
-    dirty: bool,
-    line_limit: Option<usize>,
-    read_only: bool,
-    frozen: bool,
+    text: TextModel,
+    /// What was last said to be wrong, as starts, lengths and severities.
+    annotations: Vec<(usize, usize, Severity)>,
+    /// Where what was said is now, as the owner's own ranges follow the edits of the text: a
+    /// start goes where a typed or replaced position does, an end stays where text is typed at it
+    /// and goes back to the start of what was replaced over it. What the editor says again.
+    store: Vec<(usize, usize, Severity)>,
+    /// The least severe the settings underline.
+    underline: Level,
+    is_frozen: bool,
+    /// Whether the last call made the text underline what the annotations say again.
+    is_repainted: bool,
+    /// What each byte is underlined as: what the annotations said when they were last shown, and
+    /// then whatever the text did to its bytes since.
+    underlined: PaintModel,
 }
 
 impl Model {
     fn new(initial: &str, line_limit: Option<usize>, read_only: bool) -> Self {
-        let mut model = Self {
-            text: String::new(),
-            clean: String::new(),
-            dirty: false,
-            line_limit,
-            read_only,
-            frozen: false,
-        };
-        model.open_buffer(initial);
-        model
-    }
-
-    fn open_buffer(&mut self, text: &str) {
-        self.clean = text.to_owned();
-        self.text = clip_lines(text, self.line_limit);
-        self.dirty = self.text != self.clean;
-    }
-
-    fn update(&mut self, text: &str) {
-        self.clean = text.to_owned();
-        if !self.dirty {
-            self.text = clip_lines(text, self.line_limit);
-            self.dirty = self.text != self.clean;
+        Self {
+            text: TextModel::new(initial, line_limit, read_only),
+            annotations: vec![],
+            store: vec![],
+            underline: Config::default().diagnostics.underline,
+            is_frozen: false,
+            is_repainted: false,
+            underlined: PaintModel::new(initial.len()),
         }
     }
 
     fn apply(&mut self, call: &Call, before_selection: Selection) {
-        match call {
-            Call::OpenBuffer(text) => self.open_buffer(text),
-            Call::Update(text) => self.update(text),
-            Call::Freeze(frozen) => self.frozen = *frozen,
-            Call::Perform(action) if !self.frozen && !self.read_only => {
-                self.perform(*action, before_selection);
-            }
-            Call::Perform(_)
+        // The text underlines again what it is told of after a new text, after a new config,
+        // and whenever it is told something. A text that is not replaced keeps the underlines it
+        // has moved along with its edits (an update that is of what it has, or of a box with
+        // edits, and a revert that leaves the text as it is), which is set below.
+        self.is_repainted = match call {
+            Call::OpenBuffer(_)
+            | Call::Mark(_)
+            | Call::Annotate
+            | Call::Diagnostics(_)
+            | Call::Margin(_) => true,
+            // An update and a revert are set below, once it is known whether they replace the text
+            Call::Update(_)
+            | Call::Perform(_)
             | Call::Resize(_)
             | Call::CursorPosition
-            | Call::Mark(_)
+            | Call::Draw
+            | Call::PromptKey(_)
             | Call::LendHover
+            | Call::EndHover
+            | Call::HoverOff(_)
             | Call::Query(..)
+            | Call::Freeze(_)
+            | Call::Settings(..)
+            | Call::Grow(_) => false,
+        };
+        match call {
+            Call::OpenBuffer(text) => self.text.open_buffer(text),
+            Call::Update(text) => {
+                self.is_repainted = self.text.replaces_on_update(text);
+                self.text.update(text);
+            }
+            Call::Freeze(frozen) => {
+                self.is_frozen = *frozen;
+                self.text.set_frozen(*frozen);
+            }
+            Call::Mark(annotations) => {
+                self.annotations.clone_from(annotations);
+                self.store.clone_from(annotations);
+            }
+            Call::Annotate => self.annotations.clone_from(&self.store),
+            Call::Diagnostics(level) => self.underline = *level,
+            // A config that says nothing of the annotations has the default underlines
+            Call::Margin(_) => self.underline = Config::default().diagnostics.underline,
+            Call::Perform(TextBoxAction::Text(action)) => {
+                if matches!(action, TextAction::Revert) {
+                    self.is_repainted = !self.is_frozen && self.text.replaces_on_revert();
+                }
+                self.text.perform(*action, before_selection);
+            }
+            Call::Perform(TextBoxAction::Match(_) | TextBoxAction::Find)
+            | Call::Resize(_)
+            | Call::CursorPosition
+            | Call::Draw
+            | Call::PromptKey(_)
+            | Call::LendHover
+            | Call::EndHover
+            | Call::HoverOff(_)
+            | Call::Query(..)
+            | Call::Settings(..)
             | Call::Grow(_) => {}
         }
     }
 
-    fn perform(&mut self, action: TextBoxAction, selection: Selection) {
-        match action {
-            TextBoxAction::Insert(c) => {
-                let at = selection.start();
-                if c == '\n' {
-                    let broken = broken_line(&self.text, at);
-                    self.replace_within_limit(at, at, &broken);
-                } else {
-                    let mut buf = [0; 4];
-                    let inserted = c.encode_utf8(&mut buf);
-                    self.replace_within_limit(at, at, inserted);
-                }
+    /// Takes in what became of the text in the call that `apply` was told of.
+    fn follow(&mut self, changes: &Changes) {
+        let len = self.text.text().len();
+        if let Changes::Edits(edits) = changes {
+            for edit in edits {
+                self.store = self
+                    .store
+                    .iter()
+                    .map(|&(start, len, severity)| follow_range(edit, start, len, severity))
+                    .collect();
             }
-            TextBoxAction::Delete => {
-                let to = selection.start();
-                if to > 0 {
-                    let from = prev_grapheme_start(&self.text, to);
-                    self.replace_within_limit(from, to, "");
-                }
-            }
-            TextBoxAction::DeleteSelection => {
-                let from = selection.start();
-                let to = next_grapheme_end(&self.text, selection.end());
-                if from < to {
-                    self.replace_within_limit(from, to, "");
-                }
-            }
-            TextBoxAction::OpenLine => {
-                let end = line_end(&self.text, selection.head());
-                let opened = format!("\n{}", indent_after(&self.text, end));
-                self.replace_within_limit(end, end, &opened);
-            }
-            TextBoxAction::OpenLineAbove => {
-                let start = line_start(&self.text, selection.head());
-                let opened = format!("{}\n", indent_of(&self.text, start));
-                self.replace_within_limit(start, start, &opened);
-            }
-            TextBoxAction::Revert => {
-                let clean = self.clean.clone();
-                self.text = clip_lines(&clean, self.line_limit);
-                self.dirty = self.text != self.clean;
-            }
-            TextBoxAction::Motion(_)
-            | TextBoxAction::Mode(_)
-            | TextBoxAction::CollapseSelection
-            | TextBoxAction::CollapseStart
-            | TextBoxAction::CollapseEnd
-            | TextBoxAction::InsertTyped
-            | TextBoxAction::Find
-            | TextBoxAction::SelectRow => {}
         }
-    }
-
-    fn replace_within_limit(&mut self, start: usize, end: usize, text: &str) {
-        let kept = fit_to_limit(&self.text, start, end, text, self.line_limit);
-        if start == end && kept.is_empty() {
-            return;
-        }
-        self.text.replace_range(start..end, kept);
-        // Buffer::edit marks dirty without O(N) comparison against clean_rope
-        self.dirty = true;
-    }
-}
-
-/// What breaking the line at `at` puts there: the break, the blanks of the next line, and a
-/// closer's line when the break is between an opener and its closer.
-fn broken_line(text: &str, at: usize) -> String {
-    let indent = indent_after(text, at);
-    let own = indent_of(text, at);
-    let is_closer_next = text[at..]
-        .chars()
-        .next()
-        .is_some_and(|c| matches!(c, '}' | ')' | ']'));
-    if is_closer_next && indent.len() > own.len() {
-        format!("\n{indent}\n{own}")
-    } else {
-        format!("\n{indent}")
-    }
-}
-
-/// The blanks of the line byte `at` is on, at its start.
-fn indent_of(text: &str, at: usize) -> String {
-    let start = line_start(text, at);
-    let end = line_end(text, at);
-    text[start..end]
-        .chars()
-        .take_while(|&c| c == ' ' || c == '\t')
-        .collect()
-}
-
-/// The blanks a line started at `at` has: its own, and one step more after an opener.
-fn indent_after(text: &str, at: usize) -> String {
-    let mut indent = indent_of(text, at);
-    let opens = text[line_start(text, at)..at]
-        .chars()
-        .rev()
-        .find(|c| !c.is_whitespace())
-        .is_some_and(|c| matches!(c, '{' | '(' | '['));
-    if opens {
-        indent.push_str(if indent.starts_with(' ') {
-            "    "
+        if mem::take(&mut self.is_repainted) {
+            let shown: Vec<_> = self
+                .annotations
+                .iter()
+                .copied()
+                .filter(|(_, _, severity)| self.underline.shows(*severity))
+                .collect();
+            self.underlined = PaintModel::of_lowest(&problems_of(&shown), len);
         } else {
-            "\t"
-        });
+            self.underlined.follow(changes, len);
+        }
     }
-    indent
 }
 
-fn line_count(text: &str) -> usize {
-    text.bytes().filter(|&byte| byte == b'\n').count() + 1
-}
-
-fn clip_lines(text: &str, limit: Option<usize>) -> String {
-    let Some(limit) = limit else {
-        return text.to_owned();
-    };
-    let Some((at, _)) = text.match_indices('\n').nth(limit - 1) else {
-        return text.to_owned();
-    };
-    let cut = &text[..at];
-    cut.strip_suffix('\r').unwrap_or(cut).to_owned()
-}
-
-fn fit_to_limit<'a>(
-    current: &str,
+/// Where the range `start..start + len` is after `edit`, worked out from the bytes it took away
+/// and the ones it put in, the way the diagnostics follow an edit: a start that is in what was
+/// taken away goes to the end of what replaced it, and an end that is in it goes back to where
+/// that began.
+fn follow_range(
+    edit: &Change,
     start: usize,
-    end: usize,
-    inserted: &'a str,
-    limit: Option<usize>,
-) -> &'a str {
-    let Some(limit) = limit else {
-        return inserted;
-    };
-    let removed = current[start..end]
-        .bytes()
-        .filter(|&byte| byte == b'\n')
-        .count();
-    let kept = line_count(current).saturating_sub(removed).max(1);
-    let room = limit.saturating_sub(kept);
-    let Some((at, _)) = inserted.match_indices('\n').nth(room) else {
-        return inserted;
-    };
-    let cut = &inserted[..at];
-    cut.strip_suffix('\r').unwrap_or(cut)
-}
-
-fn prev_grapheme_start(text: &str, byte: usize) -> usize {
-    text[..byte]
-        .grapheme_indices(true)
-        .next_back()
-        .map_or(0, |(at, _)| at)
-}
-
-fn next_grapheme_end(text: &str, byte: usize) -> usize {
-    if byte >= text.len() {
-        return text.len();
-    }
-    text[byte..]
-        .grapheme_indices(true)
-        .next()
-        .map_or(text.len(), |(_, grapheme)| byte + grapheme.len())
-}
-
-fn line_start(text: &str, byte: usize) -> usize {
-    text[..byte].rfind('\n').map_or(0, |at| at + 1)
-}
-
-fn line_end(text: &str, byte: usize) -> usize {
-    // A `\r` ends a line only as the first half of `\r\n`, so one at the end of the text is text
-    let Some(offset) = text[byte..].find('\n') else {
-        return text.len();
-    };
-    let after = byte + offset;
-    if after > 0 && text.as_bytes()[after - 1] == b'\r' {
-        after - 1
+    len: usize,
+    severity: Severity,
+) -> (usize, usize, Severity) {
+    let (at, removed, inserted) = (
+        edit.removed().start,
+        edit.removed().len(),
+        edit.inserted_len(),
+    );
+    let end = start + len;
+    let new_start = if start < at {
+        start
+    } else if start < at + removed {
+        at + inserted
     } else {
-        after
-    }
+        start - removed + inserted
+    };
+    let new_end = if end <= at {
+        end
+    } else if end < at + removed {
+        at
+    } else {
+        end - removed + inserted
+    };
+    (new_start, new_end.max(new_start) - new_start, severity)
 }
 
 proptest! {
@@ -439,70 +396,40 @@ proptest! {
         initial in text(),
         line_limit in prop::option::of(1..4usize),
         read_only in any::<bool>(),
+        searchable in any::<bool>(),
         calls in collection::vec(call(), 0..40),
     ) {
         let mut view = TextBox::new(start, &Config::default(), Target::TextBox).unwrap();
         if let Some(limit) = line_limit {
-            view.limit_lines(NonZeroUsize::new(limit).unwrap());
+            view.text_mut().limit_lines(NonZeroUsize::new(limit).unwrap());
         }
         view.open_buffer(Buffer::from(initial.as_str()));
-        view.set_read_only(read_only);
+        view.text_mut().set_read_only(read_only);
+        view.set_searchable(searchable);
         view.check_invariants();
 
         let mut model = Model::new(&initial, line_limit, read_only);
-        prop_assert_eq!(&view.buffer().rope().to_string(), &model.text);
+        prop_assert_eq!(&view.text().buffer().rope().to_string(), model.text.text());
         for call in calls {
-            let before = view.selection();
+            let before = view.text().selection();
             model.apply(&call, before);
-            call.run(&mut view);
+            call.run(&mut view, &model);
             view.check_invariants();
             prop_assert_eq!(
-                &view.buffer().rope().to_string(),
-                &model.text,
+                &view.text().buffer().rope().to_string(),
+                model.text.text(),
                 "text box diverged from naive String model"
+            );
+            let changes = view.text_mut().take_changes();
+            model.follow(&changes);
+            prop_assert_eq!(
+                &PaintModel::of(
+                    paints_of(view.text(), PaintSource::Problems),
+                    model.text.text().len()
+                ),
+                &model.underlined,
+                "the underlines diverged from what the annotations and the settings say"
             );
         }
     }
-}
-
-#[test]
-fn migrated_view_fuzz_regressions_hold() {
-    // Saved shrink 1 from proptest-regressions/view/fuzz.txt
-    let mut view = TextBox::new(
-        Rect::new(0, 0, Area::new(0, 0)),
-        &Config::default(),
-        Target::TextBox,
-    )
-    .unwrap();
-    view.resize(Rect::new(0, 0, Area::new(1, 1)));
-    view.check_invariants();
-
-    // Saved shrink 2 from proptest-regressions/view/fuzz.txt
-    let mut view = TextBox::new(
-        Rect::new(0, 0, Area::new(0, 0)),
-        &Config::default(),
-        Target::TextBox,
-    )
-    .unwrap();
-    view.open_buffer(Buffer::from(
-        "éa line long enough to wrap around a narrow view, more than oncee\u{301}👨\u{200d}👩\u{200d}👧\na line long enough to wrap around a narrow view, more than once\r\n",
-    ));
-    view.resize(Rect::new(0, 0, Area::new(71, 1)));
-    view.perform(TextBoxAction::SelectRow);
-    view.perform(TextBoxAction::Motion(Motion::Word(Direction::Backward)));
-    view.check_invariants();
-
-    // Saved shrink 3 from proptest-regressions/view/fuzz.txt
-    let mut view = TextBox::new(
-        Rect::new(0, 0, Area::new(0, 0)),
-        &Config::default(),
-        Target::TextBox,
-    )
-    .unwrap();
-    view.open_buffer(Buffer::from("a\n\n\na\na漢"));
-    view.perform(TextBoxAction::Insert('¡'));
-    view.perform(TextBoxAction::Insert('\u{3fffe}'));
-    view.resize(Rect::new(0, 0, Area::new(1, 11)));
-    view.perform(TextBoxAction::Motion(Motion::Page(Direction::Forward)));
-    view.check_invariants();
 }

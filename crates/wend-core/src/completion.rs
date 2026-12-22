@@ -5,7 +5,7 @@
 
 use crop::Rope;
 
-use crate::{actions::TextEdit, syntax::Highlight};
+use crate::{actions::TextEdit, theme::Tag};
 
 /// Why a completion is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,18 +53,18 @@ impl ItemKind {
         }
     }
 
-    /// The color of the glyph, as the code of that kind is colored.
+    /// The tag that colors the glyph, the one the code of that kind is colored with.
     #[must_use]
-    pub const fn highlight(self) -> Highlight {
+    pub const fn tag(self) -> Tag {
         match self {
-            Self::Function => Highlight::Function,
-            Self::Field => Highlight::Property,
-            Self::Variable => Highlight::Variable,
-            Self::Constant => Highlight::Constant,
-            Self::Type | Self::Module => Highlight::Type,
-            Self::Keyword => Highlight::Keyword,
-            Self::Snippet => Highlight::String,
-            Self::Other => Highlight::Comment,
+            Self::Function => Tag::Function,
+            Self::Field => Tag::Property,
+            Self::Variable => Tag::Variable,
+            Self::Constant => Tag::Constant,
+            Self::Type | Self::Module => Tag::TypeName,
+            Self::Keyword => Tag::Keyword,
+            Self::Snippet => Tag::String,
+            Self::Other => Tag::Comment,
         }
     }
 }

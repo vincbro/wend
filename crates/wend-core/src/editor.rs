@@ -131,7 +131,7 @@ pub struct Editor {
     saves: Pending,
     /// The annotations being made for the scratch, kept so that their memory is reused.
     annotations: AnnotationList,
-    /// The revision of the diagnostics and the file the scratch's marks were last made from.
+    /// The revision of the diagnostics and the file the scratch's annotations were last made from.
     marked: Option<(u64, FilePath)>,
     status_bar: StatusBar,
     /// The name of the file shown as the status bar says it, kept so that its memory is reused.
@@ -334,7 +334,7 @@ impl Editor {
 
     /// Draws a frame if the screen is out of date and a spare frame is in the pool.
     fn draw_if_stale(&mut self) {
-        // Before asking what is dirty, since new marks make the scratch so
+        // Before asking what is dirty, since new annotations make the scratch so
         self.mark_diagnostics();
         self.update_status_bar();
         let is_stale = self.is_stale
@@ -394,7 +394,8 @@ impl Editor {
         }
         let (line, column) = self.scratch.cursor_line_column();
         let buffer = self.scratch.buffer();
-        let server = buffer
+        let server = self
+            .scratch
             .language()
             .and_then(|tag| self.config.languages.server_of(tag))
             .zip(self.workspace.shown_path())
@@ -410,9 +411,9 @@ impl Editor {
         });
         if self.surface == Surface::Harness {
             let active_box = self.harness.active_text_box();
-            let active_line = active_box.head_line() + 1;
-            let active_column = active_box.head_column() + 1;
-            let active_lines = active_box.buffer().rope().line_len().max(1);
+            let active_line = active_box.text().head_line() + 1;
+            let active_column = active_box.text().head_column() + 1;
+            let active_lines = active_box.text().buffer().rope().line_len().max(1);
             self.status_bar.update(&Facts {
                 mode: self.harness.mode(),
                 name: "[harness]",
@@ -435,7 +436,7 @@ impl Editor {
             name: &self.shown_name,
             is_unsaved: buffer.is_dirty(),
             saving: self.saves.frame(),
-            language: buffer.language().map(LanguageTag::as_str),
+            language: self.scratch.language().map(LanguageTag::as_str),
             line,
             column,
             lines: buffer.rope().line_len().max(1),
@@ -949,14 +950,6 @@ impl Editor {
         self.scratch.mode()
     }
 
-    /// Lets the windows that are sliding come in or go, for a test that reads the screen without
-    /// waiting for time. A window starts to unfold as it is first drawn.
-    #[cfg(test)]
-    fn finish_sliding(&mut self) {
-        self.frame();
-        self.overlays.finish_sliding();
-    }
-
     /// Builds a new frame of the terminal's size, with the cursor where the head is now.
     pub fn frame(&mut self) -> Frame {
         let mut frame = Frame::new(self.area, None);
@@ -1116,13 +1109,13 @@ fn was_of(servers: &BTreeMap<ServerKey, ServerState>, key: &ServerKey, path: &Fi
 mod tests {
     use std::{iter, path::Path};
 
-    use super::*;
+    use super::{workspace::testing::hidden_paths, *};
     use crate::{
         FilePath,
         config::Actions,
         diagnostics::{Position, Ranges, Severity},
         input::{
-            action::{Action, EditorAction, TextBoxAction},
+            action::{Action, EditorAction, TextAction, TextBoxAction},
             key::{Key, KeyCode},
         },
         probe,
@@ -1233,8 +1226,8 @@ mod tests {
         let mut config = Config::default();
         config.keys.normal.insert(
             "<leader>v".parse().unwrap(),
-            Actions(Box::new([Action::TextBox(TextBoxAction::Mode(
-                Mode::Select,
+            Actions(Box::new([Action::TextBox(TextBoxAction::Text(
+                TextAction::Mode(Mode::Select),
             ))])),
         );
         editor.apply(Input::Config(Box::new(config)));
@@ -1645,7 +1638,9 @@ mod tests {
         );
 
         editor.apply(Input::Key(Key::new(KeyCode::Esc)));
-        editor.apply(Input::Action(Action::TextBox(TextBoxAction::Revert)));
+        editor.apply(Input::Action(Action::TextBox(TextBoxAction::Text(
+            TextAction::Revert,
+        ))));
         assert_eq!(placed(&editor, &path), Ranges::Lost);
     }
 
@@ -1825,7 +1820,7 @@ mod tests {
             "the same path updates the shown buffer"
         );
         assert!(
-            editor.workspace.hidden_paths().iter().all(Option::is_none),
+            hidden_paths(&editor.workspace).iter().all(Option::is_none),
             "only the empty buffer the editor started with, no second copy of the file"
         );
     }

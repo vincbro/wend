@@ -10,7 +10,9 @@ use crate::{
     config::Config,
     frame::Rect,
     input::action::TextBoxAction,
-    text_box::fuzz::{rect, text, text_box_action},
+    syntax::Highlighter,
+    text::fuzz::{rect, text},
+    text_box::fuzz::text_box_action,
 };
 
 /// One public call on a scratch, with its arguments.
@@ -39,7 +41,7 @@ impl Call {
             }
             Self::Update(text) => scratch.update(text.as_bytes()).unwrap(),
             Self::OpenBuffer(text) => {
-                scratch.open_buffer(Buffer::from(text.as_str()));
+                scratch.open_buffer(Buffer::from(text.as_str()), Highlighter::new());
             }
             Self::SetMinDigits(min_digits) => {
                 let mut config = Config::default();
@@ -85,7 +87,7 @@ proptest! {
         calls in collection::vec(call(), 0..40),
     ) {
         let mut scratch = Scratch::new(start, &Config::default()).unwrap();
-        scratch.open_buffer(Buffer::from(initial.as_str()));
+        scratch.open_buffer(Buffer::from(initial.as_str()), Highlighter::new());
 
         for call in calls {
             call.run(&mut scratch);

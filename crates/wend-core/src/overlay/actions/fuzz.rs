@@ -64,11 +64,11 @@ proptest! {
                     overlay.key_press(Key::new(code), &mut requests).unwrap();
                     if let Some(at) = overlay.take_wanted() {
                         prop_assert!(at < count, "only an entry there is can be picked");
-                        prop_assert_eq!(at, overlay.list.head_line(), "the one the cursor is on");
+                        prop_assert_eq!(at, overlay.list.text().head_line(), "the one the cursor is on");
                     }
                     if count > 0 {
-                        let shown = overlay.preview.buffer().rope().to_string();
-                        prop_assert_eq!(shown, ENTRIES[overlay.list.head_line().min(count - 1)].1);
+                        let shown = overlay.preview.text().buffer().rope().to_string();
+                        prop_assert_eq!(shown, ENTRIES[overlay.list.text().head_line().min(count - 1)].1);
                     }
                 }
                 Call::Fill(entries) => {

@@ -56,7 +56,7 @@ impl ShellOverlay {
             config,
             Target::Overlay(OverlayKind::Shell),
         )?;
-        output.set_read_only(true);
+        output.text_mut().set_read_only(true);
         output.set_searchable(true);
         Ok(Self {
             output,
@@ -104,7 +104,7 @@ impl ShellOverlay {
         }
         let room = SHELL_OUTPUT_LIMIT.saturating_sub(self.printed);
         let kept = floor_boundary(text, room);
-        self.output.append(&text[..kept]);
+        self.output.text_mut().append(&text[..kept]);
         self.printed += kept;
         let stop = if kept < text.len() || self.printed >= SHELL_OUTPUT_LIMIT {
             self.end_line("[output cut]");
@@ -158,20 +158,21 @@ impl ShellOverlay {
     /// Ends the text with `line` on a line of its own.
     fn end_line(&mut self, line: &str) {
         let output = &mut self.output;
-        let rope = output.buffer().rope();
+        let rope = output.text().buffer().rope();
         let breaks = rope.byte_len() == 0 || rope.byte(rope.byte_len() - 1) == b'\n';
+        let text = output.text_mut();
         if !breaks {
-            output.append("\n");
+            text.append("\n");
         }
-        output.append(line);
-        output.append("\n");
+        text.append(line);
+        text.append("\n");
     }
 
     fn clear(&mut self) {
         self.printed = 0;
         let output = &mut self.output;
         drop(output.open_buffer(Buffer::new()));
-        output.set_mode(Mode::Normal);
+        output.text_mut().set_mode(Mode::Normal);
     }
 }
 
@@ -193,8 +194,8 @@ impl Overlay for ShellOverlay {
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         let handled = self.output.key_press(key, requests);
         // The text is the command's, so there is nothing to type
-        if self.output.mode() == Mode::Insert {
-            self.output.set_mode(Mode::Normal);
+        if self.output.text().mode() == Mode::Insert {
+            self.output.text_mut().set_mode(Mode::Normal);
         }
         self.check_invariants();
         Ok(handled)
@@ -230,11 +231,11 @@ impl Overlay for ShellOverlay {
         let output = &self.output;
         output.check_invariants();
         assert!(
-            output.is_read_only(),
+            output.text().is_read_only(),
             "the text is the command's, and is never typed in"
         );
         assert!(
-            output.mode() != Mode::Insert,
+            output.text().mode() != Mode::Insert,
             "key_press takes the box out of insert mode"
         );
         assert!(
@@ -253,7 +254,7 @@ impl Element for ShellOverlay {
         self.loading.clear_dirty();
         if let Some(frame) = self.loading.frame() {
             text::cover(canvas, rect, usize::from(frame));
-            self.output.mark_drawn();
+            self.output.text_mut().mark_drawn();
             return;
         }
         canvas.child(&mut self.output, rect);
@@ -270,7 +271,7 @@ mod tests {
     }
 
     fn text(overlay: &ShellOverlay) -> String {
-        overlay.output.buffer().rope().to_string()
+        overlay.output.text().buffer().rope().to_string()
     }
 
     /// What the overlay draws in a box of 30 by 3, as one line of text.

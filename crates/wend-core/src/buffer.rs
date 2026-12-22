@@ -1,15 +1,19 @@
-use std::{mem, ops, sync::Arc};
+use std::{
+    collections::VecDeque,
+    mem, ops,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crop::{Rope, RopeBuilder};
+use wend_term::number;
 
 mod change;
 pub use change::{Change, Changes};
+pub(crate) use change::{Located, Point};
 mod error;
 pub use error::{Error, Result};
 #[cfg(test)]
 mod fuzz;
-
-use crate::syntax::{Grammar, Highlight, LanguageTag, Loader, Syntax};
 
 /// What happened to a buffer's text since changes were last drained.
 #[derive(Debug, Clone)]
@@ -19,6 +23,9 @@ enum PendingChanges {
     /// The edits since the last drain; the vector is drained in place to reuse its capacity.
     Edits(Vec<Change>),
 }
+
+/// The id of the next buffer that is made.
+static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 /// What a file that changed on disk means for the buffer of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,12 +47,17 @@ pub(crate) enum Reload {
 /// costs the parts that differ.
 ///
 /// After every public call the text is no longer than `MAX_LEN`, a buffer that isn't dirty
-/// holds exactly its clean text, and the syntax, when there is one, is of the grammar of the
-/// buffer's language. The version only goes up, and goes up with every change of the text, which
-/// the fuzz test checks, since a check of the state alone can't see a change. `check_invariants`
-/// checks the rest.
+/// holds exactly its clean text. The version only goes up, and goes up with every change of the
+/// text, which the fuzz test checks, since a check of the state alone can't see a change.
+/// `check_invariants` checks the rest.
+///
+/// It knows nothing of what the text is, a language or a syntax: whoever holds one next to it
+/// follows the edits it lists (`located_since`) and its version. Versions count from 0 in every
+/// buffer, so what follows a buffer also keeps its `id`, which tells it when it was given another.
 #[derive(Debug, Clone)]
 pub struct Buffer {
+    /// Tells this buffer from every other that was made, see `id`.
+    id: u64,
     rope: Rope,
     clean_rope: Rope,
     is_dirty: bool,
@@ -53,79 +65,17 @@ pub struct Buffer {
     version: u64,
     /// The edits since `take_changes` or `drain_changes`, or `Replaced` until the first drain.
     pending: PendingChanges,
-    /// The language the text is written in, whether or not its grammar is loaded yet.
-    language: Option<LanguageTag>,
-    /// None for plain text, and until the grammar of `language` is attached.
-    syntax: Option<Syntax>,
+    /// The last edits with where they were, the one that made version `located_base + 1` first,
+    /// for whatever follows the text edit by edit, see `located_since`.
+    located: VecDeque<Located>,
+    /// The version the text had before the first of `located`.
+    located_base: u64,
 }
 
 impl Buffer {
     #[must_use]
     pub fn new() -> Self {
         Self::from_rope(Rope::new())
-    }
-
-    /// The language the text is written in, whether or not its grammar is loaded yet.
-    #[must_use]
-    pub fn language(&self) -> Option<&LanguageTag> {
-        self.language.as_ref()
-    }
-
-    /// Sets the language the text is written in. A different language drops the syntax, which
-    /// came from the old grammar, until the grammar of the new one is attached.
-    pub fn set_language(&mut self, language: Option<LanguageTag>) {
-        if language != self.language {
-            self.syntax = None;
-        }
-        self.language = language;
-        self.check_invariants();
-    }
-
-    /// Gives the buffer `grammar` to parse and highlight with, if it is the grammar of the
-    /// buffer's language. Anything else, and the grammar the buffer already has, changes
-    /// nothing.
-    pub(crate) fn attach(&mut self, grammar: &Arc<Grammar>) {
-        if self.language.as_ref() != Some(grammar.tag()) {
-            return;
-        }
-        if self
-            .syntax
-            .as_ref()
-            .is_some_and(|syntax| syntax.is_of(grammar))
-        {
-            return;
-        }
-        self.syntax = Some(Syntax::new(Arc::clone(grammar)));
-        self.check_invariants();
-    }
-
-    /// The names of the languages the text uses that nothing has said what they mean yet, such as
-    /// the `rust` of a fenced block of Markdown. See `Syntax::waiting_injections`.
-    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
-        self.syntax.iter().flat_map(Syntax::waiting_injections)
-    }
-
-    /// Says which grammar the language `name` that the text uses is written with, none when no
-    /// language has that name. See `Syntax::resolve_injection`.
-    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
-        if let Some(syntax) = &mut self.syntax {
-            syntax.resolve_injection(name, grammar);
-        }
-        self.check_invariants();
-    }
-
-    /// The highlighted stretches of the text that touch `bytes`, see `Syntax::highlights`.
-    /// There are none for plain text, or before the first parse.
-    pub(crate) fn highlights(
-        &mut self,
-        bytes: ops::Range<usize>,
-    ) -> impl Iterator<Item = (ops::Range<usize>, Highlight)> + '_ {
-        let rope = &self.rope;
-        self.syntax
-            .as_mut()
-            .map(|syntax| syntax.highlights(rope, bytes))
-            .into_iter()
-            .flatten()
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
@@ -136,9 +86,13 @@ impl Buffer {
     }
 
     /// Takes in the file's new contents as the clean state. Without unsaved edits the text
-    /// becomes them too, with unsaved edits it stays as it is.
+    /// becomes them too, with unsaved edits it stays as it is. Contents that are the clean text
+    /// already change nothing, so the version stays.
     pub fn update(&mut self, bytes: &[u8]) -> Result<()> {
         let content = Self::content(bytes)?;
+        if self.clean_rope == content {
+            return Ok(());
+        }
         let mut rope_builder = RopeBuilder::new();
         rope_builder.append(content);
         self.clean_rope = rope_builder.build();
@@ -146,10 +100,7 @@ impl Buffer {
             self.rope = self.clean_rope.clone();
             self.version += 1;
             self.replaced();
-            // The whole text is new, there is no edit for the tree to follow
-            if let Some(syntax) = &mut self.syntax {
-                syntax.reset();
-            }
+            self.forget_located();
         }
         self.check_invariants();
         Ok(())
@@ -177,13 +128,14 @@ impl Buffer {
 
     fn from_rope(rope: Rope) -> Self {
         let buffer = Self {
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             clean_rope: rope.clone(),
             rope,
             is_dirty: false,
             version: 0,
             pending: PendingChanges::Replaced,
-            language: None,
-            syntax: None,
+            located: VecDeque::new(),
+            located_base: 0,
         };
         buffer.check_invariants();
         buffer
@@ -192,6 +144,15 @@ impl Buffer {
     #[must_use]
     pub fn rope(&self) -> &Rope {
         &self.rope
+    }
+
+    /// A number that no other buffer made in this run has, and that this one keeps through every
+    /// change of its text: an edit, a revert and an update. What follows a buffer by its
+    /// `version` keeps it, since the versions of two buffers say nothing of each other. A clone
+    /// has the id of the buffer it was made from, which it is a copy of until either is changed.
+    #[must_use]
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     /// A number that goes up with every change of the text: an edit, a revert of edits and an
@@ -257,6 +218,35 @@ impl Buffer {
         self.pending = PendingChanges::Replaced;
     }
 
+    /// Keeps `located`, the edit that made the version there is now, for `located_since`. The
+    /// oldest is let go of when there are too many, so a buffer nobody follows holds a few.
+    fn record_located(&mut self, located: &Located) {
+        if self.located.len() == MAX_LOCATED {
+            self.located.pop_front();
+            self.located_base += 1;
+        }
+        self.located.push_back(*located);
+    }
+
+    /// Lets go of every edit there is, since the text changed in a way none of them says.
+    fn forget_located(&mut self) {
+        self.located.clear();
+        self.located_base = self.version;
+    }
+
+    /// The edits that made the text what it is from what it was at `version`, in the order they
+    /// were made, each with where it was. None when the text was replaced since, or when it is
+    /// too long ago for the edits to be kept: what follows the text starts again from the whole of
+    /// it. A version from a text that never was this one gives none too.
+    ///
+    /// This is a second list of the edits next to `take_changes`, since a follower of the text,
+    /// such as a parser, asks for its own and doesn't take them from the other asker.
+    #[must_use]
+    pub(crate) fn located_since(&self, version: u64) -> Option<impl Iterator<Item = &Located>> {
+        let skip = usize::try_from(version.checked_sub(self.located_base)?).ok()?;
+        (skip <= self.located.len()).then(|| self.located.iter().skip(skip))
+    }
+
     /// Returns whether the text differs from the last load or save.
     #[must_use]
     pub fn is_dirty(&self) -> bool {
@@ -290,21 +280,26 @@ impl Buffer {
         }
 
         // Before the replace, the old end of the range only exists in the old text
-        if let Some(syntax) = &mut self.syntax {
-            syntax.edit(&self.rope, &range, text);
-        }
+        let located = Located::new(&self.rope, &range, text);
         self.rope.replace(range, text);
         self.is_dirty = true;
         self.version += 1;
+        self.record_located(&located);
         self.record(change);
         self.check_invariants();
         change
     }
 
-    /// Throws away every edit since the last load or save.
+    /// Throws away every edit since the last load or save. Edits that left the clean text as it
+    /// was, such as a letter typed and deleted again, leave the text and the version as they are.
     pub fn revert(&mut self) {
         // Nothing to undo, so the text stays and so does the version
         if !self.is_dirty {
+            return;
+        }
+        if self.rope == self.clean_rope {
+            self.is_dirty = false;
+            self.check_invariants();
             return;
         }
         // Copy, not swap, a swap would make the edits the new clean state
@@ -312,10 +307,7 @@ impl Buffer {
         self.is_dirty = false;
         self.version += 1;
         self.replaced();
-        // The edits being undone weren't recorded, so the tree can't follow them back
-        if let Some(syntax) = &mut self.syntax {
-            syntax.reset();
-        }
+        self.forget_located();
         self.check_invariants();
     }
 
@@ -326,17 +318,6 @@ impl Buffer {
         self.is_dirty = self.rope != rope;
         self.clean_rope = rope;
         self.check_invariants();
-    }
-
-    /// Brings the tree up to date with the text. Does nothing for plain text, or when the tree
-    /// already is.
-    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
-        let result = match &mut self.syntax {
-            Some(syntax) => loader.parse(&self.rope, syntax).map_err(Into::into),
-            None => Ok(()),
-        };
-        self.check_invariants();
-        result
     }
 
     /// Checks the rules every public function has to leave the buffer in. Debug builds only.
@@ -366,20 +347,23 @@ impl Buffer {
                 "record gives up listing past the most that are listed"
             );
         }
-        if let Some(syntax) = &self.syntax {
-            syntax.check_invariants();
-            assert!(
-                self.language.as_ref() == Some(syntax.tag()),
-                "set_language drops the syntax of another language and attach only takes the \
-                 grammar of the buffer's language"
-            );
-        }
+        assert!(
+            self.located.len() <= MAX_LOCATED
+                && self.located_base + number::exact::<usize, u64>(self.located.len())
+                    == self.version,
+            "record_located keeps one edit for each of the last versions, and forget_located \
+             starts again at the version of a text that was replaced"
+        );
     }
 }
 
 /// How many edits a buffer lists for `take_changes` before it only says the text was replaced,
 /// so a buffer nobody asks about doesn't keep a list that only grows.
 const MAX_CHANGES: usize = 256;
+
+/// How many edits a buffer keeps with where they were, for what follows the text edit by edit to
+/// catch up from. One that is further behind starts from the whole text again.
+const MAX_LOCATED: usize = 1024;
 
 /// The longest text a buffer takes in. The wrap stores byte offsets as `u32`, with one to
 /// spare for the slot after the last byte.
@@ -411,7 +395,6 @@ impl From<&str> for Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{syntax, test_grammar};
 
     #[test]
     fn text_the_wrap_cannot_address_is_refused() {
@@ -423,6 +406,23 @@ mod tests {
             matches!(check_len(MAX_LEN + 1), Err(Error::TooLarge)),
             "one byte more has no u32 offset for the slot after its end"
         );
+    }
+
+    #[test]
+    fn every_buffer_has_an_id_of_its_own_and_a_clone_has_that_of_its_original() {
+        let (first, second) = (Buffer::from("same"), Buffer::from("same"));
+        assert_eq!(
+            (first.version(), second.version()),
+            (0, 0),
+            "the versions say nothing of which buffer it is"
+        );
+        assert_ne!(first.id(), second.id());
+        assert_ne!(Buffer::new().id(), Buffer::from_bytes(b"").unwrap().id());
+
+        let mut edited = first.clone();
+        edited.edit(0..0, "x");
+        edited.revert();
+        assert_eq!(edited.id(), first.id(), "a copy, and edits keep the buffer");
     }
 
     #[test]
@@ -577,102 +577,54 @@ mod tests {
     }
 
     #[test]
-    fn attach_takes_only_the_grammar_of_the_buffers_language() {
-        let (_, grammar) = syntax::tests::rust();
-        let mut buffer = Buffer::from("fn a() {}");
-
-        buffer.attach(&grammar);
-        assert!(
-            buffer.syntax.is_none(),
-            "a buffer with no language takes none"
-        );
-
-        buffer.set_language(Some(LanguageTag::new("python")));
-        buffer.attach(&grammar);
-        assert!(
-            buffer.syntax.is_none(),
-            "nor the grammar of another language"
-        );
-
-        buffer.set_language(Some(LanguageTag::new("rust")));
-        buffer.attach(&grammar);
-        assert!(buffer.syntax.is_some(), "its own language's grammar fits");
-    }
-
-    #[test]
-    fn attaching_the_same_grammar_again_keeps_the_tree() {
+    fn an_update_with_the_text_the_buffer_has_changes_nothing() {
         let text = "fn a() {}";
-        let (loader, mut buffer) = syntax::tests::rust_buffer(text);
-        let grammar = Arc::clone(loader.grammar(&LanguageTag::new("rust")).unwrap());
+        let mut buffer = Buffer::from(text);
+        let mut out = Vec::new();
+        buffer.drain_changes(&mut out);
+        let before = buffer.version();
 
-        buffer.attach(&grammar);
+        buffer.update(text.as_bytes()).unwrap();
 
-        assert_ne!(
-            buffer.highlights(0..text.len()).count(),
-            0,
-            "the parsed tree is still there"
-        );
-    }
-
-    #[test]
-    fn a_newer_load_of_the_language_replaces_the_syntax() {
-        let text = "fn a() {}";
-        let (mut loader, mut buffer) = syntax::tests::rust_buffer(text);
-        let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
-        let newer = loader
-            .load(LanguageTag::new("rust"), &wasm, &highlights, b"", &[])
-            .unwrap();
-
-        buffer.attach(&newer);
-
+        assert_eq!(buffer.version(), before);
         assert_eq!(
-            buffer.highlights(0..text.len()).count(),
-            0,
-            "the old tree came from the old grammar, the new one has to parse"
+            buffer.drain_changes(&mut out),
+            Some(&[][..]),
+            "nothing happened to the text"
         );
-    }
-
-    #[test]
-    fn changing_the_language_drops_the_syntax_and_keeping_it_does_not() {
-        let text = "fn a() {}";
-        let (_, mut buffer) = syntax::tests::rust_buffer(text);
-
-        buffer.set_language(Some(LanguageTag::new("rust")));
-        assert_ne!(
-            buffer.highlights(0..text.len()).count(),
-            0,
-            "the same language keeps its tree"
-        );
-
-        buffer.set_language(Some(LanguageTag::new("python")));
         assert_eq!(
-            buffer.highlights(0..text.len()).count(),
+            buffer.located_since(before).unwrap().count(),
             0,
-            "another language starts without one"
+            "and no edit is listed for what follows the text"
         );
-    }
-
-    #[test]
-    fn a_revert_and_a_new_file_both_leave_the_tree_to_a_new_parse() {
-        let text = "fn a() {}";
-        let (mut loader, mut buffer) = syntax::tests::rust_buffer(text);
 
         buffer.edit(0..0, "x");
-        buffer.revert();
+        buffer.update(text.as_bytes()).unwrap();
         assert_eq!(
-            buffer.highlights(0..text.len()).count(),
-            0,
-            "the undone edits weren't recorded, so the tree can't follow them"
+            buffer.rope().to_string(),
+            format!("x{text}"),
+            "the unsaved edit is still there"
         );
-        buffer.reparse(&mut loader).unwrap();
-        assert_ne!(buffer.highlights(0..text.len()).count(), 0, "parsed again");
+    }
 
-        buffer.update(b"fn b() {}").unwrap();
+    #[test]
+    fn a_revert_of_edits_that_cancel_out_changes_nothing_but_the_dirty_flag() {
+        let text = "fn a() {}";
+        let mut buffer = Buffer::from(text);
+        buffer.edit(0..0, "x");
+        buffer.edit(0..1, "");
+        assert!(buffer.is_dirty(), "an edit was made, whatever it left");
+        let before = buffer.version();
+
+        buffer.revert();
+
+        assert!(!buffer.is_dirty());
+        assert_eq!(buffer.version(), before);
+        assert_eq!(buffer.rope().to_string(), text);
         assert_eq!(
-            buffer.highlights(0..text.len()).count(),
-            0,
-            "the new text has no edit for the tree to follow either"
+            buffer.located_since(before - 2).unwrap().count(),
+            2,
+            "the two edits are still listed for what follows the text, which they brought back"
         );
     }
 
@@ -696,6 +648,73 @@ mod tests {
         assert!(
             edits.capacity() > 0 && out.capacity() > 0,
             "both vectors retain their capacity across drains"
+        );
+    }
+
+    #[test]
+    fn the_edits_since_a_version_come_in_the_order_they_were_made_with_where_they_were() {
+        let mut buffer = Buffer::from("ab\ncd");
+        let first = buffer.version();
+        buffer.edit(1..2, "XY\nZ");
+        let second = buffer.version();
+        buffer.edit(0..0, "!");
+
+        let since_first: Vec<_> = buffer.located_since(first).unwrap().collect();
+        let since_second: Vec<_> = buffer.located_since(second).unwrap().collect();
+
+        assert_eq!(since_first.len(), 2);
+        assert_eq!(since_first[0].change(), Change::new(1, 1, 4));
+        assert_eq!(since_first[0].start(), Point { row: 0, column: 1 });
+        assert_eq!(since_first[0].new_end(), Point { row: 1, column: 1 });
+        assert_eq!(since_first[1].change(), Change::new(0, 0, 1));
+        assert_eq!(since_second.len(), 1, "only the edits after it");
+        assert_eq!(since_second[0], since_first[1]);
+        assert_eq!(
+            buffer.located_since(buffer.version()).unwrap().count(),
+            0,
+            "nothing happened since the text is what it is"
+        );
+    }
+
+    #[test]
+    fn a_text_that_was_replaced_gives_no_edits_from_before() {
+        let mut buffer = Buffer::from_bytes(b"abc").unwrap();
+        buffer.edit(3..3, "d");
+        let before = buffer.version();
+
+        buffer.revert();
+        assert!(
+            buffer.located_since(before).is_none(),
+            "a revert is no edit"
+        );
+        let after_revert = buffer.version();
+        assert_eq!(buffer.located_since(after_revert).unwrap().count(), 0);
+        buffer.edit(0..0, "x");
+        buffer.revert();
+        buffer.update(b"new").unwrap();
+        assert!(
+            buffer.located_since(after_revert).is_none(),
+            "nor is an update that replaces the text"
+        );
+    }
+
+    #[test]
+    fn a_follower_that_is_too_far_behind_starts_again_and_a_version_that_is_not_ours_gives_none() {
+        let mut buffer = Buffer::new();
+        let start = buffer.version();
+        for _ in 0..=MAX_LOCATED {
+            buffer.edit(0..0, "x");
+        }
+
+        assert!(
+            buffer.located_since(start).is_none(),
+            "the oldest edit was let go of"
+        );
+        let kept = buffer.version() - u64::try_from(MAX_LOCATED).unwrap();
+        assert_eq!(buffer.located_since(kept).unwrap().count(), MAX_LOCATED);
+        assert!(
+            buffer.located_since(buffer.version() + 1).is_none(),
+            "a version ahead of the text is of another text"
         );
     }
 }

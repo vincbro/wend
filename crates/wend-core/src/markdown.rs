@@ -2,12 +2,12 @@
 //! (Harness chat, task previews, and docs).
 //!
 //! Strips raw Markdown punctuation (`#`, `**`, `` ` ``, ```` ``` ````, `---`, `> `) and applies
-//! semantic `Theme` tints while keeping all text inside a normal `TextBox` so motions, `/`,
-//! selection, and `<leader>q` work identically everywhere.
+//! the style tags of the theme (`Tag`) as paints, keeping all text inside a normal `TextBox` so
+//! motions, `/`, selection, and `<leader>q` work identically everywhere.
 
-use crate::{frame::Content, syntax::Highlight, text_box::StyledText};
+use crate::{text_box::StyledText, theme::Tag};
 
-/// Renders `source` Markdown into `out`, appending styled text and theme tints.
+/// Renders `source` Markdown into `out`, appending styled text and the paints of its tags.
 pub(crate) fn render(source: &str, out: &mut StyledText) {
     let mut in_code_block = false;
 
@@ -23,34 +23,30 @@ pub(crate) fn render(source: &str, out: &mut StyledText) {
         }
 
         if in_code_block {
-            out.push_styled("  │ ", Content::Border);
-            out.push_styled(raw_line, Content::Text(Highlight::String));
+            out.push_styled("  │ ", Tag::Border);
+            out.push_styled(raw_line, Tag::String);
             continue;
         }
 
         if is_horizontal_rule(trimmed) {
-            out.push_styled("──────────────────────────────", Content::Border);
+            out.push_styled("──────────────────────────────", Tag::Border);
             continue;
         }
 
         if let Some((level, heading)) = parse_heading(trimmed) {
-            let color = if level <= 2 {
-                Content::Info
-            } else {
-                Content::Text(Highlight::Function)
-            };
+            let color = if level <= 2 { Tag::Info } else { Tag::Function };
             out.push_styled(heading, color);
             continue;
         }
 
         if let Some(quoted) = trimmed.strip_prefix('>') {
-            out.push_styled("│ ", Content::Info);
-            render_inline(quoted.trim_start(), Content::LineNumber, out);
+            out.push_styled("│ ", Tag::Info);
+            render_inline(quoted.trim_start(), Tag::LineNumber, out);
             continue;
         }
 
         if is_table_separator(trimmed) {
-            out.push_styled("──────────────────────────────", Content::Border);
+            out.push_styled("──────────────────────────────", Tag::Border);
             continue;
         }
 
@@ -69,37 +65,37 @@ pub(crate) fn render(source: &str, out: &mut StyledText) {
             .or_else(|| after_indent.strip_prefix("+ "))
         {
             out.push(indent);
-            out.push_styled("• ", Content::Info);
-            render_inline(item, Content::Plain, out);
+            out.push_styled("• ", Tag::Info);
+            render_inline(item, Tag::Plain, out);
             continue;
         }
 
         if let Some((number, rest)) = parse_ordered_item(after_indent) {
             out.push(indent);
-            out.push_styled(number, Content::Info);
+            out.push_styled(number, Tag::Info);
             out.push(" ");
-            render_inline(rest, Content::Plain, out);
+            render_inline(rest, Tag::Plain, out);
             continue;
         }
 
         out.push(indent);
-        render_inline(after_indent, Content::Plain, out);
+        render_inline(after_indent, Tag::Plain, out);
     }
 }
 
 fn render_fence(in_code_block: &mut bool, lang: &str, out: &mut StyledText) {
     if *in_code_block {
         *in_code_block = false;
-        out.push_styled("  └──────────────────────────", Content::Border);
+        out.push_styled("  └──────────────────────────", Tag::Border);
         return;
     }
     *in_code_block = true;
     if lang.is_empty() {
-        out.push_styled("  ┌──────────────────────────", Content::Border);
+        out.push_styled("  ┌──────────────────────────", Tag::Border);
     } else {
-        out.push_styled("  ┌─ ", Content::Border);
-        out.push_styled(lang, Content::Info);
-        out.push_styled(" ─────────────────", Content::Border);
+        out.push_styled("  ┌─ ", Tag::Border);
+        out.push_styled(lang, Tag::Info);
+        out.push_styled(" ─────────────────", Tag::Border);
     }
 }
 
@@ -134,9 +130,9 @@ fn is_table_separator(trimmed: &str) -> bool {
 fn render_table_row(trimmed: &str, out: &mut StyledText) {
     for (index, cell) in trimmed.trim_matches('|').split('|').enumerate() {
         if index > 0 {
-            out.push_styled(" │ ", Content::Border);
+            out.push_styled(" │ ", Tag::Border);
         }
-        render_inline(cell.trim(), Content::Plain, out);
+        render_inline(cell.trim(), Tag::Plain, out);
     }
 }
 
@@ -150,20 +146,20 @@ fn parse_ordered_item(text: &str) -> Option<(&str, &str)> {
     Some((&text[..=digits], rest))
 }
 
-fn render_inline(text: &str, base: Content, out: &mut StyledText) {
+fn render_inline(text: &str, base: Tag, out: &mut StyledText) {
     let mut rest = text;
     while !rest.is_empty() {
         if let Some(after_tick) = rest.strip_prefix('`')
             && let Some(end) = after_tick.find('`')
         {
-            out.push_styled(&after_tick[..end], Content::Text(Highlight::String));
+            out.push_styled(&after_tick[..end], Tag::String);
             rest = &after_tick[end + 1..];
             continue;
         }
         if let Some(after_bold) = rest.strip_prefix("**")
             && let Some(end) = after_bold.find("**")
         {
-            out.push_styled(&after_bold[..end], Content::Info);
+            out.push_styled(&after_bold[..end], Tag::Info);
             rest = &after_bold[end + 2..];
             continue;
         }
@@ -174,11 +170,11 @@ fn render_inline(text: &str, base: Content, out: &mut StyledText) {
             let label = &after_open[..close_label];
             let url_start = close_label + 2;
             let url = &after_open[url_start..url_start + close_url];
-            out.push_styled(label, Content::Info);
+            out.push_styled(label, Tag::Info);
             if !url.is_empty() {
-                out.push_styled(" (", Content::LineNumber);
-                out.push_styled(url, Content::LineNumber);
-                out.push_styled(")", Content::LineNumber);
+                out.push_styled(" (", Tag::LineNumber);
+                out.push_styled(url, Tag::LineNumber);
+                out.push_styled(")", Tag::LineNumber);
             }
             rest = &after_open[url_start + close_url + 1..];
             continue;
@@ -189,7 +185,7 @@ fn render_inline(text: &str, base: Content, out: &mut StyledText) {
             && let Some(end) = after_star.find('*')
             && end > 0
         {
-            out.push_styled(&after_star[..end], Content::Text(Highlight::Comment));
+            out.push_styled(&after_star[..end], Tag::Comment);
             rest = &after_star[end + 1..];
             continue;
         }
@@ -199,7 +195,7 @@ fn render_inline(text: &str, base: Content, out: &mut StyledText) {
             .find(['`', '*', '['])
             .map_or(rest.len(), |pos| first_len + pos);
         let plain = &rest[..next_special];
-        if base == Content::Plain {
+        if base == Tag::Plain {
             out.push(plain);
         } else {
             out.push_styled(plain, base);
@@ -211,21 +207,36 @@ fn render_inline(text: &str, base: Content, out: &mut StyledText) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        text::{Paint, PaintSource, tests::paints_of},
+        text_box::tests::text_box,
+    };
+
+    /// What `styled` says once it is applied to a box: its text, and the paints that go with it.
+    fn applied(styled: &mut StyledText) -> (String, Vec<Paint>) {
+        let mut shown = text_box("", 80, 40);
+        styled.apply(&mut shown);
+        let text = shown.text();
+        (
+            text.buffer().rope().to_string(),
+            paints_of(text, PaintSource::Tint).to_vec(),
+        )
+    }
 
     #[test]
-    fn strips_markdown_markers_and_applies_tints() {
+    fn strips_markdown_markers_and_applies_tags() {
         let mut styled = StyledText::new();
         render(
             "# Heading\n\n- **Bold** and `code` with [link](https://example.com)\n```rust\nlet x = 1;\n```",
             &mut styled,
         );
-        let text = styled.as_str();
+        let (text, paints) = applied(&mut styled);
         assert!(!text.contains("# Heading"));
         assert!(text.contains("Heading"));
         assert!(text.contains("• Bold and code with link (https://example.com)"));
         assert!(text.contains("┌─ rust"));
         assert!(text.contains("│ let x = 1;"));
-        assert_ne!(styled.tints(), []);
+        assert_ne!(paints, []);
     }
 
     #[test]
@@ -235,7 +246,11 @@ mod tests {
             "— em dash → arrow • bullet 🙂 emoji `unclosed **bold *italic [link",
             &mut styled,
         );
-        assert!(styled.as_str().contains("— em dash → arrow • bullet 🙂"));
+        assert!(
+            applied(&mut styled)
+                .0
+                .contains("— em dash → arrow • bullet 🙂")
+        );
     }
 
     #[test]
@@ -245,7 +260,7 @@ mod tests {
             "---\n> quoted *text*\n1. first\n| a | b |\n|---|---|\n| 1 | 2 |",
             &mut styled,
         );
-        let text = styled.as_str();
+        let (text, _) = applied(&mut styled);
         assert!(text.contains("──────────────────────────────"));
         assert!(text.contains("│ quoted text"));
         assert!(text.contains("1. first"));

@@ -3,8 +3,9 @@ use wend_term::number;
 
 use crate::{
     config::LineNumbers,
-    frame::{Cell, CellPosition, Content, Grapheme, Look, Rect},
+    frame::{Cell, CellPosition, Grapheme, Look, Rect},
     layout::Canvas,
+    theme::Tag,
 };
 
 /// Where the cursor is, which every other row's number is counted from.
@@ -100,9 +101,9 @@ fn write_number(canvas: &mut Canvas<'_>, rect: Rect, row: usize, number: usize, 
         return;
     }
     let content = if current {
-        Content::CurrentLineNumber
+        Tag::CurrentLineNumber
     } else {
-        Content::LineNumber
+        Tag::LineNumber
     };
     let row = rect.row + number::exact::<usize, u16>(row);
     let right_edge = rect.col + rect.area.cols;
@@ -271,9 +272,9 @@ mod tests {
 
         let is =
             |row: u16, content| probe::is_content(frame.get(CellPosition::new(2, row)), content);
-        assert!(is(5, Content::CurrentLineNumber), "the cursor's line");
-        assert!(is(4, Content::LineNumber), "the row above");
-        assert!(is(7, Content::LineNumber), "a row below");
+        assert!(is(5, Tag::CurrentLineNumber), "the cursor's line");
+        assert!(is(4, Tag::LineNumber), "the row above");
+        assert!(is(7, Tag::LineNumber), "a row below");
     }
 
     #[test]

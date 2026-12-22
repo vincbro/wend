@@ -1,14 +1,12 @@
 use std::{mem, ops};
 
-use crop::Rope;
-
-use super::{ColumnPolicy, Selection, TextBox, limits};
+use super::{ColumnPolicy, Selection, Text, limits};
 use crate::actions::TextEdit;
 
 /// A step of depth for a line that is indented with spaces.
 const INDENT: &str = "    ";
 
-impl TextBox {
+impl Text {
     /// The only way the user changes the text, which a read-only box refuses. The selection
     /// follows the edit.
     fn edit(&mut self, range: ops::Range<usize>, text: &str) {
@@ -16,7 +14,7 @@ impl TextBox {
             return;
         }
         let text = self.within_line_limit(&range, text);
-        let change = self.buffer.edit(range, text);
+        let change = self.edit_buffer(range, text);
         self.viewport.mark_dirty();
         self.set_selection(self.selection.map(change), ColumnPolicy::Sync);
     }
@@ -236,7 +234,7 @@ impl TextBox {
         }
         let from = self.line_end(limit.get() - 1);
         let to = self.buffer.rope().byte_len();
-        self.buffer.edit(from..to, "");
+        self.edit_buffer(from..to, "");
     }
 
     /// Throws away every edit since the file was last loaded or saved.
@@ -244,18 +242,14 @@ impl TextBox {
         if self.is_read_only() {
             return;
         }
+        let version = self.buffer.version();
         self.buffer.revert();
+        self.forget_paints_if_replaced(version);
         self.clip_to_line_limit();
         self.viewport.mark_dirty();
         // There is no change to map through, keep the same bytes as close as the text allows
         self.set_selection(self.selection, ColumnPolicy::Sync);
         self.check_invariants();
-    }
-
-    /// The text, without making it the clean state.
-    #[must_use]
-    pub fn text(&self) -> Rope {
-        self.buffer.rope().clone()
     }
 }
 
@@ -264,15 +258,14 @@ mod tests {
     use super::*;
     use crate::{
         buffer::Buffer,
-        config::{Config, Target},
         frame::{Area, Rect},
         input::Mode,
-        text_box::tests,
+        text::{Text, TextSettings, tests},
     };
 
     #[test]
     fn delete_selection_collapses_onto_start() {
-        let mut view = tests::text_box("hello world", 20, 5);
+        let mut view = tests::text("hello world", 20, 5);
         view.set_selection(Selection::new(0, 4), ColumnPolicy::Sync);
         view.delete_selection();
         assert_eq!(
@@ -289,7 +282,7 @@ mod tests {
 
     #[test]
     fn delete_selection_handles_wide_graphemes() {
-        let mut view = tests::text_box("a😀b", 20, 5);
+        let mut view = tests::text("a😀b", 20, 5);
         view.set_selection(Selection::point(1), ColumnPolicy::Sync);
         view.delete_selection();
         assert_eq!(
@@ -304,7 +297,7 @@ mod tests {
     fn delete_removes_a_whole_emoji_sequence() {
         // The family is three emoji joined by two zero-width joiners, one grapheme
         let family = "👨\u{200d}👩\u{200d}👧";
-        let mut view = tests::text_box(&format!("a{family}b"), 20, 5);
+        let mut view = tests::text(&format!("a{family}b"), 20, 5);
         view.set_selection(Selection::point(1 + family.len()), ColumnPolicy::Sync);
         view.delete();
         assert_eq!(
@@ -319,7 +312,7 @@ mod tests {
     fn delete_removes_an_emoji_sequence_that_is_off_screen() {
         let family = "👨\u{200d}👩\u{200d}👧";
         let text = format!("{family}\n\n\n\n\n\n\nx");
-        let mut view = tests::text_box(&text, 20, 2);
+        let mut view = tests::text(&text, 20, 2);
         // The head scrolls the text box down, which leaves the anchor behind the family off screen
         let selection = Selection::new(family.len(), text.len() - 1);
         view.set_selection(selection, ColumnPolicy::Sync);
@@ -334,13 +327,8 @@ mod tests {
             "the whole family is gone"
         );
     }
-    fn insert_box(text: &str, at: usize) -> TextBox {
-        let mut text_box = TextBox::new(
-            Rect::new(0, 0, Area::new(40, 10)),
-            &Config::default(),
-            Target::Scratch,
-        )
-        .unwrap();
+    fn insert_box(text: &str, at: usize) -> Text {
+        let mut text_box = Text::new(Rect::new(0, 0, Area::new(40, 10)), TextSettings::default());
         drop(text_box.open_buffer(Buffer::from(text)));
         text_box.set_mode(Mode::Insert);
         text_box.set_selection(Selection::point(at), ColumnPolicy::Sync);

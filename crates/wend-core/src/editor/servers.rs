@@ -166,6 +166,7 @@ mod tests {
             action::{Action, EditorAction},
             key::{Key, KeyCode},
         },
+        probe,
     };
 
     fn server(root: &str) -> Input {
@@ -190,14 +191,13 @@ mod tests {
 
     /// An editor with the list open on one server, of `/b`.
     fn listing() -> Editor {
-        let mut editor = Editor::new(Area::new(100, 30), &Config::default()).unwrap();
+        let mut editor = Editor::new(Area::new(100, 30), &probe::still(Config::default())).unwrap();
         editor.apply(server("/b"));
         editor.apply(Input::Action(Action::Editor(EditorAction::OpenServers)));
         editor
     }
 
     fn screen(editor: &mut Editor) -> String {
-        editor.finish_sliding();
         let frame = editor.frame();
         let mut text = String::new();
         for row in 0..frame.area().rows {

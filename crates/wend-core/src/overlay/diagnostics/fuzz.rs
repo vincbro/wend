@@ -10,7 +10,7 @@ use crate::{
     input::key::{Key, KeyCode},
     layout::Canvas,
     overlay::Overlay,
-    text_box::fuzz as text_box_fuzz,
+    text::fuzz as text_fuzz,
     theme::Theme,
 };
 
@@ -28,12 +28,12 @@ fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     prop_oneof![
         1 => Just(Call::Open),
-        2 => (text_box_fuzz::text(), 0..5usize)
+        2 => (text_fuzz::text(), 0..5usize)
             .prop_map(|(text, count)| Call::List(text, count)),
         1 => (0..6usize).prop_map(Call::GoTo),
         4 => key.prop_map(Call::Key),
         1 => Just(Call::Take),
-        2 => text_box_fuzz::area().prop_map(Call::Render),
+        2 => text_fuzz::area().prop_map(Call::Render),
     ]
 }
 

@@ -10,18 +10,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use criterion::{BenchmarkId, Criterion, Throughput};
+use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 use wend_core::{
     FilePath,
+    buffer::Buffer,
     config::Config,
     editor::Editor,
-    frame::{Area, Frame},
+    frame::{Area, Frame, Rect},
     input::{
         Input,
-        action::{Action, TextBoxAction},
+        action::{Action, TextAction, TextBoxAction},
     },
+    layout::{Canvas, Element},
     output::Output,
-    text_box::{Direction, Motion},
+    text::{Direction, Motion, Paint, PaintSource, Text, TextSettings},
+    theme::{Tag, Theme},
 };
 
 /// The path of `name` in the root of the file system.
@@ -115,14 +118,14 @@ fn draw(editor: &mut Editor, frame: &mut Frame) {
 
 fn press(editor: &mut Editor, frame: &mut Frame, motion: Motion, times: usize) {
     for _ in 0..times {
-        act(editor, TextBoxAction::Motion(motion));
+        act(editor, TextBoxAction::Text(TextAction::Motion(motion)));
         draw(editor, frame);
     }
 }
 
 fn type_text(editor: &mut Editor, frame: &mut Frame) {
     for c in TYPED.chars() {
-        act(editor, TextBoxAction::Insert(c));
+        act(editor, TextBoxAction::Text(TextAction::Insert(c)));
         draw(editor, frame);
     }
 }
@@ -265,12 +268,12 @@ fn type_and_delete(criterion: &mut Criterion) {
     let run = TYPED.len() as u64;
 
     phase(criterion, "type", run, nothing, |editor, frame| {
-        act(editor, TextBoxAction::Insert('x'));
+        act(editor, TextBoxAction::Text(TextAction::Insert('x')));
         draw(editor, frame);
     });
 
     phase(criterion, "delete", run, type_text, |editor, frame| {
-        act(editor, TextBoxAction::Delete);
+        act(editor, TextBoxAction::Text(TextAction::Delete));
         draw(editor, frame);
     });
 }
@@ -281,15 +284,231 @@ fn revert(criterion: &mut Criterion) {
         criterion,
         "revert",
         1,
-        |editor, _frame| act(editor, TextBoxAction::Insert('x')),
+        |editor, _frame| act(editor, TextBoxAction::Text(TextAction::Insert('x'))),
         |editor, frame| {
-            act(editor, TextBoxAction::Revert);
+            act(editor, TextBoxAction::Text(TextAction::Revert));
             draw(editor, frame);
         },
     );
 }
 
 fn nothing(_: &mut Editor, _: &mut Frame) {}
+
+/// The lines of the text of the `paints` group, ten bytes each.
+const PAINT_LINES: usize = 10_000;
+
+/// How many paints the layers of the `paints` group have: few, and as many as a big file has.
+const PAINT_COUNTS: [usize; 2] = [500, 10_000];
+
+/// A text of `PAINT_LINES` lines with the cursor inside the word of the middle one, which is the
+/// first of a paint.
+fn plain_text() -> Text {
+    let mut text = Text::new(
+        Rect::new(0, 0, Area::new(COLS, ROWS)),
+        TextSettings::default(),
+    );
+    drop(text.open_buffer(Buffer::from("abcd efgh\n".repeat(PAINT_LINES).as_str())));
+    text.go_to_line(PAINT_LINES / 2 + 1);
+    text.perform(TextAction::Motion(Motion::Horizontal(Direction::Forward)));
+    text
+}
+
+/// `count` paints of four bytes, spread evenly over the text of `plain_text`. The last one is
+/// drawn as `last`, so two layers can differ at their very end.
+fn layer(count: usize, last: Tag) -> Vec<Paint> {
+    let stride = PAINT_LINES * 10 / count;
+    let mut layer: Vec<Paint> = (0..count)
+        .map(|index| Paint {
+            range: index * stride..index * stride + 4,
+            tag: Tag::Keyword,
+        })
+        .collect();
+    layer.last_mut().expect("there is at least one paint").tag = last;
+    layer
+}
+
+/// What an edit costs a text that has a layer of paints to move, and what replacing a layer of
+/// the same size costs, so the cheaper of the two is what an owner of paints should do.
+fn paints(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("paints");
+
+    // The same insert, with nothing to map: what the paints add is the difference
+    group.bench_function("insert_without_paints", |bencher| {
+        let text = plain_text();
+        bencher.iter_batched_ref(
+            || text.clone(),
+            |text| text.insert('x'),
+            BatchSize::PerIteration,
+        );
+    });
+
+    for count in PAINT_COUNTS {
+        group.bench_with_input(
+            BenchmarkId::new("insert_with_paints", count),
+            &count,
+            |bencher, &count| {
+                let mut text = plain_text();
+                text.set_paints(PaintSource::Tint, &mut layer(count, Tag::Keyword));
+                bencher.iter_batched_ref(
+                    || text.clone(),
+                    |text| text.insert('x'),
+                    BatchSize::PerIteration,
+                );
+            },
+        );
+
+        // The two layers differ at their last paint, so the text takes a whole compare to find
+        // out. Filling the vec again is the least an owner has to do to have a layer to give.
+        group.bench_with_input(
+            BenchmarkId::new("set_paints", count),
+            &count,
+            |bencher, &count| {
+                let mut text = plain_text();
+                let layers = [layer(count, Tag::Keyword), layer(count, Tag::String)];
+                let mut next = 0;
+                let mut owned = Vec::with_capacity(count);
+                bencher.iter(|| {
+                    owned.extend_from_slice(&layers[next]);
+                    next = 1 - next;
+                    text.set_paints(PaintSource::Tint, &mut owned);
+                    hint::black_box(&owned);
+                });
+            },
+        );
+    }
+
+    group.finish();
+}
+
+/// How far apart the matches of the `matches` group start: close, as a query of one letter finds
+/// them in the text of a file, and far, as a word does.
+const MATCH_STRIDES: [(&str, usize); 2] = [("near", 2), ("far", 200)];
+
+/// How many matches each of `MATCH_STRIDES` has, so the view of the group holds about a thousand
+/// of the near ones and about ten of the far ones.
+const MATCH_COUNTS: [usize; 2] = [1_000, 10];
+
+/// What drawing a text costs when a search has matches in what is shown, at each cell. The text
+/// is a 100 KB file of code and the view is as big as the editor's, so the matches are the ones
+/// in view and the rest of the file has none, which is what the search gives.
+fn matches(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("matches");
+    let theme = Theme::default();
+
+    for ((name, stride), count) in MATCH_STRIDES.into_iter().zip(MATCH_COUNTS) {
+        group.bench_with_input(
+            BenchmarkId::new(name, count),
+            &(stride, count),
+            |bencher, &(stride, count)| {
+                let mut text = Text::new(
+                    Rect::new(0, 0, Area::new(COLS, ROWS)),
+                    TextSettings::default(),
+                );
+                drop(text.open_buffer(Buffer::from(self::text(100_000).as_str())));
+                let mut paints: Vec<Paint> = (0..count)
+                    .map(|index| Paint {
+                        range: index * stride..index * stride + 1,
+                        tag: Tag::SearchMatch,
+                    })
+                    .collect();
+                set_matches(&mut text, &mut paints);
+                let rect = Rect::new(0, 0, Area::new(COLS, ROWS));
+                let mut frame = Frame::new(rect.area, None);
+                bencher.iter(|| {
+                    text.render(rect, &mut Canvas::root(&mut frame, &theme));
+                    hint::black_box(&frame);
+                });
+            },
+        );
+    }
+
+    group.finish();
+}
+
+/// Hands the text the matches to draw.
+fn set_matches(text: &mut Text, matches: &mut Vec<Paint>) {
+    text.set_paints(PaintSource::Matches, matches);
+}
+
+/// What the `problems` group draws: how far apart the problems start, how wide each is, and how
+/// many there are, so the view holds about ten of the first and about a thousand of the others.
+/// The first two are one byte wide and apart, the last are three bytes wide and overlap, and are
+/// given to the text as an owner makes them apart, the worst of the two that cover a byte for
+/// each byte.
+const PROBLEMS: [(&str, usize, usize, usize); 3] = [
+    ("far", 200, 1, 10),
+    ("near", 2, 1, 1_000),
+    ("overlapping", 2, 3, 1_000),
+];
+
+/// The tags of the problems, one for each of the severities, in turn.
+const SEVERITIES: [Tag; 4] = [
+    Tag::DiagnosticHint,
+    Tag::DiagnosticError,
+    Tag::DiagnosticInformation,
+    Tag::DiagnosticWarning,
+];
+
+/// The layer of `count` problems that start `stride` bytes apart and are `width` bytes wide, as
+/// the text is given it.
+fn problems_layer(stride: usize, width: usize, count: usize) -> Vec<Paint> {
+    let tag = |index: usize| SEVERITIES[index % SEVERITIES.len()];
+    let mut layer = vec![];
+    for index in 0..count {
+        let start = index * stride;
+        if width <= stride {
+            layer.push(Paint {
+                range: start..start + width,
+                tag: tag(index),
+            });
+            continue;
+        }
+        // Each problem covers the byte it shares with the one before it as the worse of the two
+        let shared = tag(index).min(tag(index.saturating_sub(1)));
+        layer.push(Paint {
+            range: start..start + 1,
+            tag: if index == 0 { tag(index) } else { shared },
+        });
+        layer.push(Paint {
+            range: start + 1..start + stride,
+            tag: tag(index),
+        });
+    }
+    layer
+}
+
+/// What drawing a text costs when it has problems in view, which it underlines at each cell. The
+/// text is a 100 KB file of code and the view is as big as the editor's.
+fn problems(criterion: &mut Criterion) {
+    let mut group = criterion.benchmark_group("problems");
+    let theme = Theme::default();
+
+    for (name, stride, width, count) in PROBLEMS {
+        group.bench_with_input(
+            BenchmarkId::new(name, count),
+            &(stride, width, count),
+            |bencher, &(stride, width, count)| {
+                let mut text = Text::new(
+                    Rect::new(0, 0, Area::new(COLS, ROWS)),
+                    TextSettings::default(),
+                );
+                drop(text.open_buffer(Buffer::from(self::text(100_000).as_str())));
+                text.set_paints(
+                    PaintSource::Problems,
+                    &mut problems_layer(stride, width, count),
+                );
+                let rect = Rect::new(0, 0, Area::new(COLS, ROWS));
+                let mut frame = Frame::new(rect.area, None);
+                bencher.iter(|| {
+                    text.render(rect, &mut Canvas::root(&mut frame, &theme));
+                    hint::black_box(&frame);
+                });
+            },
+        );
+    }
+
+    group.finish();
+}
 
 criterion::criterion_group!(
     benches,
@@ -298,7 +517,10 @@ criterion::criterion_group!(
     motions,
     file_edges,
     type_and_delete,
-    revert
+    revert,
+    paints,
+    matches,
+    problems
 );
 
 criterion::criterion_main!(benches);

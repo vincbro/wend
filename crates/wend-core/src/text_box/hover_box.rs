@@ -1,5 +1,3 @@
-use std::ops;
-
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
 use wend_ui::{Fixed, Float, Handled, Id, Insets, Size, Source, Spec};
@@ -7,11 +5,12 @@ use wend_ui::{Fixed, Float, Handled, Id, Insets, Size, Source, Spec};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, CellPosition, Content, Rect},
+    frame::{Area, CellPosition, Rect},
     input::{Mode, action::Action, key::Key},
     layout::{self, Canvas, Element},
-    syntax::LanguageTag,
+    text::{Paint, PaintSource, Text},
     text_box::{Result, TextBox, units},
+    theme::Tag,
 };
 
 #[cfg(test)]
@@ -35,67 +34,61 @@ const PADDING: u16 = 4;
 pub(crate) struct HoverBox {
     text_box: TextBox,
     /// What the outline is drawn as.
-    outline: Content,
+    outline: Tag,
     /// The columns of the widest line.
     widest: usize,
     /// The most rows of the text that are shown, as the last `spec` said.
     most_rows: u16,
-    /// The language the text is written in, which the owner dresses the text box for.
-    language: Option<LanguageTag>,
+    /// Scratch space for `set`, kept so that its memory is reused.
+    paints: Vec<Paint>,
 }
 
 impl HoverBox {
     /// Fails when the keys of `config` for `target` can't make key trees.
     pub(crate) fn new(config: &Config, target: Target) -> Result<Self> {
         let mut text_box = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
-        text_box.set_read_only(true);
-        text_box.set_growable();
+        text_box.text_mut().set_read_only(true);
+        text_box.text_mut().set_growable();
         text_box.set_searchable(true);
         text_box.set_frozen(true);
         Ok(Self {
             text_box,
-            outline: Content::Border,
+            outline: Tag::Border,
             widest: 0,
             most_rows: 0,
-            language: None,
+            paints: Vec::new(),
         })
     }
 
-    /// Makes the box say `text`, with its stretches drawn as `tints` say, inside an outline
-    /// drawn as `outline`.
-    pub(crate) fn set(
-        &mut self,
-        text: &str,
-        tints: &[(ops::Range<usize>, Content)],
-        outline: Content,
-    ) {
+    /// Makes the box say `text`, with its stretches drawn as `paints` say, inside an outline
+    /// drawn as `outline`. The `paints` are in the order they start and apart.
+    pub(crate) fn set(&mut self, text: &str, paints: &[Paint], outline: Tag) {
         drop(self.text_box.open_buffer(Buffer::from(text)));
-        self.text_box.set_tints(tints);
+        self.paints.clear();
+        self.paints.extend_from_slice(paints);
+        self.text_box
+            .text_mut()
+            .set_paints(PaintSource::Tint, &mut self.paints);
         self.outline = outline;
-        self.language = None;
         // And a cell for the cursor at the end of a line, or the widest one wraps
         let widest = text.lines().map(UnicodeWidthStr::width).max();
         self.widest = widest.map_or(0, |cols| cols.saturating_add(1));
         self.check_invariants();
     }
 
-    /// Gives the box the keys, or takes them back, which leaves its cursor in normal mode.
-    /// Says the text is written in `language`, until the next `set`.
-    pub(crate) fn set_language(&mut self, language: Option<LanguageTag>) {
-        self.language = language;
+    /// The box of the text, to read.
+    pub(crate) fn text_box(&self) -> &TextBox {
+        &self.text_box
     }
 
-    pub(crate) fn language(&self) -> Option<&LanguageTag> {
-        self.language.as_ref()
-    }
-
-    /// The box of the text, for its owner to dress with the language.
+    /// The box of the text, for its owner to dress with the language of the text.
     pub(crate) fn text_box_mut(&mut self) -> &mut TextBox {
         &mut self.text_box
     }
 
+    /// Gives the box the keys, or takes them back, which leaves its cursor in normal mode.
     pub(crate) fn set_focused(&mut self, is_focused: bool) {
-        self.text_box.set_mode(Mode::Normal);
+        self.text_box.text_mut().set_mode(Mode::Normal);
         self.text_box.set_frozen(!is_focused);
         self.check_invariants();
     }
@@ -116,8 +109,8 @@ impl HoverBox {
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
         let handled = self.text_box.key_press(key, requests);
         // The text is the owner's, so there is nothing to type
-        if self.text_box.mode() == Mode::Insert {
-            self.text_box.set_mode(Mode::Normal);
+        if self.text_box.text().mode() == Mode::Insert {
+            self.text_box.text_mut().set_mode(Mode::Normal);
         }
         self.check_invariants();
         handled
@@ -174,6 +167,7 @@ impl HoverBox {
         canvas: &mut Canvas<'_>,
     ) {
         let Some(spec) = self.spec(most, bounds.area) else {
+            self.text_box.text_mut().mark_drawn();
             return;
         };
         let cursor = units::from_rect(Rect::new(at.col, at.row, Area::new(1, 1)));
@@ -183,9 +177,22 @@ impl HoverBox {
     }
 
     /// Draws the box, outline included, in `rect`, which the layout floated it to. Nothing is
-    /// drawn when there is no room for a line.
+    /// drawn when there is no room for a line, and then what is shown is as drawn as it can be:
+    /// the box is not dirty, or the editor would draw again and again.
     pub(crate) fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
+        self.render_painted(rect, canvas, |_| {});
+    }
+
+    /// Draws what `render` does, with `paint` run on the text of the box between laying it out
+    /// and drawing it, see `TextBox::render_painted`. It isn't run when nothing is drawn.
+    pub(crate) fn render_painted(
+        &mut self,
+        rect: Rect,
+        canvas: &mut Canvas<'_>,
+        paint: impl FnMut(&mut Text),
+    ) {
         if rect.area.cols < PADDING || rect.area.rows < 3 {
+            self.text_box.text_mut().mark_drawn();
             return;
         }
         layout::draw_outline(rect, self.outline, canvas);
@@ -194,7 +201,7 @@ impl HoverBox {
             rect.row.saturating_add(1),
             Area::new(rect.area.cols - PADDING, rect.area.rows - 2),
         );
-        canvas.child(&mut self.text_box, inside);
+        canvas.child(&mut self.text_box.painted(paint), inside);
     }
 
     pub(crate) fn check_invariants(&self) {
@@ -203,11 +210,11 @@ impl HoverBox {
         }
         self.text_box.check_invariants();
         assert!(
-            self.text_box.is_read_only(),
+            self.text_box.text().is_read_only(),
             "the text is the owner's, and is never typed in"
         );
         assert!(
-            self.text_box.mode() != Mode::Insert,
+            self.text_box.text().mode() != Mode::Insert,
             "key_press and set_focused take the box out of insert mode"
         );
     }
@@ -223,5 +230,82 @@ impl Source for Measured<'_> {
 
     fn height(&mut self, _id: Id, width: Fixed) -> Fixed {
         self.0.height(width)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        frame::{Frame, Rect},
+        theme::Theme,
+    };
+
+    #[test]
+    fn drawing_in_no_room_leaves_nothing_dirty_and_draws_nothing() {
+        // Too narrow for the padding, too short for the outline and its line, and empty
+        for area in [
+            Area::new(PADDING - 1, 10),
+            Area::new(20, 2),
+            Area::new(0, 0),
+        ] {
+            let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
+            hover.set("docs", &[], Tag::Border);
+            assert!(hover.is_dirty(), "new text changes what is shown: {area:?}");
+            let mut frame = Frame::new(Area::new(20, 10), None);
+
+            hover.render(
+                Rect::new(0, 0, area),
+                &mut Canvas::root(&mut frame, &Theme::PLAIN),
+            );
+
+            assert!(!hover.is_dirty(), "a drawn box is not dirty: {area:?}");
+            assert!(
+                frame
+                    .iter()
+                    .all(|(_, cell)| cell.grapheme.as_str_sanitize() == " "),
+                "nothing is drawn in {area:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn drawing_next_to_a_place_with_no_room_leaves_nothing_dirty() {
+        let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
+        hover.set("docs", &[], Tag::Border);
+        let bounds = Rect::new(0, 0, Area::new(PADDING, 10));
+        let mut frame = Frame::new(Area::new(20, 10), None);
+
+        hover.render_at(
+            CellPosition::new(0, 0),
+            bounds,
+            Area::new(0, 0),
+            &mut Canvas::root(&mut frame, &Theme::PLAIN),
+        );
+
+        assert!(
+            !hover.is_dirty(),
+            "nothing fits, so nothing is left to draw"
+        );
+    }
+
+    #[test]
+    fn drawing_in_room_draws_the_outline_and_leaves_nothing_dirty() {
+        let mut hover = HoverBox::new(&Config::default(), Target::TextBox).unwrap();
+        hover.set("docs", &[], Tag::Border);
+        let mut frame = Frame::new(Area::new(20, 10), None);
+
+        hover.render(
+            Rect::new(0, 0, Area::new(12, 5)),
+            &mut Canvas::root(&mut frame, &Theme::PLAIN),
+        );
+
+        assert!(!hover.is_dirty());
+        assert!(
+            frame
+                .iter()
+                .any(|(_, cell)| cell.grapheme.as_str_sanitize() == "╭"),
+            "the outline is drawn"
+        );
     }
 }

@@ -9,13 +9,14 @@ use crate::{
     buffer::{Buffer, Change, Changes},
     config::{Config, LineNumbers, Target},
     frame::{CellPosition, Rect},
+    highlighted::Highlighted,
     input::{
         Mode,
         action::{Action, TextBoxAction},
         key::Key,
     },
     layout::{Canvas, Element},
-    syntax::{Grammar, LanguageTag, Loader},
+    syntax::{self, Grammar, Highlighter, LanguageTag, Loader},
     text_box::{TextBox, annotations::AnnotationList, hover_box::HoverBox},
 };
 
@@ -83,6 +84,8 @@ struct CursorCache {
 #[derive(Debug, Clone)]
 pub struct Scratch {
     text_box: TextBox,
+    /// The highlighter of the text shown, which moves with its buffer.
+    highlighter: Highlighter,
     rect: Rect,
     gutter: Gutter,
     /// Solved again by every `fit`, its memory reused.
@@ -107,6 +110,7 @@ impl Scratch {
         let mut scratch = Self {
             gutter: Self::gutter_for(&text_box, rect, config.line_numbers),
             text_box,
+            highlighter: Highlighter::new(),
             rect,
             layout: Layout::new(),
             // Solved by the `fit` below
@@ -144,32 +148,32 @@ impl Scratch {
     }
 
     pub(crate) fn context_snippet(&self) -> (String, usize, usize) {
-        self.text_box.context_snippet()
+        self.text_box.text().context_snippet()
     }
 
     #[must_use]
     pub fn mode(&self) -> Mode {
-        self.text_box.mode()
+        self.text_box.text().mode()
     }
 
     pub fn set_mode(&mut self, mode: Mode) {
-        self.text_box.set_mode(mode);
+        self.text_box.text_mut().set_mode(mode);
     }
 
     #[must_use]
     pub fn buffer(&self) -> &Buffer {
-        self.text_box.buffer()
+        self.text_box.text().buffer()
     }
 
     /// What happened to the shown text since this was last called, see `Buffer::take_changes`.
     pub fn take_changes(&mut self) -> Changes {
-        self.text_box.take_changes()
+        self.text_box.text_mut().take_changes()
     }
 
     /// Replaces the contents of `out` with pending changes, reusing allocations, see
     /// `Buffer::drain_changes`.
     pub(crate) fn drain_changes<'a>(&mut self, out: &'a mut Vec<Change>) -> Option<&'a [Change]> {
-        self.text_box.drain_changes(out)
+        self.text_box.text_mut().drain_changes(out)
     }
 
     /// Feeds `key` to the text box's keys, see `TextBox::key_press`.
@@ -192,7 +196,7 @@ impl Scratch {
 
     /// Makes `edits` to the text, see `TextBox::apply_edits`.
     pub(crate) fn apply_edits(&mut self, edits: &[TextEdit]) {
-        self.text_box.apply_edits(edits);
+        self.text_box.text_mut().apply_edits(edits);
         self.fit();
         self.check_invariants();
     }
@@ -221,13 +225,13 @@ impl Scratch {
     /// Where the cursor is, and the rect a box next to it stays inside, none when the cursor has
     /// no place.
     pub(crate) fn hover_anchor(&mut self) -> Option<(CellPosition, Rect)> {
-        let at = self.text_box.cursor_position()?;
-        Some((at, self.text_box.rect()))
+        let at = self.text_box.text_mut().cursor_position()?;
+        Some((at, self.text_box.text().rect()))
     }
 
     /// The byte the cursor is on.
     pub(crate) fn head(&self) -> usize {
-        self.text_box.selection().head()
+        self.text_box.text().selection().head()
     }
 
     /// Whether a combo is waiting for its next key, see `TextBox::is_combo_pending`.
@@ -242,23 +246,23 @@ impl Scratch {
 
     /// Takes what was saved of the shown text, see `Buffer::saved`.
     pub(crate) fn saved(&mut self, rope: Rope) {
-        self.text_box.saved(rope);
+        self.text_box.text_mut().saved(rope);
         self.check_invariants();
     }
 
     /// The line the head is on and the grapheme of it, both counted from 1.
     #[must_use]
     pub(crate) fn cursor_line_column(&mut self) -> (usize, usize) {
-        let version = self.text_box.buffer().version();
-        let head = self.text_box.selection().head();
+        let version = self.text_box.text().buffer().version();
+        let head = self.text_box.text().selection().head();
         if let Some(cached) = self.cursor_cache
             && cached.version == version
             && cached.head == head
         {
             return (cached.line, cached.column);
         }
-        let line = self.text_box.head_line() + 1;
-        let column = self.text_box.head_column() + 1;
+        let line = self.text_box.text().head_line() + 1;
+        let column = self.text_box.text().head_column() + 1;
         self.cursor_cache = Some(CursorCache {
             version,
             head,
@@ -270,51 +274,57 @@ impl Scratch {
 
     /// Selects `range` of the text, see `TextBox::select_range`.
     pub(crate) fn select_range(&mut self, range: &Range<usize>) {
-        self.text_box.select_range(range);
+        self.text_box.text_mut().select_range(range);
         self.fit();
         self.check_invariants();
     }
 
     /// The bytes the selection covers, see `TextBox::selected_range`.
     pub(crate) fn selected_range(&self) -> Range<usize> {
-        self.text_box.selected_range()
+        self.text_box.text().selected_range()
     }
 
     /// The bytes of the grapheme the selection starts on.
     pub(crate) fn first_selected(&self) -> Range<usize> {
-        self.text_box.first_selected()
+        self.text_box.text().first_selected()
     }
 
     /// Puts the cursor on `line`, counted from 1, see `TextBox::go_to_line`.
     pub fn go_to_line(&mut self, line: usize) {
-        self.text_box.go_to_line(line);
+        self.text_box.text_mut().go_to_line(line);
         self.check_invariants();
     }
 
-    /// Sets the language of the shown buffer, see `Buffer::set_language`.
+    /// The language the shown text is written in, whether or not its grammar is loaded yet.
+    #[must_use]
+    pub fn language(&self) -> Option<&LanguageTag> {
+        self.highlighter.language()
+    }
+
+    /// The highlighter of the shown text.
+    #[must_use]
+    pub(crate) fn highlighter(&self) -> &Highlighter {
+        &self.highlighter
+    }
+
+    /// The shown text box and the highlighter next to it, for what is done to both.
+    pub(crate) fn highlighted(&mut self) -> Highlighted<'_> {
+        Highlighted::new(&mut self.text_box, &mut self.highlighter)
+    }
+
+    /// Sets the language of the shown text, see `Highlighter::set_language`.
     pub fn set_language(&mut self, language: Option<LanguageTag>) {
-        self.text_box.set_language(language);
+        self.highlighted().set_language(language);
     }
 
-    /// Gives the shown buffer `grammar`, see `Buffer::attach`.
+    /// Gives the shown text `grammar`, see `Highlighter::attach`.
     pub(crate) fn attach(&mut self, grammar: &Arc<Grammar>) {
-        self.text_box.attach(grammar);
+        self.highlighted().attach(grammar);
     }
 
-    /// The names of the languages the shown text uses that nothing has said what they mean yet,
-    /// see `Buffer::waiting_injections`.
-    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
-        self.text_box.waiting_injections()
-    }
-
-    /// Says which grammar the language `name` is written with, see `Buffer::resolve_injection`.
-    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
-        self.text_box.resolve_injection(name, grammar);
-    }
-
-    /// Brings the shown buffer's syntax up to date with its text, see `Buffer::reparse`.
-    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
-        Ok(self.text_box.reparse(loader)?)
+    /// Brings the syntax of the shown text up to date with it, see `Highlighter::reparse`.
+    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> syntax::Result<()> {
+        self.highlighted().reparse(loader)
     }
 
     /// Takes in the file's new contents, see `TextBox::update`.
@@ -325,13 +335,18 @@ impl Scratch {
         Ok(result?)
     }
 
-    /// Shows `new_buffer` from its start and returns the buffer shown until now.
-    pub fn open_buffer(&mut self, new_buffer: Buffer) -> Buffer {
-        let old_buffer = self.text_box.open_buffer(new_buffer);
+    /// Shows `new_buffer` from its start, which `new_highlighter` is the highlighter of, and returns
+    /// the buffer shown until now and its highlighter.
+    pub(crate) fn open_buffer(
+        &mut self,
+        new_buffer: Buffer,
+        new_highlighter: Highlighter,
+    ) -> (Buffer, Highlighter) {
+        let old = self.highlighted().open(new_buffer, new_highlighter);
         self.cursor_cache = None;
         self.fit();
         self.check_invariants();
-        old_buffer
+        old
     }
 
     /// Follows the scroll, text and line number settings and the keys of `config` from the
@@ -362,6 +377,7 @@ impl Scratch {
     /// Gives the text box the tab width the language wants, or the config's.
     fn apply_tab_width(&mut self) {
         self.text_box
+            .text_mut()
             .set_tab_width(self.tab_width.unwrap_or(self.config_tab_width));
     }
 
@@ -387,14 +403,14 @@ impl Scratch {
             self.gutter.width(),
             self.max_width,
         );
-        self.text_box.resize(self.parts.text);
+        self.text_box.text_mut().resize(self.parts.text);
     }
 
     /// Returns the gutter `text_box` needs in a scratch at `rect`.
     fn gutter_for(text_box: &TextBox, rect: Rect, line_numbers: LineNumbers) -> Gutter {
         // The cursor can sit on the empty line after a final line break, which the rope does
         // not count, so the last line number is one more
-        let line_count = text_box.buffer().rope().line_len() + 1;
+        let line_count = text_box.text().buffer().rope().line_len() + 1;
         Gutter::new(
             line_count.max(rect.area.height()),
             rect.area.cols,
@@ -405,7 +421,7 @@ impl Scratch {
     /// Returns where the head is in the frame, none if the area is empty, see
     /// `TextBox::cursor_position`.
     pub fn cursor_position(&mut self) -> Option<CellPosition> {
-        self.text_box.cursor_position()
+        self.text_box.text_mut().cursor_position()
     }
 
     /// Checks the rules every public function has to leave the scratch in, and the ones of the
@@ -416,8 +432,10 @@ impl Scratch {
         }
 
         self.text_box.check_invariants();
+        self.highlighter
+            .check_follows(self.text_box.text().buffer());
         assert_eq!(
-            self.text_box.rect(),
+            self.text_box.text().rect(),
             self.parts.text,
             "fit gives the text box what the gutter leaves"
         );
@@ -447,7 +465,7 @@ impl Scratch {
 
     /// Says what it shows is drawn, for a draw that covers it.
     pub(crate) fn mark_drawn(&mut self) {
-        self.text_box.mark_drawn();
+        self.text_box.text_mut().mark_drawn();
     }
 
     /// Writes the gutter and the text into its rect of `canvas`, and puts the cursor where the
@@ -456,18 +474,20 @@ impl Scratch {
         let rect = self.rect;
         let text = self.parts.text;
         let mut canvas = canvas.clipped(rect);
-        // A note after a line may use the room the centered text leaves
-        let spill = (rect.col + rect.area.cols).saturating_sub(text.col + text.area.cols);
-        self.text_box.set_note_spill(spill);
-        canvas.child(&mut self.text_box, text);
+        let highlighter = &mut self.highlighter;
+        canvas.child(
+            &mut self.text_box.painted(|text| highlighter.push(text)),
+            text,
+        );
         let head = self
             .text_box
+            .text()
             .head_row_and_line()
             .map(|(row, line)| gutter::Head { row, line });
         self.gutter.render(
             &mut canvas,
             self.parts.gutter,
-            self.text_box.rows_with_text(),
+            self.text_box.text().rows_with_text(),
             head,
         );
     }
@@ -479,12 +499,35 @@ mod tests {
 
     use super::*;
     use crate::{
-        buffer::Buffer,
+        buffer::{self, Buffer},
         frame::{Area, CellPosition, Frame},
-        input::key::{Key, KeyCode},
-        text_box::{Direction, Motion},
+        input::{
+            action::TextAction,
+            key::{Key, KeyCode},
+        },
+        syntax::Highlighter,
+        text::{self, Direction, Motion},
+        text_box,
         theme::Theme,
     };
+
+    #[test]
+    fn an_update_with_bytes_that_are_not_text_is_an_error_that_names_where_it_came_from() {
+        let mut scratch = scratch("abcd", 20, 2);
+
+        let result = scratch.update(b"caf\xe9");
+
+        assert!(
+            matches!(
+                result,
+                Err(Error::TextBox(text_box::Error::Text(text::Error::Buffer(
+                    buffer::Error::InvalidUtf8
+                ))))
+            ),
+            "got {result:?}"
+        );
+        assert_eq!(scratch.buffer().rope().to_string(), "abcd");
+    }
 
     /// A scratch whose text is `cols` columns wide, with the gutter on top of that.
     fn scratch(text: &str, cols: u16, rows: u16) -> Scratch {
@@ -494,7 +537,7 @@ mod tests {
             &Config::default(),
         )
         .unwrap();
-        scratch.open_buffer(Buffer::from(text));
+        scratch.open_buffer(Buffer::from(text), Highlighter::new());
         let gutter = scratch.gutter.width();
         scratch.resize(Rect::new(0, 0, Area::new(cols + gutter, rows)));
         scratch
@@ -535,7 +578,9 @@ mod tests {
     fn rows_are_numbered_by_their_distance_from_the_cursor() {
         let mut scratch = scratch(&"x\n".repeat(20), 20, 12);
         for _ in 0..5 {
-            scratch.perform(TextBoxAction::Motion(Motion::Vertical(Direction::Forward)));
+            scratch.perform(TextBoxAction::Text(TextAction::Motion(Motion::Vertical(
+                Direction::Forward,
+            ))));
         }
 
         let frame = rendered(&mut scratch);
@@ -559,7 +604,7 @@ mod tests {
 
         let frame = rendered(&mut scratch);
 
-        let rows_with_text = scratch.text_box.rows_with_text();
+        let rows_with_text = scratch.text_box.text().rows_with_text();
         assert!(rows_with_text > 2, "the first line wraps");
         for row in 1..rows_with_text {
             assert_eq!(
@@ -601,9 +646,9 @@ mod tests {
             Some(CellPosition::new(gutter, 0)),
             "right of the gutter"
         );
-        scratch.perform(TextBoxAction::Motion(Motion::Horizontal(
+        scratch.perform(TextBoxAction::Text(TextAction::Motion(Motion::Horizontal(
             Direction::Forward,
-        )));
+        ))));
         assert_eq!(
             scratch.cursor_position(),
             Some(CellPosition::new(gutter + 1, 0)),
@@ -617,7 +662,7 @@ mod tests {
         assert_eq!(scratch.gutter.width(), 4, "999 lines fit three digits");
         assert_eq!(scratch.parts.text.area.cols, 20);
 
-        scratch.perform(TextBoxAction::OpenLine);
+        scratch.perform(TextBoxAction::Text(TextAction::OpenLine));
 
         assert_eq!(scratch.gutter.width(), 5, "1000 lines need a fourth digit");
         assert_eq!(
@@ -637,7 +682,7 @@ mod tests {
         assert_eq!(scratch.mode(), Mode::Insert, "the whole chain ran");
         assert_eq!(scratch.gutter.width(), 5, "1000 lines need a fourth digit");
         assert_eq!(
-            scratch.text_box.rect(),
+            scratch.text_box.text().rect(),
             scratch.parts.text,
             "and the text fits"
         );
@@ -647,7 +692,7 @@ mod tests {
     fn a_scratch_too_narrow_for_its_gutter_still_keeps_half_for_the_text() {
         let mut scratch =
             Scratch::new(Rect::new(0, 0, Area::new(6, 3)), &Config::default()).unwrap();
-        scratch.open_buffer(Buffer::from("abc"));
+        scratch.open_buffer(Buffer::from("abc"), Highlighter::new());
 
         assert_eq!(scratch.gutter.width(), 3, "half of 6, not the 4 it wants");
         assert_eq!(scratch.parts.text.area.cols, 3);
@@ -690,10 +735,10 @@ mod tests {
         // Repeated read hits cache
         assert_eq!(scratch.cursor_line_column(), (2, 2));
         // Edit at same head byte bumps version and invalidates cache
-        scratch.perform(TextBoxAction::Insert('x'));
+        scratch.perform(TextBoxAction::Text(TextAction::Insert('x')));
         assert_eq!(scratch.cursor_line_column(), (2, 3));
         // Swapping to another buffer resets cache even when version/head collide
-        scratch.open_buffer(Buffer::from("one\ntwo"));
+        scratch.open_buffer(Buffer::from("one\ntwo"), Highlighter::new());
         assert_eq!(scratch.cursor_line_column(), (1, 1));
     }
 }

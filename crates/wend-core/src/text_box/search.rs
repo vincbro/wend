@@ -2,20 +2,25 @@ use std::ops::Range;
 
 use crop::Rope;
 
-use super::{ColumnPolicy, Direction, Selection, TextBox};
+use super::TextBox;
+use crate::{
+    input::Mode,
+    text::{Direction, Paint, PaintSource, Selection},
+    theme::Tag,
+};
 
-/// What a box needs to be searched: whether it may be, and the query `Motion::Match` looks for.
+/// What a box needs to be searched: whether it may be, and the query a match action looks for.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Searching {
-    /// Whether `/` asks the owner for a prompt to search the text with, and `Motion::Match`
+    /// Whether `/` asks the owner for a prompt to search the text with, and a match action
     /// looks for the query.
     searchable: bool,
-    /// What `Motion::Match` looks for, the last query the owner gave.
+    /// What a match action looks for, the last query the owner gave.
     query: Option<Box<str>>,
     /// Scratch space for searches, kept so that its memory is reused.
     scratch: String,
-    /// The bytes drawn as matches, in order and apart, as of the last `find_matches_in`.
-    matches: Vec<Range<usize>>,
+    /// Scratch space for the paints of the matches in view, kept so that its memory is reused.
+    paints: Vec<Paint>,
 }
 
 impl Searching {
@@ -23,15 +28,7 @@ impl Searching {
         self.searchable
     }
 
-    /// Whether `byte` is in a match, of those `TextBox::find_visible_matches` found last.
-    pub(super) fn is_match(&self, byte: usize) -> bool {
-        let after = self.matches.partition_point(|range| range.end <= byte);
-        self.matches
-            .get(after)
-            .is_some_and(|range| range.start <= byte)
-    }
-
-    /// Makes `query` the one `Motion::Match` looks for, an empty one clears it.
+    /// Makes `query` the one a match action looks for, an empty one clears it.
     fn set_query(&mut self, query: &str) {
         self.query = Some(query)
             .filter(|query| !query.is_empty())
@@ -56,63 +53,39 @@ impl TextBox {
         self.searching.is_searchable()
     }
 
-    /// Makes `query` the one `Motion::Match` looks for, an empty one clears it. Its matches are
+    /// Makes `query` the one a match action looks for, an empty one clears it. Its matches are
     /// drawn as such until it is cleared.
     pub fn set_query(&mut self, query: &str) {
-        self.is_dirty = true;
+        self.text.mark_dirty();
         self.searching.set_query(query);
     }
 
-    /// Finds the matches to draw in `visible`, those that start or end outside of it included.
-    /// They are of what is typed while the prompt is open, and of the kept query otherwise.
-    pub(super) fn find_visible_matches(&mut self, visible: Range<usize>) {
+    /// Hands the text the matches to draw in what it shows, those that start or end outside of
+    /// it included, as its layer of `PaintSource::Matches`. They are of what is typed while the
+    /// prompt is open, and of the kept query otherwise. Call it after the text is laid out, so
+    /// what is in view is known, and before it is drawn: the layer follows the edits of the text,
+    /// but it is only right for the frame it is set for.
+    pub(super) fn highlight_matches(&mut self) {
+        let visible = self.text.visible_bytes();
         let Searching {
             query,
             scratch,
-            matches,
+            paints,
             ..
         } = &mut self.searching;
         let query = match &self.find {
             Some(find) => find.query(),
             None => query.as_deref().unwrap_or_default(),
         };
-        find_in(self.buffer.rope(), scratch, query, visible, matches);
-    }
-
-    #[must_use]
-    pub fn selection(&self) -> Selection {
-        self.selection
-    }
-
-    /// Selects the text of `range`, or puts the cursor at it when it is empty, and scrolls it
-    /// into view. The range is of the text as it is now.
-    pub(crate) fn select_range(&mut self, range: &Range<usize>) {
-        let selection = if range.end > range.start {
-            self.match_selection(range, Direction::Forward)
-        } else {
-            Selection::point(range.start)
-        };
-        self.show_match(selection);
-        self.check_invariants();
-    }
-
-    /// The bytes of the grapheme the selection starts on, empty at the end of the text.
-    pub(crate) fn first_selected(&self) -> Range<usize> {
-        let start = self.selection.start();
-        start..self.clamped_grapheme_end(start)
-    }
-
-    /// Puts the selection back to what it was, which the owner took with `selection`.
-    pub fn restore_selection(&mut self, selection: Selection) {
-        self.set_selection(selection, ColumnPolicy::Sync);
-        self.check_invariants();
+        find_in(self.text.buffer().rope(), scratch, query, visible, paints);
+        self.text.set_paints(PaintSource::Matches, paints);
     }
 
     /// Selects the first match of `query` at or after the start of `origin`, wrapping around the
     /// end of the text. With none, or with an empty query, the selection goes back to `origin`.
     pub fn find_from(&mut self, query: &str, origin: Selection) {
         let found = find_forward(
-            self.buffer.rope(),
+            self.text.buffer().rope(),
             &mut self.searching.scratch,
             query,
             origin.start(),
@@ -127,7 +100,7 @@ impl TextBox {
             return;
         };
         let found = find_forward(
-            self.buffer.rope(),
+            self.text.buffer().rope(),
             &mut self.searching.scratch,
             find.query(),
             origin.start(),
@@ -138,51 +111,42 @@ impl TextBox {
     fn show_found(&mut self, found: Option<Range<usize>>, origin: Selection) {
         match found {
             Some(range) => {
-                let selection = self.match_selection(&range, Direction::Forward);
-                self.show_match(selection);
+                let selection = self.text.range_selection(&range, Direction::Forward);
+                self.text.reveal(selection);
             }
-            None => self.set_selection(origin, ColumnPolicy::Sync),
+            None => self.text.restore_selection(origin),
         }
         self.check_invariants();
     }
 
-    /// Puts the cursor at the start of `line`, counted from 1, or the last line when there are
-    /// fewer. A line that is off screen is scrolled to the middle.
-    pub fn go_to_line(&mut self, line: usize) {
-        let rope = self.buffer.rope();
-        let line = line
-            .saturating_sub(1)
-            .min(rope.line_len().saturating_sub(1));
-        let byte = if rope.line_len() == 0 {
-            0
-        } else {
-            rope.byte_of_line(line)
+    /// Moves the selection to the next match after it, or the previous one before it, selected
+    /// whole, extending the selection in select mode as every motion does. Does nothing without
+    /// a query or a match.
+    pub(super) fn select_match(&mut self, direction: Direction) {
+        // Motions read the wrap around the head, make sure both are current
+        self.text.ensure_cursor_visible();
+        let Some(moved) = self.match_motion(direction) else {
+            return;
         };
-        self.show_match(Selection::point(byte));
+        let extend = matches!(self.text.mode(), Mode::Select);
+        let selection = self.text.selection_after_move(moved, extend);
+        self.text.reveal(selection);
+        self.check_invariants();
     }
 
-    /// Where `Motion::Match` goes: the next match after the selection, or the previous one
+    /// Where a match action goes: the next match after the selection, or the previous one
     /// before it, selected whole. None without a query or a match.
-    pub(super) fn match_motion(&mut self, direction: Direction) -> Option<Selection> {
-        let after_selection = self.clamped_grapheme_end(self.selection.end());
+    fn match_motion(&mut self, direction: Direction) -> Option<Selection> {
+        let selection = self.text.selection();
+        let after_selection = self.text.clamped_grapheme_end(selection.end());
         let (query, scratch) = self.searching.query_and_scratch()?;
-        let rope = self.buffer.rope();
+        let rope = self.text.buffer().rope();
         let range = match direction {
             // After the last grapheme of the selection, so a match is never found again
             Direction::Forward => find_forward(rope, scratch, query, after_selection)?,
-            Direction::Backward => find_backward(rope, scratch, query, self.selection.start())?,
+            Direction::Backward => find_backward(rope, scratch, query, selection.start())?,
         };
-        Some(self.match_selection(&range, direction))
-    }
-
-    /// The selection of the whole match: the head is where the motion ends, so it is the last
-    /// grapheme going forward and the first going backward.
-    fn match_selection(&self, range: &Range<usize>, direction: Direction) -> Selection {
-        let last = self.grapheme_start(range.end - 1);
-        match direction {
-            Direction::Forward => Selection::new(range.start, last),
-            Direction::Backward => Selection::new(last, range.start),
-        }
+        Some(self.text.range_selection(&range, direction))
     }
 }
 
@@ -243,14 +207,14 @@ fn boundary_at_or_after(rope: &Rope, byte: usize) -> usize {
 }
 
 /// Fills `out`, which is cleared first, with the matches of `query` that have a byte in
-/// `visible`, in order, those that overlap as one. Reads no more of the text than `visible` and a
-/// query's length on each side, however long the lines are.
+/// `visible` as paints of `Tag::SearchMatch`, in order, those that overlap as one. Reads no more
+/// of the text than `visible` and a query's length on each side, however long the lines are.
 fn find_in(
     rope: &Rope,
     scratch: &mut String,
     query: &str,
     visible: Range<usize>,
-    out: &mut Vec<Range<usize>>,
+    out: &mut Vec<Paint>,
 ) {
     out.clear();
     let Some(reach) = query.len().checked_sub(1) else {
@@ -269,8 +233,11 @@ fn find_in(
         from = at + 1;
         let found = start + at..start + at + query.len();
         match out.last_mut() {
-            Some(last) if found.start <= last.end => last.end = found.end,
-            _ => out.push(found),
+            Some(last) if found.start <= last.range.end => last.range.end = found.end,
+            _ => out.push(Paint {
+                range: found,
+                tag: Tag::SearchMatch,
+            }),
         }
     }
 }
@@ -340,8 +307,14 @@ fn find_backward(
 mod tests {
     use super::*;
     use crate::{
-        input::{Mode, action::TextBoxAction},
-        text_box::{Motion, tests::text_box},
+        input::{
+            Mode,
+            action::TextBoxAction,
+            key::{Key, KeyCode},
+        },
+        probe,
+        text::{PaintSource, tests::paints_of},
+        text_box::tests::{rendered, text_box},
     };
 
     fn forward(text: &str, query: &str, from: usize) -> Option<Range<usize>> {
@@ -350,6 +323,121 @@ mod tests {
 
     fn backward(text: &str, query: &str, before: usize) -> Option<Range<usize>> {
         find_backward(&Rope::from(text), &mut String::new(), query, before)
+    }
+
+    /// Which columns of the first row are drawn as a match, an `x` for each that is.
+    fn matches_drawn(text_box: &mut TextBox) -> String {
+        let frame = rendered(text_box);
+        let row = frame.row(0).iter();
+        let drawn: String = row
+            .map(|cell| if probe::is_match(cell) { 'x' } else { '.' })
+            .collect();
+        drawn.trim_end_matches('.').to_owned()
+    }
+
+    #[track_caller]
+    fn check_matches(text: &str, query: &str, expected: &str) {
+        let mut text_box = text_box(text, 20, 8);
+        text_box.set_query(query);
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            expected,
+            "{query:?} in {text:?}"
+        );
+    }
+
+    #[test]
+    fn every_match_of_the_query_is_drawn_as_one() {
+        check_matches("- ab ab AB", "ab", "..xx.xx.xx");
+        check_matches("- ab ab AB", "AB", "........xx");
+        check_matches("- aaa", "aa", "..xxx");
+        check_matches("- 字a 字", "字", "..xx..xx");
+        check_matches("- ab", "x", "");
+        check_matches("- ab", "", "");
+    }
+
+    #[test]
+    fn a_match_that_starts_above_the_first_visible_row_is_drawn() {
+        let mut text_box = text_box("aaabcd\nx\ny", 4, 2);
+        text_box.set_query("abcd");
+        text_box.text_mut().scroll(Direction::Forward, 1);
+        text_box.text_mut().restore_selection(Selection::point(5));
+
+        let frame = rendered(&mut text_box);
+
+        assert!(
+            frame.iter().any(|(_, cell)| probe::is_match(cell)),
+            "the part of it that is on screen"
+        );
+    }
+
+    #[test]
+    fn the_selection_goes_over_a_match() {
+        let mut text_box = text_box("ab ab", 20, 2);
+        text_box.set_query("ab");
+        text_box.text_mut().restore_selection(Selection::new(0, 1));
+
+        assert_eq!(matches_drawn(&mut text_box), "...xx");
+    }
+
+    #[test]
+    fn typing_moves_the_matches_with_the_text_and_the_next_frame_finds_them_again() {
+        let mut text_box = text_box("- ab ab", 20, 3);
+        text_box.set_query("ab");
+        assert_eq!(matches_drawn(&mut text_box), "..xx.xx");
+
+        text_box.text_mut().insert('x');
+
+        let moved: Vec<_> = paints_of(text_box.text(), PaintSource::Matches)
+            .iter()
+            .map(|paint| paint.range.clone())
+            .collect();
+        assert_eq!(
+            moved,
+            [3..5, 6..8],
+            "before the next frame the matches are where their bytes are"
+        );
+        assert_eq!(matches_drawn(&mut text_box), "...xx.xx");
+
+        text_box.text_mut().insert('a');
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            "....xx.xx",
+            "and again for the next key"
+        );
+    }
+
+    #[test]
+    fn matches_follow_the_prompt_as_it_is_typed_and_stay_after_it_is_confirmed() {
+        let mut text_box = text_box("- ab ab\n\n\n\n\n", 20, 8);
+        text_box.set_searchable(true);
+        text_box.perform(TextBoxAction::Find);
+        let mut requests = vec![];
+        for c in "ab".chars() {
+            text_box.key_press(Key::new(KeyCode::Char(c)), &mut requests);
+        }
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            ".....xx",
+            "the first is selected"
+        );
+
+        text_box.key_press(Key::new(KeyCode::Enter), &mut requests);
+        text_box.text_mut().restore_selection(Selection::point(0));
+        assert_eq!(matches_drawn(&mut text_box), "..xx.xx");
+
+        text_box.perform(TextBoxAction::Find);
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            "",
+            "a new prompt has no query yet"
+        );
+        text_box.key_press(Key::new(KeyCode::Enter), &mut requests);
+        assert_eq!(
+            matches_drawn(&mut text_box),
+            "",
+            "confirming nothing clears it"
+        );
     }
 
     #[test]
@@ -412,12 +500,12 @@ mod tests {
     fn in_select_mode_a_match_extends_the_selection() {
         let mut text_box = text_box("one two one", 20, 3);
         text_box.set_query("one");
-        text_box.set_mode(Mode::Select);
+        text_box.text_mut().set_mode(Mode::Select);
 
-        text_box.perform(TextBoxAction::Motion(Motion::Match(Direction::Forward)));
+        text_box.perform(TextBoxAction::Match(Direction::Forward));
 
         assert_eq!(
-            text_box.selection(),
+            text_box.text().selection(),
             Selection::new(0, 10),
             "the anchor stays and the head goes to the end of the match"
         );
@@ -440,12 +528,16 @@ mod tests {
         let mut text_box = text_box("one two one", 20, 3);
         text_box.set_query("one");
 
-        text_box.perform(TextBoxAction::Motion(Motion::Match(Direction::Forward)));
-        assert_eq!(text_box.selection(), Selection::new(8, 10), "the later one");
-
-        text_box.perform(TextBoxAction::Motion(Motion::Match(Direction::Backward)));
+        text_box.perform(TextBoxAction::Match(Direction::Forward));
         assert_eq!(
-            text_box.selection(),
+            text_box.text().selection(),
+            Selection::new(8, 10),
+            "the later one"
+        );
+
+        text_box.perform(TextBoxAction::Match(Direction::Backward));
+        assert_eq!(
+            text_box.text().selection(),
             Selection::new(2, 0),
             "back to the first, head first"
         );
@@ -456,9 +548,9 @@ mod tests {
         let mut text_box = text_box("e\u{301}e\u{301}", 20, 3);
         text_box.set_query("\u{301}");
 
-        text_box.perform(TextBoxAction::Motion(Motion::Match(Direction::Forward)));
+        text_box.perform(TextBoxAction::Match(Direction::Forward));
         assert_eq!(
-            text_box.selection().head(),
+            text_box.text().selection().head(),
             3,
             "matching forward must advance past the whole first grapheme"
         );

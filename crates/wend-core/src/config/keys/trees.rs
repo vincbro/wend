@@ -3,7 +3,7 @@ use crate::{
     config::{Error, Result},
     input::{
         Mode,
-        action::{Action, FindAction, OverlayAction, OverlayKind, TextBoxAction},
+        action::{Action, FindAction, OverlayAction, OverlayKind, TextAction, TextBoxAction},
         key::{Key, KeyCode, KeyTree},
     },
 };
@@ -172,7 +172,9 @@ fn runs_out(tree: &KeyTree) -> bool {
     actions.iter().all(|action| {
         matches!(
             action,
-            Action::TextBox(TextBoxAction::CollapseSelection | TextBoxAction::Mode(Mode::Normal))
+            Action::TextBox(TextBoxAction::Text(
+                TextAction::CollapseSelection | TextAction::Mode(Mode::Normal)
+            ))
         )
     })
 }

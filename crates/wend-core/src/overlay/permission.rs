@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Content, Rect},
+    frame::Rect,
     input::{
         Mode,
         action::{Action, OverlayAction, OverlayKind, PermissionAction},
@@ -19,6 +19,7 @@ use crate::{
     layout::{Canvas, Element},
     output::{HarnessOutput, Output},
     text_box::StyledText,
+    theme::Tag,
 };
 
 const WIDTH: u8 = 75;
@@ -74,16 +75,16 @@ impl PermissionOverlay {
                 styled.newline();
             }
             let color = match option.kind {
-                OptionKind::AllowOnce | OptionKind::AllowAlways => Content::DiffAdded,
-                OptionKind::RejectOnce | OptionKind::RejectAlways => Content::Error,
-                OptionKind::Other => Content::Info,
+                OptionKind::AllowOnce | OptionKind::AllowAlways => Tag::DiffAdded,
+                OptionKind::RejectOnce | OptionKind::RejectAlways => Tag::Error,
+                OptionKind::Other => Tag::Info,
             };
             styled.push_styled(&option.label, color);
         }
         if request.options.is_empty() {
-            styled.push_styled("(no options — press Esc to cancel)", Content::LineNumber);
+            styled.push_styled("(no options — press Esc to cancel)", Tag::LineNumber);
         }
-        self.body.set_choices_styled(&styled);
+        self.body.set_choices_styled(&mut styled);
         self.pending = Some((run, request));
         self.refresh_header();
     }
@@ -93,15 +94,15 @@ impl PermissionOverlay {
             return;
         };
         let mut styled = StyledText::new();
-        styled.push_styled(&format!("[{:?}] ", request.kind), Content::Warning);
+        styled.push_styled(&format!("[{:?}] ", request.kind), Tag::Warning);
         if !self.queued.is_empty() {
             styled.push_styled(
                 &format!("(+{} queued) ", self.queued.len()),
-                Content::LineNumber,
+                Tag::LineNumber,
             );
         }
         styled.push(&request.prompt);
-        self.body.set_header_styled(&styled);
+        self.body.set_header_styled(&mut styled);
     }
 }
 
@@ -243,7 +244,7 @@ mod tests {
     use wend_harness::{InputKind, InputOption, OptionKind, Orchestra, Task};
 
     use super::*;
-    use crate::{frame::Area, input::key::KeyCode};
+    use crate::{frame::Area, input::key::KeyCode, probe};
 
     fn sample_run_id() -> RunId {
         let mut orchestra = Orchestra::new();
@@ -277,9 +278,7 @@ mod tests {
         let config = Config::default();
         let mut overlay = PermissionOverlay::new(&config).expect("default config builds overlay");
         overlay.open(sample_run_id(), sample_request());
-        overlay
-            .body
-            .resize_choices(Rect::new(0, 0, Area::new(80, 6)));
+        probe::draw(&mut overlay.body, Rect::new(0, 0, Area::new(80, 6)));
 
         let mut requests = Vec::new();
         assert_eq!(

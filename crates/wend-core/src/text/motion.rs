@@ -1,4 +1,4 @@
-use super::{ColumnPolicy, Glyph, Selection, TextBox, wrap::SlotPosition};
+use super::{ColumnPolicy, Glyph, Selection, Text, wrap::SlotPosition};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -20,15 +20,12 @@ pub enum Motion {
     Page(Direction),
     /// Moves to the start or end of the file.
     File(Direction),
-    /// Selects the next or previous match of the query the box was given, wrapping around the
-    /// text.
-    Match(Direction),
 }
 
 mod word;
 pub(super) use word::WordClass;
 
-impl TextBox {
+impl Text {
     /// Moves the selection. With `extend` the anchor stays and only the head moves.
     pub fn move_selection(&mut self, motion: Motion, extend: bool) {
         // Motions read the wrap around the head, make sure both are current
@@ -39,32 +36,31 @@ impl TextBox {
             | Motion::Vertical(_)
             | Motion::Word(_)
             | Motion::Line(_)
-            | Motion::File(_)
-            | Motion::Match(_) => self.motion(motion),
+            | Motion::File(_) => self.motion(motion),
         };
         let Some(moved) = moved else {
             return;
         };
 
-        let selection = if extend {
+        let selection = self.selection_after_move(moved, extend);
+        let policy = match motion {
+            Motion::Vertical(_) | Motion::Page(_) => ColumnPolicy::Keep,
+            Motion::Horizontal(_) | Motion::Word(_) | Motion::Line(_) | Motion::File(_) => {
+                ColumnPolicy::Sync
+            }
+        };
+        self.set_selection(selection, policy);
+        self.check_invariants();
+    }
+
+    /// What the selection becomes when a motion lands on `moved`: that, or with `extend` the
+    /// anchor stays and only the head goes to it.
+    pub(crate) fn selection_after_move(&self, moved: Selection, extend: bool) -> Selection {
+        if extend {
             Selection::new(self.selection.anchor(), moved.head())
         } else {
             moved
-        };
-        let policy = match motion {
-            Motion::Vertical(_) | Motion::Page(_) => ColumnPolicy::Keep,
-            Motion::Horizontal(_)
-            | Motion::Word(_)
-            | Motion::Line(_)
-            | Motion::File(_)
-            | Motion::Match(_) => ColumnPolicy::Sync,
-        };
-        if matches!(motion, Motion::Match(_)) {
-            self.show_match(selection);
-        } else {
-            self.set_selection(selection, policy);
         }
-        self.check_invariants();
     }
 
     /// Where a motion would put the selection, without moving it.
@@ -76,7 +72,6 @@ impl TextBox {
             Motion::File(direction) => Selection::point(self.file_edge(direction)),
             Motion::Word(Direction::Forward) => self.word_forward()?,
             Motion::Word(Direction::Backward) => self.word_backward()?,
-            Motion::Match(direction) => self.match_motion(direction)?,
             // Scrolls the text box, so it can't be worked out without moving
             Motion::Page(_) => return None,
         })
@@ -195,7 +190,7 @@ fn neighbor_row(row: usize, direction: Direction) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text_box::tests;
+    use crate::text::tests;
 
     #[test]
     fn page_lands_on_the_edge_row_of_the_screen() {
@@ -208,7 +203,7 @@ mod tests {
     fn assert_pages_onto_edge_row(direction: Direction) {
         // Wrapped, short and empty lines, a page crosses all of them
         let text = "a line that wraps twice\nb\n\n\tc\n".repeat(5);
-        let mut view = tests::text_box(&text, 8, 7);
+        let mut view = tests::text(&text, 8, 7);
         if direction == Direction::Backward {
             view.move_selection(Motion::File(Direction::Forward), false);
         }
@@ -241,7 +236,7 @@ mod tests {
 
     #[test]
     fn page_that_cannot_move_keeps_the_selection() {
-        let mut view = tests::text_box("foo bar\nbaz", 20, 5);
+        let mut view = tests::text("foo bar\nbaz", 20, 5);
         view.move_selection(Motion::Word(Direction::Forward), false);
         let word = view.selection;
         view.move_selection(Motion::Page(Direction::Backward), false);

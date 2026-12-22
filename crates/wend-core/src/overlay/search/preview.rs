@@ -6,6 +6,7 @@ use crate::{
     buffer::Buffer,
     config::{Config, Target},
     frame::{Area, Rect},
+    highlighted::Highlighted,
     input::{
         Mode,
         action::{Action, OverlayKind},
@@ -13,6 +14,7 @@ use crate::{
     },
     layout::{Canvas, Element, text},
     overlay::Result,
+    syntax::Highlighter,
     text_box::TextBox,
 };
 
@@ -40,6 +42,8 @@ pub(super) struct Named {
 #[derive(Debug)]
 pub(super) struct Preview {
     text_box: TextBox,
+    /// The highlighter of the file shown, which comes with its buffer.
+    highlighter: Highlighter,
     /// What it is to show, none when no result names a file.
     followed: Option<Named>,
     /// The number of the newest request, which the answer to it carries.
@@ -61,11 +65,12 @@ impl Preview {
     pub(super) fn new(config: &Config) -> Result<Self> {
         let rect = Rect::new(0, 0, Area::new(0, 0));
         let mut text_box = TextBox::new(rect, config, Target::Overlay(OverlayKind::Search))?;
-        text_box.set_read_only(true);
+        text_box.text_mut().set_read_only(true);
         text_box.set_searchable(true);
         text_box.set_frozen(true);
         Ok(Self {
             text_box,
+            highlighter: Highlighter::new(),
             followed: None,
             latest: 0,
             has_request: false,
@@ -133,9 +138,9 @@ impl Preview {
         Some((self.latest, named.path.clone()))
     }
 
-    /// Shows `buffer`, which answers request `id`, unless a newer one has been made since.
-    /// Returns whether it does.
-    pub(super) fn show(&mut self, id: u64, buffer: Buffer) -> bool {
+    /// Shows `buffer`, which answers request `id` and which `highlighter` is the highlighter of, unless
+    /// a newer one has been made since. Returns whether it does.
+    pub(super) fn show(&mut self, id: u64, buffer: Buffer, highlighter: Highlighter) -> bool {
         let Some(named) = self.followed.as_ref().filter(|_| id == self.latest) else {
             return false;
         };
@@ -143,7 +148,7 @@ impl Preview {
         self.shown = Some(named.path.clone());
         // A search typed in the file before is no search of this one
         self.text_box.close_find();
-        drop(self.text_box.open_buffer(buffer));
+        drop(Highlighted::new(&mut self.text_box, &mut self.highlighter).open(buffer, highlighter));
         self.loading.stop();
         self.check_invariants();
         true
@@ -160,7 +165,7 @@ impl Preview {
             self.text_box.close_find();
         }
         self.text_box.set_frozen(!is_focused);
-        self.text_box.set_mode(Mode::Normal);
+        self.text_box.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
@@ -172,7 +177,7 @@ impl Preview {
     }
 
     pub(super) fn mode(&self) -> Mode {
-        self.text_box.mode()
+        self.text_box.text().mode()
     }
 
     /// The file it shows and the line of it the cursor is on, counted from 1. None until a file
@@ -180,15 +185,18 @@ impl Preview {
     pub(super) fn cursor(&self) -> Option<Named> {
         Some(Named {
             path: self.shown.clone()?,
-            line: Some(self.text_box.head_line() + 1),
+            line: Some(self.text_box.text().head_line() + 1),
         })
     }
 
-    /// The text box and the file it is of, for the editor to highlight. None while nothing is
-    /// shown.
-    pub(super) fn text_mut(&mut self) -> Option<(&mut TextBox, &Path)> {
+    /// The text box with its highlighter and the file it is of, for the editor to highlight. None
+    /// while nothing is shown.
+    pub(super) fn text_mut(&mut self) -> Option<(Highlighted<'_>, &Path)> {
         let path = self.shown.as_deref()?;
-        Some((&mut self.text_box, path))
+        Some((
+            Highlighted::new(&mut self.text_box, &mut self.highlighter),
+            path,
+        ))
     }
 
     /// Whether what it draws changed. A line to scroll to doesn't count: it waits for a draw
@@ -200,7 +208,7 @@ impl Preview {
 
     /// Says it is up to date on screen, for a draw that leaves it out.
     pub(super) fn mark_drawn(&mut self) {
-        self.text_box.mark_drawn();
+        self.text_box.text_mut().mark_drawn();
         self.loading.clear_dirty();
     }
 
@@ -210,25 +218,31 @@ impl Preview {
         self.loading.clear_dirty();
         if let Some(frame) = self.loading.frame() {
             text::cover(canvas, rect, usize::from(frame));
-            self.text_box.mark_drawn();
+            self.text_box.text_mut().mark_drawn();
             return;
         }
         if !self.is_shown() {
-            self.text_box.mark_drawn();
+            self.text_box.text_mut().mark_drawn();
             return;
         }
         // Without room there is nowhere to scroll, so the line waits for a draw with some
         if !rect.area.is_empty()
             && let Some(line) = self.scroll_to.take()
         {
-            self.text_box.resize(rect);
-            self.text_box.go_to_line(line);
+            let text = self.text_box.text_mut();
+            text.resize(rect);
+            text.go_to_line(line);
         }
         let line = self.followed.as_ref().and_then(|named| named.line);
         // A result can say line 0, which is the first one too
         self.text_box
+            .text_mut()
             .set_marked_line(line.map(|line| line.saturating_sub(1)));
-        canvas.child(&mut self.text_box, rect);
+        let highlighter = &mut self.highlighter;
+        canvas.child(
+            &mut self.text_box.painted(|text| highlighter.push(text)),
+            rect,
+        );
     }
 
     pub(super) fn set_config(&mut self, config: &Config) -> Result<()> {
@@ -244,8 +258,10 @@ impl Preview {
             return;
         }
         self.text_box.check_invariants();
+        self.highlighter
+            .check_follows(self.text_box.text().buffer());
         assert!(
-            self.text_box.is_read_only(),
+            self.text_box.text().is_read_only(),
             "a preview is made read-only and nothing changes that"
         );
         assert!(

@@ -5,9 +5,7 @@ use std::{collections::BTreeMap, ops::Range};
 
 use crop::Rope;
 
-#[cfg(test)]
-use crate::buffer::Changes;
-use crate::{FilePath, buffer::Change};
+use crate::{FilePath, buffer::Change, theme::Tag};
 
 #[cfg(test)]
 mod fuzz;
@@ -36,6 +34,20 @@ pub enum Severity {
     Warning,
     Information,
     Hint,
+}
+
+impl Severity {
+    /// The tag of what is drawn under text with this severity. The worst severity is the smallest
+    /// tag.
+    #[must_use]
+    pub const fn tag(self) -> Tag {
+        match self {
+            Self::Error => Tag::DiagnosticError,
+            Self::Warning => Tag::DiagnosticWarning,
+            Self::Information => Tag::DiagnosticInformation,
+            Self::Hint => Tag::DiagnosticHint,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -307,17 +319,6 @@ impl Store {
             self.revision += 1;
         }
         self.check_invariants();
-    }
-
-    /// Takes in that the open document of `path` now holds `rope`, which `changes` led to. What
-    /// was placed moves with them, and what was only sent is placed.
-    #[cfg(test)]
-    pub(crate) fn follow(&mut self, path: &FilePath, rope: &Rope, changes: &Changes) {
-        let edits = match changes {
-            Changes::Edits(edits) => Some(&**edits),
-            Changes::Replaced => None,
-        };
-        self.follow_edits(path, rope, edits);
     }
 
     /// Takes in that the open document of `path` now holds `rope`, which `edits` led to (`None`

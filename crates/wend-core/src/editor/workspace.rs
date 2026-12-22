@@ -14,11 +14,11 @@ use crate::{
     buffer::{Buffer, Change, Reload},
     config::{LanguageSettings, Languages},
     diagnostics::Store,
+    highlighted::Highlighted,
     input::GrammarFiles,
     output::Output,
     scratch::Scratch,
-    syntax::{Grammar, LanguageTag, Loader, OverlaySource},
-    text_box::TextBox,
+    syntax::{Grammar, Highlighter, LanguageTag, Loader, OverlaySource},
 };
 
 mod document;
@@ -45,32 +45,6 @@ pub(super) struct Dressed {
     pub(super) language: Option<LanguageTag>,
     /// The grammars of the languages its text names, when nobody has asked for them yet.
     pub(super) grammars: Vec<LanguageTag>,
-}
-
-/// Text that names other languages, which the workspace says the meaning of.
-pub(super) trait Injected {
-    fn waiting_injections(&self) -> impl Iterator<Item = &str>;
-    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>);
-}
-
-impl Injected for Scratch {
-    fn waiting_injections(&self) -> impl Iterator<Item = &str> {
-        Self::waiting_injections(self)
-    }
-
-    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
-        Self::resolve_injection(self, name, grammar);
-    }
-}
-
-impl Injected for TextBox {
-    fn waiting_injections(&self) -> impl Iterator<Item = &str> {
-        Self::waiting_injections(self)
-    }
-
-    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
-        Self::resolve_injection(self, name, grammar);
-    }
 }
 
 #[derive(Debug)]
@@ -144,17 +118,19 @@ impl Workspace {
             self.shown = Some(file);
             return Ok(());
         }
-        let buffer = match self.hidden_index(&file.path) {
+        let (buffer, highlighter) = match self.hidden_index(&file.path) {
             Some(index) => {
                 // Before it leaves the list, so bytes that can't be taken don't lose the document
                 self.documents[index].update(bytes)?;
-                self.documents.swap_remove(index).into_parts().1
+                let (_, buffer, highlighter) = self.documents.swap_remove(index).into_parts();
+                (buffer, highlighter)
             }
-            None => Buffer::from_bytes(bytes)?,
+            None => (Buffer::from_bytes(bytes)?, Highlighter::new()),
         };
-        let hidden = scratch.open_buffer(buffer);
+        let (hidden, hidden_highlighter) = scratch.open_buffer(buffer, highlighter);
         let hidden_file = self.shown.replace(file);
-        self.documents.push(Document::new(hidden_file, hidden));
+        self.documents
+            .push(Document::new(hidden_file, hidden, hidden_highlighter));
         Ok(())
     }
 
@@ -192,13 +168,17 @@ impl Workspace {
             self.shown = Some(file);
             return;
         }
-        let buffer = match self.hidden_index(&file.path) {
-            Some(index) => self.documents.swap_remove(index).into_parts().1,
-            None => Buffer::new(),
+        let (buffer, highlighter) = match self.hidden_index(&file.path) {
+            Some(index) => {
+                let (_, buffer, highlighter) = self.documents.swap_remove(index).into_parts();
+                (buffer, highlighter)
+            }
+            None => (Buffer::new(), Highlighter::new()),
         };
-        let hidden = scratch.open_buffer(buffer);
+        let (hidden, hidden_highlighter) = scratch.open_buffer(buffer, highlighter);
         let hidden_file = self.shown.replace(file);
-        self.documents.push(Document::new(hidden_file, hidden));
+        self.documents
+            .push(Document::new(hidden_file, hidden, hidden_highlighter));
     }
 
     /// The names of every document with unsaved edits, shown first, then hidden. None stands for
@@ -229,11 +209,21 @@ impl Workspace {
         scratch: &'a Scratch,
         path: &FilePath,
     ) -> Option<&'a Buffer> {
+        self.pair_of(scratch, path).map(|(buffer, _)| buffer)
+    }
+
+    /// The buffer of the open document of `path` and its highlighter, none when there is none.
+    pub(super) fn pair_of<'a>(
+        &'a self,
+        scratch: &'a Scratch,
+        path: &FilePath,
+    ) -> Option<(&'a Buffer, &'a Highlighter)> {
         if self.shown_path() == Some(path) {
-            return Some(scratch.buffer());
+            return Some((scratch.buffer(), scratch.highlighter()));
         }
         let index = self.hidden_index(path)?;
-        Some(self.documents[index].buffer())
+        let document = &self.documents[index];
+        Some((document.buffer(), document.highlighter()))
     }
 
     fn is_open(&self, path: &FilePath) -> bool {
@@ -324,7 +314,7 @@ impl Workspace {
             let buffer = scratch.buffer();
             let now = Sent {
                 version: buffer.version(),
-                language: buffer.language().cloned(),
+                language: scratch.language().cloned(),
             };
             if note_sent(&mut self.sent, &file.path, &now) {
                 let rope = buffer.rope().clone();
@@ -344,7 +334,7 @@ impl Workspace {
             };
             let now = Sent {
                 version: document.buffer().version(),
-                language: document.buffer().language().cloned(),
+                language: document.language().cloned(),
             };
             if !note_sent(&mut self.sent, &path, &now) {
                 continue;
@@ -382,7 +372,7 @@ impl Workspace {
         // again, but not forever
         for _ in 0..SETTLE_PASSES {
             self.parse_shown(scratch)?;
-            if !self.settle_injections(scratch, languages, &mut wanted) {
+            if !self.settle_injections(&mut scratch.highlighted(), languages, &mut wanted) {
                 return Ok(wanted);
             }
         }
@@ -407,13 +397,13 @@ impl Workspace {
     /// leaves the text to be parsed again.
     fn settle_injections(
         &mut self,
-        scratch: &mut impl Injected,
+        shown: &mut Highlighted<'_>,
         languages: &Languages,
         wanted: &mut Vec<LanguageTag>,
     ) -> bool {
         self.waiting_names.clear();
         self.waiting_ends.clear();
-        for name in scratch.waiting_injections() {
+        for name in shown.waiting_injections() {
             self.waiting_names.push_str(name);
             self.waiting_ends.push(self.waiting_names.len());
         }
@@ -429,12 +419,12 @@ impl Workspace {
                 .by_name(name)
                 .filter(|tag| !self.unavailable_grammars.contains(tag));
             let Some(tag) = tag else {
-                scratch.resolve_injection(name, None);
+                shown.resolve_injection(name, None);
                 settled = true;
                 continue;
             };
             if let Some(grammar) = self.loader.grammar(tag) {
-                scratch.resolve_injection(name, Some(grammar));
+                shown.resolve_injection(name, Some(grammar));
                 settled = true;
             } else if self.requested_grammars.insert(tag.clone()) {
                 wanted.push(tag.clone());
@@ -487,23 +477,23 @@ impl Workspace {
         asked
     }
 
-    /// Gives `text_box`, which shows a file outside the scratch, the highlights and the tab width
-    /// of `language`, and `tab_width` while the language has none. The languages its text names,
-    /// such as a fenced block of Markdown, get theirs as far as they are known. What the
+    /// Gives `shown`, a text box that shows a file outside the scratch, the highlights and the tab
+    /// width of `language`, and `tab_width` while the language has none. The languages its text
+    /// names, such as a fenced block of Markdown, get theirs as far as they are known. What the
     /// frontend was never asked about is returned, once, to be asked. A text that fails to parse
     /// goes back to plain text.
     pub(super) fn dress(
         &mut self,
-        text_box: &mut TextBox,
+        mut shown: Highlighted<'_>,
         language: Option<LanguageTag>,
         tab_width: NonZeroUsize,
         languages: &Languages,
     ) -> Result<Dressed> {
         let mut dressed = Dressed::default();
-        text_box.set_language(language.clone());
+        shown.set_language(language.clone());
         let settings = language.as_ref().and_then(|tag| self.settings.get(tag));
         let of_language = settings.and_then(|settings| settings.tab_width);
-        text_box.set_tab_width(of_language.unwrap_or(tab_width));
+        shown.set_tab_width(of_language.unwrap_or(tab_width));
         let Some(tag) = language else {
             return Ok(dressed);
         };
@@ -514,20 +504,20 @@ impl Workspace {
         let Some(grammar) = self.loader.grammar(&tag) else {
             return Ok(dressed);
         };
-        text_box.attach(grammar);
+        shown.attach(grammar);
         // The text of a language can name another, so what is settled is parsed and looked at
         // again, but not forever
         for _ in 0..SETTLE_PASSES {
-            text_box
+            shown
                 .reparse(&mut self.loader)
-                .inspect_err(|_| text_box.set_language(None))?;
-            if !self.settle_injections(text_box, languages, &mut dressed.grammars) {
+                .inspect_err(|_| shown.set_language(None))?;
+            if !self.settle_injections(&mut shown, languages, &mut dressed.grammars) {
                 return Ok(dressed);
             }
         }
-        text_box
+        shown
             .reparse(&mut self.loader)
-            .inspect_err(|_| text_box.set_language(None))?;
+            .inspect_err(|_| shown.set_language(None))?;
         Ok(dressed)
     }
 
@@ -607,7 +597,6 @@ impl Workspace {
     /// it has none or the frontend hasn't answered for it.
     pub(super) fn apply_settings(&self, scratch: &mut Scratch) {
         let settings = scratch
-            .buffer()
             .language()
             .and_then(|tag| self.settings.get(tag))
             .copied()
@@ -625,6 +614,7 @@ impl Workspace {
 
         for document in &self.documents {
             document.buffer().check_invariants();
+            document.highlighter().check_follows(document.buffer());
         }
         let paths: Vec<_> = iter::once(self.shown_path())
             .chain(self.documents.iter().map(Document::path))
@@ -658,41 +648,19 @@ impl Workspace {
     }
 }
 
+/// What the tests of the editor read of the documents, which the workspace keeps.
 #[cfg(test)]
-impl Workspace {
-    /// Gives back the loader, so the next editor of a fuzz run starts without making one.
-    pub(super) fn into_loader(self) -> Loader {
-        self.loader
-    }
-
-    /// The text of every document that has a path, the shown one and the others.
-    pub(super) fn texts<'a>(&'a self, scratch: &'a Scratch) -> Vec<(&'a FilePath, &'a Rope)> {
-        let shown = self
-            .shown_path()
-            .map(|path| (path, scratch.buffer().rope()));
-        let hidden = self
-            .documents
-            .iter()
-            .filter_map(|document| Some((document.path()?, document.buffer().rope())));
-        shown.into_iter().chain(hidden).collect()
-    }
-
-    /// The paths of the documents that are not shown.
-    pub(super) fn hidden_paths(&self) -> Vec<Option<&Path>> {
-        self.documents
-            .iter()
-            .map(|document| document.path().map(FilePath::as_path))
-            .collect()
-    }
-}
+pub(super) mod testing;
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         config::Config,
-        frame::{Area, Rect},
-        test_grammar,
+        frame::{Area, CellPosition, Frame, Rect},
+        layout::Canvas,
+        probe, test_grammar,
+        theme::Tag,
     };
 
     #[test]
@@ -703,9 +671,11 @@ mod tests {
             test_grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut workspace = Workspace::new(Loader::new().unwrap());
         let text = "fn a() {}";
-        let mut hidden = Buffer::from(text);
-        hidden.set_language(Some(LanguageTag::new("rust")));
-        workspace.documents.push(Document::new(None, hidden));
+        let mut highlighter = Highlighter::new();
+        highlighter.set_language(Some(LanguageTag::new("rust")));
+        workspace
+            .documents
+            .push(Document::new(None, Buffer::from(text), highlighter));
 
         workspace
             .load_language(
@@ -720,18 +690,19 @@ mod tests {
                 LanguageSettings::default(),
             )
             .unwrap();
-        workspace.documents[0]
-            .buffer_mut()
-            .reparse(&mut workspace.loader)
-            .unwrap();
+        // Shown, as it is when the user goes to it, it is parsed and drawn in the colors of
+        // its grammar
+        let (_, buffer, highlighter) = workspace.documents.swap_remove(0).into_parts();
+        scratch.open_buffer(buffer, highlighter);
+        scratch.reparse(&mut workspace.loader).unwrap();
+        let mut frame = Frame::new(Area::new(80, 24), None);
+        let theme = probe::theme();
+        scratch.render(&mut Canvas::root(&mut frame, &theme));
 
-        assert_ne!(
-            workspace.documents[0]
-                .buffer_mut()
-                .highlights(0..text.len())
-                .count(),
-            0,
-            "the buffer got the grammar while it was out of sight"
+        assert!(
+            (0..80)
+                .any(|col| probe::is_content(frame.get(CellPosition::new(col, 0)), Tag::Keyword)),
+            "the buffer got the grammar while it was out of sight, and its fn is a keyword"
         );
     }
 }

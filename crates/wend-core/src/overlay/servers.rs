@@ -44,7 +44,7 @@ impl ServersOverlay {
             config,
             Target::Overlay(OverlayKind::Servers),
         )?;
-        list.set_read_only(true);
+        list.text_mut().set_read_only(true);
         list.set_searchable(true);
         Ok(Self {
             list,
@@ -58,7 +58,7 @@ impl ServersOverlay {
         self.wanted = None;
         self.keys.clear();
         drop(self.list.open_buffer(Buffer::new()));
-        self.list.set_mode(Mode::Normal);
+        self.list.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
@@ -69,6 +69,7 @@ impl ServersOverlay {
         self.keys.extend(keys);
         // A list is short and is UTF-8, so it is never refused
         self.list
+            .text_mut()
             .update(text.as_bytes())
             .expect("a list of servers is text that fits a buffer");
         self.check_invariants();
@@ -93,8 +94,8 @@ impl Overlay for ServersOverlay {
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         let handled = self.list.key_press(key, requests);
         // The text is the editor's, so there is nothing to type
-        if self.list.mode() == Mode::Insert {
-            self.list.set_mode(Mode::Normal);
+        if self.list.text().mode() == Mode::Insert {
+            self.list.text_mut().set_mode(Mode::Normal);
         }
         requests.retain(|action| {
             let is_pick = matches!(
@@ -102,7 +103,7 @@ impl Overlay for ServersOverlay {
                 Action::Overlay(OverlayAction::Servers(ServersAction::Log))
             );
             if is_pick {
-                self.wanted = self.keys.get(self.list.head_line()).cloned();
+                self.wanted = self.keys.get(self.list.text().head_line()).cloned();
             }
             !is_pick
         });
@@ -128,9 +129,9 @@ impl Overlay for ServersOverlay {
             return;
         }
         self.list.check_invariants();
-        assert!(self.list.is_read_only(), "the text is the editor's");
+        assert!(self.list.text().is_read_only(), "the text is the editor's");
         assert!(
-            self.list.mode() != Mode::Insert,
+            self.list.text().mode() != Mode::Insert,
             "key_press takes the list out of insert mode"
         );
     }

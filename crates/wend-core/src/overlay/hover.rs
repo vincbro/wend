@@ -4,13 +4,18 @@ use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     frame::{Area, Rect},
+    highlighted::Highlighted,
     input::{
         action::{Action, OverlayKind},
         key::Key,
     },
     layout::{Canvas, Element},
     output::Output,
+    scratch::Scratch,
+    syntax::{Highlighter, LanguageTag},
+    text::Paint,
     text_box::hover_box::HoverBox,
+    theme::Tag,
 };
 
 /// A box next to the cursor while it has the keys, to read, search and select from what is said
@@ -21,6 +26,9 @@ use crate::{
 #[derive(Debug)]
 pub(super) struct HoverOverlay {
     hover: HoverBox,
+    /// The highlighter of the text in the box, which only the box of docs has a language for. It
+    /// is made again with every text the box is given, see `set`.
+    highlighter: Highlighter,
     /// The biggest the config lets the box be.
     most: Area,
     /// Where the config says how big the box may be.
@@ -36,17 +44,63 @@ impl HoverOverlay {
     pub(super) fn sized_by(config: &Config, most_of: fn(&Config) -> Area) -> Result<Self> {
         Ok(Self {
             hover: HoverBox::new(config, Target::Overlay(OverlayKind::Diagnostics))?,
+            highlighter: Highlighter::new(),
             most: most_of(config),
             most_of,
         })
     }
 
-    /// The box, for the text box that lends it what it says.
-    ///
-    /// A known hole: what is done to the box through this is not followed by the check here. The
-    /// box checks itself, and it is all there is to check.
-    pub(super) fn hover_box(&mut self) -> &mut HoverBox {
-        &mut self.hover
+    /// Makes the box say `text` in `language`, with its stretches drawn as `paints` say, inside an
+    /// outline drawn as `outline`, see `HoverBox::set`. The text and the highlighter that goes
+    /// with it are set together: the highlighter of the text before is of no use for this one.
+    pub(super) fn set(
+        &mut self,
+        text: &str,
+        paints: &[Paint],
+        outline: Tag,
+        language: Option<LanguageTag>,
+    ) {
+        self.hover.set(text, paints, outline);
+        self.highlighter = Highlighter::new();
+        self.highlighter.set_language(language);
+        self.check_invariants();
+    }
+
+    /// Lets `scratch` fill the box with what is wrong at its cursor, see `Scratch::lend_hover`.
+    pub(super) fn lend(&mut self, scratch: &mut Scratch) -> bool {
+        let is_lent = scratch.lend_hover(&mut self.hover);
+        // What a scratch says has no language, and the text it replaced had none either
+        self.highlighter = Highlighter::new();
+        self.check_invariants();
+        is_lent
+    }
+
+    /// Brings the box up to date with what `scratch` lent it, see `Scratch::refresh_hover`.
+    pub(super) fn refresh(&mut self, scratch: &mut Scratch) -> bool {
+        let is_lent = scratch.refresh_hover(&mut self.hover);
+        self.highlighter = Highlighter::new();
+        self.check_invariants();
+        is_lent
+    }
+
+    /// Gives the box the keys, or takes them back, see `HoverBox::set_focused`.
+    pub(super) fn set_focused(&mut self, is_focused: bool) {
+        self.hover.set_focused(is_focused);
+    }
+
+    /// Picks out `line` of the text, or none, see `Text::set_marked_line`.
+    pub(super) fn set_marked_line(&mut self, line: Option<usize>) {
+        self.hover.text_box_mut().text_mut().set_marked_line(line);
+    }
+
+    /// The language the text of the box is written in, which its owner dresses the box for.
+    pub(super) fn language(&self) -> Option<&LanguageTag> {
+        self.highlighter.language()
+    }
+
+    /// The text box of the box and the highlighter next to it, for what is done to both.
+    pub(super) fn highlighted(&mut self) -> Highlighted<'_> {
+        Highlighted::new(self.hover.text_box_mut(), &mut self.highlighter)
     }
 
     /// How the layout floats the box in `bounds`, none when there is no room for it.
@@ -100,6 +154,8 @@ impl Overlay for HoverOverlay {
 
     fn check_invariants(&self) {
         self.hover.check_invariants();
+        self.highlighter
+            .check_follows(self.hover.text_box().text().buffer());
     }
 }
 
@@ -109,6 +165,55 @@ impl Element for HoverOverlay {
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        self.hover.render(rect, canvas);
+        let highlighter = &mut self.highlighter;
+        self.hover
+            .render_painted(rect, canvas, |text| highlighter.push(text));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        frame::Frame,
+        theme::{Tag, Theme},
+    };
+
+    #[test]
+    fn a_text_is_set_with_the_highlighter_that_goes_with_its_language() {
+        let mut overlay = HoverOverlay::new(&Config::default()).unwrap();
+
+        overlay.set(
+            "fn a() {}",
+            &[],
+            Tag::Border,
+            Some(LanguageTag::new("rust")),
+        );
+        assert_eq!(overlay.language(), Some(&LanguageTag::new("rust")));
+        overlay.check_invariants();
+
+        overlay.set("waiting", &[], Tag::Border, None);
+        assert_eq!(
+            overlay.language(),
+            None,
+            "the language of the text before is gone"
+        );
+        overlay.check_invariants();
+    }
+
+    #[test]
+    fn drawing_in_no_room_leaves_nothing_dirty() {
+        let mut overlay = HoverOverlay::new(&Config::default()).unwrap();
+        overlay.set("docs", &[], Tag::Border, None);
+        assert!(overlay.is_dirty(), "new text changes what is shown");
+
+        let mut frame = Frame::new(Area::new(0, 0), None);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
+        overlay.render(Rect::new(0, 0, Area::new(0, 0)), &mut canvas);
+
+        assert!(
+            !overlay.is_dirty(),
+            "a drawn box is not dirty, or the editor redraws forever"
+        );
     }
 }

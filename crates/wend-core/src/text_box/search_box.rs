@@ -116,7 +116,7 @@ impl SearchBox {
         }
         self.input.check_invariants();
         assert_eq!(
-            self.input.text_box().buffer().rope(),
+            self.input.text_box().text().buffer().rope(),
             self.query.as_str(),
             "the query is read from the input after every key"
         );

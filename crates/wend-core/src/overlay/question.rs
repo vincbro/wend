@@ -12,7 +12,7 @@ use super::Result;
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         Mode,
         action::Action,
@@ -21,6 +21,7 @@ use crate::{
     layout::{Canvas, Element, divider},
     markdown,
     text_box::{StyledText, TextBox},
+    theme::Tag,
 };
 
 const MAX_HEADER_ROWS: u16 = 6;
@@ -89,18 +90,20 @@ impl QuestionForm {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut header = TextBox::new(empty, config, Target::TextBox)?;
-        header.set_read_only(true);
+        header.text_mut().set_read_only(true);
         header.set_frozen(true);
-        header.set_growable();
+        header.text_mut().set_growable();
 
         let mut options_list = TextBox::new(empty, config, Target::TextBox)?;
-        options_list.set_read_only(true);
-        options_list.set_growable();
+        let text = options_list.text_mut();
+        text.set_read_only(true);
+        text.set_growable();
 
         let mut editor = TextBox::new(empty, config, Target::TextBox)?;
-        editor.limit_lines(NonZeroUsize::MIN);
-        editor.set_growable();
-        editor.set_read_only(true);
+        let text = editor.text_mut();
+        text.limit_lines(NonZeroUsize::MIN);
+        text.set_growable();
+        text.set_read_only(true);
         editor.set_frozen(true);
 
         let form = Self {
@@ -121,7 +124,7 @@ impl QuestionForm {
         }
         let mut header_styled = StyledText::new();
         if !question.from.trim().is_empty() {
-            header_styled.push_styled(&format!("[{}] ", question.from), Content::Info);
+            header_styled.push_styled(&format!("[{}] ", question.from), Tag::Info);
         }
         markdown::render(question.prompt.trim(), &mut header_styled);
         header_styled.apply(&mut self.header);
@@ -137,8 +140,9 @@ impl QuestionForm {
             self.focus = Focus::Options;
             self.options_list.set_frozen(false);
             self.editor.set_frozen(true);
-            self.editor.set_read_only(!allow_free_text);
-            self.editor.set_mode(Mode::Normal);
+            let text = self.editor.text_mut();
+            text.set_read_only(!allow_free_text);
+            text.set_mode(Mode::Normal);
             if allow_free_text {
                 drop(
                     self.editor
@@ -149,8 +153,9 @@ impl QuestionForm {
             self.focus = Focus::FreeText;
             self.options_list.set_frozen(true);
             self.editor.set_frozen(false);
-            self.editor.set_read_only(false);
-            self.editor.set_mode(Mode::Insert);
+            let text = self.editor.text_mut();
+            text.set_read_only(false);
+            text.set_mode(Mode::Insert);
         }
         self.check_invariants();
     }
@@ -161,8 +166,9 @@ impl QuestionForm {
         self.focus = Focus::Options;
         self.options_list.set_frozen(true);
         self.editor.set_frozen(true);
-        self.editor.set_read_only(true);
-        self.editor.set_mode(Mode::Normal);
+        let text = self.editor.text_mut();
+        text.set_read_only(true);
+        text.set_mode(Mode::Normal);
         self.check_invariants();
     }
 
@@ -235,7 +241,7 @@ impl QuestionForm {
             return QuestionOutcome::Pending(Handled::Consumed);
         }
         if key == Key::new(KeyCode::Char(' ')) {
-            let line = self.options_list.head_line();
+            let line = self.options_list.text().head_line();
             self.toggle_option(line, is_multi);
             return QuestionOutcome::Pending(Handled::Consumed);
         }
@@ -243,8 +249,8 @@ impl QuestionForm {
             return self.submit_from_options();
         }
         let handled = self.options_list.key_press(key, requests);
-        if self.options_list.mode() == Mode::Insert {
-            self.options_list.set_mode(Mode::Normal);
+        if self.options_list.text().mode() == Mode::Insert {
+            self.options_list.text_mut().set_mode(Mode::Normal);
         }
         QuestionOutcome::Pending(handled)
     }
@@ -255,7 +261,7 @@ impl QuestionForm {
         requests: &mut Vec<Action>,
         has_options: bool,
     ) -> QuestionOutcome {
-        if key == Key::new(KeyCode::Esc) && self.editor.mode() == Mode::Normal {
+        if key == Key::new(KeyCode::Esc) && self.editor.text().mode() == Mode::Normal {
             if has_options {
                 self.focus_options();
                 return QuestionOutcome::Pending(Handled::Consumed);
@@ -270,19 +276,20 @@ impl QuestionForm {
     }
 
     fn focus_free_text(&mut self) {
-        if self.editor.buffer().rope() == "Tab or i to type a note..." {
+        if self.editor.text().buffer().rope() == "Tab or i to type a note..." {
             drop(self.editor.open_buffer(Buffer::new()));
         }
         self.focus = Focus::FreeText;
         self.options_list.set_frozen(true);
         self.editor.set_frozen(false);
-        self.editor.set_read_only(false);
-        self.editor.set_mode(Mode::Insert);
+        let text = self.editor.text_mut();
+        text.set_read_only(false);
+        text.set_mode(Mode::Insert);
     }
 
     fn focus_options(&mut self) {
         self.focus = Focus::Options;
-        self.editor.set_mode(Mode::Normal);
+        self.editor.text_mut().set_mode(Mode::Normal);
         self.editor.set_frozen(true);
         self.options_list.set_frozen(false);
     }
@@ -301,14 +308,14 @@ impl QuestionForm {
             }
         }
         self.rebuild_options();
-        self.options_list.go_to_line(index + 1);
+        self.options_list.text_mut().go_to_line(index + 1);
     }
 
     fn submit_from_options(&self) -> QuestionOutcome {
         let mut chosen = self.selected_indices();
         let text = self.free_text_value();
         if chosen.is_empty() && text.is_none() {
-            let line = self.options_list.head_line();
+            let line = self.options_list.text().head_line();
             if line < self.selected.len() {
                 chosen.push(line);
             }
@@ -347,7 +354,7 @@ impl QuestionForm {
         if !question.free_text {
             return None;
         }
-        let raw = self.editor.buffer().rope().to_string();
+        let raw = self.editor.text().buffer().rope().to_string();
         let trimmed = raw.trim();
         if trimmed.is_empty() || trimmed == "Tab or i to type a note..." {
             None
@@ -368,17 +375,13 @@ impl QuestionForm {
             }
             let picked = self.selected.get(index).copied().unwrap_or(false);
             let (marker, color) = match (question.multi, picked) {
-                (true, true) => ("[x] ", Content::DiffAdded),
-                (true, false) => ("[ ] ", Content::LineNumber),
-                (false, true) => ("● ", Content::DiffAdded),
-                (false, false) => ("○ ", Content::LineNumber),
+                (true, true) => ("[x] ", Tag::DiffAdded),
+                (true, false) => ("[ ] ", Tag::LineNumber),
+                (false, true) => ("● ", Tag::DiffAdded),
+                (false, false) => ("○ ", Tag::LineNumber),
             };
             styled.push_styled(marker, color);
-            let label_color = if picked {
-                Content::Info
-            } else {
-                Content::Plain
-            };
+            let label_color = if picked { Tag::Info } else { Tag::Plain };
             styled.push_styled(label, label_color);
         }
         styled.apply(&mut self.options_list);
@@ -391,13 +394,17 @@ impl QuestionForm {
         self.header.check_invariants();
         self.options_list.check_invariants();
         self.editor.check_invariants();
-        assert!(self.header.is_read_only(), "question header is read-only");
         assert!(
-            self.options_list.is_read_only(),
+            self.header.text().is_read_only(),
+            "question header is read-only"
+        );
+        assert!(
+            self.options_list.text().is_read_only(),
             "question options list is read-only"
         );
         assert!(
-            self.header.mode() != Mode::Insert && self.options_list.mode() != Mode::Insert,
+            self.header.text().mode() != Mode::Insert
+                && self.options_list.text().mode() != Mode::Insert,
             "read-only question boxes never enter insert mode"
         );
         if let Some(question) = &self.question {
@@ -415,11 +422,11 @@ impl QuestionForm {
                     "options-only question never focuses the editor"
                 );
                 assert!(
-                    self.editor.is_read_only(),
+                    self.editor.text().is_read_only(),
                     "editor stays read-only when free_text is disabled"
                 );
                 assert!(
-                    self.editor.mode() != Mode::Insert,
+                    self.editor.text().mode() != Mode::Insert,
                     "editor never enters insert mode when free_text is disabled"
                 );
             }
@@ -515,7 +522,9 @@ mod tests {
             multi: false,
             free_text: true,
         });
-        form.options_list.resize(Rect::new(0, 0, Area::new(60, 4)));
+        form.options_list
+            .text_mut()
+            .resize(Rect::new(0, 0, Area::new(60, 4)));
 
         let mut requests = Vec::new();
         assert!(matches!(
@@ -542,7 +551,9 @@ mod tests {
             multi: true,
             free_text: true,
         });
-        form.options_list.resize(Rect::new(0, 0, Area::new(60, 6)));
+        form.options_list
+            .text_mut()
+            .resize(Rect::new(0, 0, Area::new(60, 6)));
 
         let mut requests = Vec::new();
         drop(form.key_press(Key::new(KeyCode::Char(' ')), &mut requests));

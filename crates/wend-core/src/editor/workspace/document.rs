@@ -5,7 +5,7 @@ use crop::Rope;
 use crate::{
     FilePath,
     buffer::{self, Buffer, Change},
-    syntax::Grammar,
+    syntax::{Grammar, Highlighter, LanguageTag},
 };
 
 /// The file a document is of: the path it is known by, and the name it was asked for by, which
@@ -16,17 +16,25 @@ pub(in crate::editor) struct Named {
     pub(in crate::editor) name: Box<Path>,
 }
 
-/// A buffer and the file it came from, which a buffer doesn't know. A document without a path
-/// was never loaded from one.
+/// A buffer, its highlighter and the file it came from, which a buffer doesn't know. A document
+/// without a path was never loaded from one.
+///
+/// The highlighter is the one of the buffer, held next to it: they move together, and a
+/// buffer is parsed and highlighted by no other.
 #[derive(Debug)]
 pub(super) struct Document {
     file: Option<Named>,
     buffer: Buffer,
+    highlighter: Highlighter,
 }
 
 impl Document {
-    pub(super) fn new(file: Option<Named>, buffer: Buffer) -> Self {
-        Self { file, buffer }
+    pub(super) fn new(file: Option<Named>, buffer: Buffer, highlighter: Highlighter) -> Self {
+        Self {
+            file,
+            buffer,
+            highlighter,
+        }
     }
 
     pub(super) fn path(&self) -> Option<&FilePath> {
@@ -51,6 +59,15 @@ impl Document {
         &self.buffer
     }
 
+    pub(super) fn highlighter(&self) -> &Highlighter {
+        &self.highlighter
+    }
+
+    /// The language the text is written in, whether or not its grammar is loaded yet.
+    pub(super) fn language(&self) -> Option<&LanguageTag> {
+        self.highlighter.language()
+    }
+
     /// Takes in the new contents of the file, see `Buffer::update`.
     pub(super) fn update(&mut self, bytes: &[u8]) -> buffer::Result<()> {
         self.buffer.update(bytes)
@@ -62,20 +79,13 @@ impl Document {
         self.buffer.drain_changes(out)
     }
 
-    /// Gives the buffer `grammar`, see `Buffer::attach`.
+    /// Gives the highlighter of the buffer `grammar`, see `Highlighter::attach`.
     pub(super) fn attach(&mut self, grammar: &Arc<Grammar>) {
-        self.buffer.attach(grammar);
+        self.highlighter.attach(grammar);
     }
 
-    /// Hands out the buffer to change, for tests that set one up by hand. The editor changes a
-    /// document's buffer through the methods above, so its checks run.
-    #[cfg(test)]
-    pub(super) fn buffer_mut(&mut self) -> &mut Buffer {
-        &mut self.buffer
-    }
-
-    /// Gives up the path and the buffer.
-    pub(super) fn into_parts(self) -> (Option<Named>, Buffer) {
-        (self.file, self.buffer)
+    /// Gives up the path, the buffer and its highlighter.
+    pub(super) fn into_parts(self) -> (Option<Named>, Buffer, Highlighter) {
+        (self.file, self.buffer, self.highlighter)
     }
 }

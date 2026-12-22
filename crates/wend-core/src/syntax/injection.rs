@@ -72,6 +72,11 @@ impl InjectedLayers {
         }
     }
 
+    /// Whether the trees of the layers are behind the text, or the languages it names.
+    pub(super) fn needs_scan(&self) -> bool {
+        self.needs_scan
+    }
+
     /// The names of the languages that the text uses and the editor hasn't said anything about.
     pub(super) fn waiting(&self) -> impl Iterator<Item = &str> {
         self.layers

@@ -9,11 +9,12 @@ use crate::{
     frame::{Area, Cell, CellPosition, Grapheme, Rect},
     input::{
         Mode,
-        action::{Action, TextBoxAction},
+        action::{Action, TextAction, TextBoxAction},
         key::Key,
     },
     layout::{Canvas, Element},
-    text_box::{Direction, Motion, Result, TextBox},
+    text::{Direction, Motion},
+    text_box::{Result, TextBox},
 };
 
 #[cfg(test)]
@@ -42,9 +43,9 @@ impl InputBox {
     /// Fails when the keys of `config` for `target` can't make key trees.
     pub(crate) fn new(config: &Config, target: Target, prompt: &'static str) -> Result<Self> {
         let mut text_box = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
-        text_box.limit_lines(NonZeroUsize::MIN);
-        text_box.set_growable();
-        text_box.set_mode(Mode::Insert);
+        text_box.text_mut().limit_lines(NonZeroUsize::MIN);
+        text_box.text_mut().set_growable();
+        text_box.text_mut().set_mode(Mode::Insert);
         Ok(Self { prompt, text_box })
     }
 
@@ -55,11 +56,11 @@ impl InputBox {
     /// The mode of the box, which says whether it has the keys: it does while it is in insert
     /// mode.
     pub(crate) fn mode(&self) -> Mode {
-        self.text_box().mode()
+        self.text_box().text().mode()
     }
 
     pub(crate) fn set_mode(&mut self, mode: Mode) {
-        self.text_box.set_mode(mode);
+        self.text_box.text_mut().set_mode(mode);
         self.check_invariants();
     }
 
@@ -77,7 +78,7 @@ impl InputBox {
     /// Throws away what is typed, and gives the box the keys again as it has when it is new.
     pub(crate) fn clear(&mut self) {
         drop(self.text_box.open_buffer(Buffer::new()));
-        self.text_box.set_mode(Mode::Insert);
+        self.text_box.text_mut().set_mode(Mode::Insert);
         self.check_invariants();
     }
 
@@ -85,21 +86,24 @@ impl InputBox {
     pub(crate) fn set_text(&mut self, text: &str) {
         drop(self.text_box.open_buffer(Buffer::from(text)));
         self.text_box
-            .perform(TextBoxAction::Motion(Motion::Line(Direction::Forward)));
-        self.text_box.perform(TextBoxAction::CollapseEnd);
-        self.text_box.set_mode(Mode::Insert);
+            .perform(TextBoxAction::Text(TextAction::Motion(Motion::Line(
+                Direction::Forward,
+            ))));
+        self.text_box
+            .perform(TextBoxAction::Text(TextAction::CollapseEnd));
+        self.text_box.text_mut().set_mode(Mode::Insert);
         self.check_invariants();
     }
 
     /// A copy of what is typed.
     pub(crate) fn to_text(&self) -> String {
-        self.text_box().buffer().rope().to_string()
+        self.text_box().text().buffer().rope().to_string()
     }
 
     /// Replaces the contents of `out` with what is typed when it differs, reusing its memory, and
     /// returns whether it changed.
     pub(crate) fn write_text(&self, out: &mut String) -> bool {
-        let rope = self.text_box().buffer().rope();
+        let rope = self.text_box().text().buffer().rope();
         if *rope == out.as_str() {
             return false;
         }

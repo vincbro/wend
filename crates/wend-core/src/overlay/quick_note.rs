@@ -40,9 +40,9 @@ impl QuickNoteOverlay {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut header = TextBox::new(empty, config, Target::TextBox)?;
-        header.set_read_only(true);
+        header.text_mut().set_read_only(true);
         header.set_frozen(true);
-        header.set_growable();
+        header.text_mut().set_growable();
 
         let input = TextBox::new(empty, config, Target::Overlay(OverlayKind::QuickNote))?;
 
@@ -72,10 +72,10 @@ impl QuickNoteOverlay {
             format!("Note for Orchestra · {source}:{range}\n> {preview}")
         };
         drop(self.header.open_buffer(Buffer::from(header_text.as_str())));
-        self.header.set_mode(Mode::Normal);
+        self.header.text_mut().set_mode(Mode::Normal);
 
         drop(self.input.open_buffer(Buffer::new()));
-        self.input.set_mode(Mode::Insert);
+        self.input.text_mut().set_mode(Mode::Insert);
         self.check_invariants();
     }
 
@@ -124,13 +124,13 @@ impl Overlay for QuickNoteOverlay {
                 Action::Overlay(OverlayAction::QuickNote(QuickNoteAction::Send))
             )
         });
-        let raw = self.input.buffer().rope().to_string();
+        let raw = self.input.text().buffer().rope().to_string();
         let trimmed = raw.trim();
         if !trimmed.is_empty() {
             self.submitted = Some(self.format_prompt(trimmed));
         }
         drop(self.input.open_buffer(Buffer::new()));
-        self.input.set_mode(Mode::Normal);
+        self.input.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
         Ok(Handled::Close)
     }
@@ -159,9 +159,12 @@ impl Overlay for QuickNoteOverlay {
         }
         self.header.check_invariants();
         self.input.check_invariants();
-        assert!(self.header.is_read_only(), "quick note header is read-only");
         assert!(
-            self.header.mode() != Mode::Insert,
+            self.header.text().is_read_only(),
+            "quick note header is read-only"
+        );
+        assert!(
+            self.header.text().mode() != Mode::Insert,
             "quick note header never enters insert mode"
         );
     }

@@ -113,11 +113,11 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{config::Config, frame::Content};
+    use crate::{config::Config, theme::Tag};
 
     fn hover(text: &str, config: &Config) -> HoverOverlay {
         let mut overlay = HoverOverlay::new(config).unwrap();
-        overlay.hover_box().set(text, &[], Content::Border);
+        overlay.set(text, &[], Tag::Border, None);
         overlay
     }
 

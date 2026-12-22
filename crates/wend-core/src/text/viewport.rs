@@ -1,9 +1,7 @@
-use std::num::NonZeroUsize;
-
 use wend_term::number;
 
 use super::{
-    Direction, TextBox,
+    Direction, Text, TextSettings,
     wrap::{ScrollOffset, SlotPosition, Wrap},
 };
 use crate::{buffer::Buffer, frame::Area};
@@ -20,19 +18,20 @@ pub(super) struct Viewport {
     /// Scratch space for `Wrap::last_row_of_line` and `Wrap::row_of_byte`, kept so that its
     /// memory is reused.
     line_probe: Wrap,
-    /// How many rows to keep between the head and the top or bottom of the area.
-    margin: usize,
+    /// The tab width the wraps are built for and how many rows to keep between the head and the
+    /// top or bottom of the area.
+    settings: TextSettings,
     /// Whether the area is sized by the text, so it isn't scrolled while all of the text fits.
     is_growable: bool,
 }
 
 impl Viewport {
-    pub(super) fn new(area: Area, tab_width: NonZeroUsize, margin: usize) -> Self {
+    pub(super) fn new(area: Area, settings: TextSettings) -> Self {
         Self {
-            wrap: Wrap::new(area, ScrollOffset::default(), tab_width),
+            wrap: Wrap::new(area, ScrollOffset::default(), settings.tab_width),
             dirty: true,
-            line_probe: Wrap::new(Area::new(0, 0), ScrollOffset::default(), tab_width),
-            margin,
+            line_probe: Wrap::new(Area::new(0, 0), ScrollOffset::default(), settings.tab_width),
+            settings,
             is_growable: false,
         }
     }
@@ -72,18 +71,15 @@ impl Viewport {
         self.dirty = true;
     }
 
-    /// Follows the margin and the tab width of a new config.
-    pub(super) fn set_config(&mut self, margin: usize, tab_width: NonZeroUsize) {
-        self.margin = margin;
-        self.wrap.set_tab_width(tab_width);
-        self.line_probe.set_tab_width(tab_width);
-        self.dirty = true;
+    pub(super) fn settings(&self) -> TextSettings {
+        self.settings
     }
 
-    /// Sets the columns between tab stops, which the wrap is rebuilt for.
-    pub(super) fn set_tab_width(&mut self, tab_width: NonZeroUsize) {
-        self.wrap.set_tab_width(tab_width);
-        self.line_probe.set_tab_width(tab_width);
+    /// Follows the margin and the tab width of new settings, which the wrap is rebuilt for.
+    pub(super) fn set_settings(&mut self, settings: TextSettings) {
+        self.settings = settings;
+        self.wrap.set_tab_width(settings.tab_width);
+        self.line_probe.set_tab_width(settings.tab_width);
         self.dirty = true;
     }
 
@@ -106,7 +102,7 @@ impl Viewport {
     /// Returns how many rows to keep between the head and the top or bottom of the area, at
     /// most half of it so the head can always sit outside both margins.
     fn margin(&self, area: Area) -> usize {
-        self.margin.min(bottom_row(area) / 2)
+        self.settings.scroll_margin.min(bottom_row(area) / 2)
     }
 
     /// Scrolls until `head` is on screen and outside the margins, if the area has room for it.
@@ -230,12 +226,12 @@ fn bottom_row(area: Area) -> usize {
     area.height().saturating_sub(1)
 }
 
-impl TextBox {
+impl Text {
     pub(super) fn bottom_row(&self) -> usize {
         bottom_row(self.rect.area)
     }
 
-    pub(super) fn ensure_cursor_visible(&mut self) {
+    pub(crate) fn ensure_cursor_visible(&mut self) {
         self.viewport
             .ensure_visible(&self.buffer, self.rect.area, self.selection.head());
         self.clamp_desired_col();
@@ -252,7 +248,7 @@ impl TextBox {
         self.check_invariants();
     }
 
-    pub(super) fn scroll(&mut self, direction: Direction, rows: usize) -> usize {
+    pub(crate) fn scroll(&mut self, direction: Direction, rows: usize) -> usize {
         let scrolled = self
             .viewport
             .scroll(&self.buffer, self.rect.area, direction, rows);
@@ -283,12 +279,12 @@ impl TextBox {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text_box::{Motion, tests};
+    use crate::text::{Motion, tests};
 
     #[test]
     fn scrolls_through_a_wrapped_line_a_row_at_a_time() {
         // Width 4, one line: "aaaa" then rows of "↩ aa". Height 5 gives a margin of 2.
-        let mut view = tests::text_box(&"a".repeat(40), 4, 5);
+        let mut view = tests::text(&"a".repeat(40), 4, 5);
         let mut rows = vec![];
         for _ in 0..12 {
             view.move_selection(Motion::Vertical(Direction::Forward), false);
@@ -327,7 +323,7 @@ mod tests {
     #[test]
     fn scrolls_up_onto_the_last_row_of_the_line_above() {
         // Width 4: line 0 is "aaaa", "↩ a\n", line 1 is "b"
-        let mut view = tests::text_box("aaaaa\nb\nc\nd", 4, 3);
+        let mut view = tests::text("aaaaa\nb\nc\nd", 4, 3);
         view.rebuild_at(ScrollOffset::new(1, 0));
         assert_eq!(view.scroll(Direction::Backward, 1), 1, "line 0 is above");
         assert_eq!(
@@ -351,7 +347,7 @@ mod tests {
     #[test]
     fn scrolls_many_rows_at_once() {
         // Width 4: line 0 is "aaaa", "↩ a\n", then one row per line
-        let mut view = tests::text_box("aaaaa\nb\nc\nd\ne", 4, 3);
+        let mut view = tests::text("aaaaa\nb\nc\nd\ne", 4, 3);
         assert_eq!(
             view.scroll(Direction::Forward, 3),
             2,
@@ -376,7 +372,7 @@ mod tests {
     #[test]
     fn jumps_into_the_middle_of_a_tall_line() {
         // One line far taller than the screen, the end of it can still be reached
-        let mut view = tests::text_box(&"a".repeat(200), 4, 5);
+        let mut view = tests::text(&"a".repeat(200), 4, 5);
         view.move_selection(Motion::File(Direction::Forward), false);
         assert_eq!(view.selection.head(), 199, "the head is not pulled back");
         let pos = view
@@ -390,7 +386,7 @@ mod tests {
     #[test]
     fn jumps_to_the_end_of_a_huge_single_line() {
         let text = "a".repeat(20_000);
-        let mut view = tests::text_box(&text, 80, 24);
+        let mut view = tests::text(&text, 80, 24);
         view.move_selection(Motion::File(Direction::Forward), false);
         assert_eq!(view.selection.head(), text.len() - 1);
         assert!(

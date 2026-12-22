@@ -16,6 +16,8 @@ pub use overlay::{
 };
 mod scratch;
 pub use scratch::ScratchAction;
+mod text;
+pub use text::TextAction;
 mod text_box;
 pub use text_box::TextBoxAction;
 
@@ -220,7 +222,7 @@ mod tests {
     use super::*;
     use crate::{
         input::Mode,
-        text_box::{Direction, Motion},
+        text::{Direction, Motion},
     };
 
     /// Every action there is, so `from_name` can be held to `name`.
@@ -234,18 +236,18 @@ mod tests {
             Motion::Page,
         ];
         let mut actions = vec![
-            Action::TextBox(TextBoxAction::Insert('\n')),
-            Action::TextBox(TextBoxAction::Insert('\t')),
-            Action::TextBox(TextBoxAction::InsertTyped),
-            Action::TextBox(TextBoxAction::Delete),
-            Action::TextBox(TextBoxAction::DeleteSelection),
-            Action::TextBox(TextBoxAction::OpenLine),
-            Action::TextBox(TextBoxAction::CollapseSelection),
-            Action::TextBox(TextBoxAction::CollapseStart),
-            Action::TextBox(TextBoxAction::CollapseEnd),
-            Action::TextBox(TextBoxAction::OpenLineAbove),
-            Action::TextBox(TextBoxAction::SelectRow),
-            Action::TextBox(TextBoxAction::Revert),
+            Action::TextBox(TextBoxAction::Text(TextAction::Insert('\n'))),
+            Action::TextBox(TextBoxAction::Text(TextAction::Insert('\t'))),
+            Action::TextBox(TextBoxAction::Text(TextAction::InsertTyped)),
+            Action::TextBox(TextBoxAction::Text(TextAction::Delete)),
+            Action::TextBox(TextBoxAction::Text(TextAction::DeleteSelection)),
+            Action::TextBox(TextBoxAction::Text(TextAction::OpenLine)),
+            Action::TextBox(TextBoxAction::Text(TextAction::CollapseSelection)),
+            Action::TextBox(TextBoxAction::Text(TextAction::CollapseStart)),
+            Action::TextBox(TextBoxAction::Text(TextAction::CollapseEnd)),
+            Action::TextBox(TextBoxAction::Text(TextAction::OpenLineAbove)),
+            Action::TextBox(TextBoxAction::Text(TextAction::SelectRow)),
+            Action::TextBox(TextBoxAction::Text(TextAction::Revert)),
             Action::Scratch(ScratchAction::Save(None)),
             Action::Editor(EditorAction::OpenTestOverlay),
             Action::Editor(EditorAction::OpenCommandLine),
@@ -255,14 +257,17 @@ mod tests {
             Action::Editor(EditorAction::ForceQuit),
         ];
         for mode in [Mode::Normal, Mode::Select, Mode::Insert] {
-            actions.push(Action::TextBox(TextBoxAction::Mode(mode)));
+            actions.push(Action::TextBox(TextBoxAction::Text(TextAction::Mode(mode))));
         }
         for direction in directions {
-            actions.push(Action::TextBox(TextBoxAction::Motion(Motion::File(
-                direction,
+            actions.push(Action::TextBox(TextBoxAction::Match(direction)));
+            actions.push(Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                Motion::File(direction),
             ))));
             for motion in motions {
-                actions.push(Action::TextBox(TextBoxAction::Motion(motion(direction))));
+                actions.push(Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                    motion(direction),
+                ))));
             }
         }
         actions
@@ -341,9 +346,9 @@ mod tests {
         }
         assert_eq!(
             Action::parse(Scope::TextBox, "left").unwrap(),
-            Action::TextBox(TextBoxAction::Motion(Motion::Horizontal(
+            Action::TextBox(TextBoxAction::Text(TextAction::Motion(Motion::Horizontal(
                 Direction::Backward
-            ))),
+            )))),
             "the text box scope names the text box's group"
         );
     }
@@ -458,7 +463,10 @@ mod tests {
 
     #[test]
     fn a_typed_character_has_no_name() {
-        assert_eq!(Action::TextBox(TextBoxAction::Insert('x')).name(), None);
+        assert_eq!(
+            Action::TextBox(TextBoxAction::Text(TextAction::Insert('x'))).name(),
+            None
+        );
     }
 
     #[test]

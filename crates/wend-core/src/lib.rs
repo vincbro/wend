@@ -16,6 +16,7 @@ mod file_path;
 pub use file_path::FilePath;
 pub mod frame;
 pub(crate) mod harness;
+mod highlighted;
 pub mod input;
 pub mod layout;
 mod markdown;
@@ -25,6 +26,7 @@ pub mod places;
 pub mod scratch;
 pub mod server;
 pub mod syntax;
+pub mod text;
 pub mod text_box;
 pub mod theme;
 

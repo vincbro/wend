@@ -1,10 +1,14 @@
-//! Drives the syntax of a Markdown document with random edits and checks it against a parse of the
-//! same text from nothing (S-INVARIANTS).
+//! Drives a buffer of Markdown and the highlighter of it with random calls and checks the highlights
+//! against a parse of the same text from nothing (S-INVARIANTS).
 //!
 //! Markdown has no text that doesn't parse, so a syntax that followed a hundred edits has to
 //! highlight exactly as one made from the text they left. That holds for the layers of the inline
 //! grammar and of the fenced blocks too, which is what is being tested: they are a tree for each
 //! node, kept between parses by the edits and moved along with them.
+//!
+//! The edits are the buffer's: the highlighter follows them the way it does in the editor (the
+//! edits the buffer lists since the last parse, `located_since`, and the whole text again when
+//! there are too many or the text was replaced), so it is that path that is compared with a parse.
 
 use std::{cell::RefCell, ops::Range, sync::Arc};
 
@@ -12,8 +16,12 @@ use crop::Rope;
 use proptest::{collection, prelude::*};
 use tree_sitter::Tree;
 
-use super::{Grammar, LanguageTag, Loader, OverlaySource, Syntax};
-use crate::test_grammar;
+use super::{
+    Grammar, LanguageTag, Loader, OverlaySource, Syntax,
+    highlighter::tests::{highlights, syntax_of},
+    tests::ranges_of_trees,
+};
+use crate::{buffer::Buffer, syntax::Highlighter, test_grammar};
 
 /// The grammars of the fuzz test, which each thread loads once, as loading takes far longer than
 /// a case.
@@ -88,6 +96,27 @@ fn settle(grammars: &Grammars, syntax: &mut Syntax, rope: &Rope) {
     }
 }
 
+/// Brings `highlighter` up to date with `buffer` and says what the languages the text names are,
+/// as the editor does (see `settle`), until nothing waits.
+fn settle_highlighter(grammars: &Grammars, highlighter: &mut Highlighter, buffer: &Buffer) {
+    let mut loader = grammars.loader.borrow_mut();
+    highlighter.reparse(buffer, &mut loader).unwrap();
+    loop {
+        let waiting: Vec<String> = highlighter
+            .waiting_injections()
+            .map(str::to_owned)
+            .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        for name in waiting {
+            let is_rust = name.eq_ignore_ascii_case("rust") || name.eq_ignore_ascii_case("rs");
+            highlighter.resolve_injection(&name, is_rust.then_some(&grammars.injected));
+        }
+        highlighter.reparse(buffer, &mut loader).unwrap();
+    }
+}
+
 /// A syntax made from `rope` alone, the model of the one that was edited.
 fn fresh(grammars: &Grammars, rope: &Rope) -> Syntax {
     let mut syntax = Syntax::new(Arc::clone(&grammars.markdown));
@@ -122,8 +151,19 @@ enum Call {
         len: usize,
         text: String,
     },
-    /// The text is replaced as a whole, as when the file changes under the editor.
-    Replace(String),
+    /// More edits than the buffer lists for a follower (`MAX_LOCATED`) between two parses, which
+    /// is what a highlighter that is not asked for a long time has to catch up from.
+    Burst {
+        at: usize,
+        edits: usize,
+        text: String,
+    },
+    /// The edits are thrown away, as when the user undoes everything since the last save.
+    Revert,
+    /// The text is what is saved, so a revert goes back to it.
+    Save,
+    /// The file changes under the editor: its text is replaced when there are no unsaved edits.
+    Update(String),
     /// Parses and leaves the names of the languages unsettled.
     Parse,
     /// Parses and settles them, and then compares with a parse from nothing.
@@ -188,7 +228,11 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         10 => (any::<usize>(), any::<usize>(), markdown())
             .prop_map(|(at, len, text)| Call::Edit { at, len, text }),
-        1 => markdown().prop_map(Call::Replace),
+        1 => (any::<usize>(), 1000..1100usize, markdown())
+            .prop_map(|(at, edits, text)| Call::Burst { at, edits, text }),
+        1 => Just(Call::Revert),
+        1 => Just(Call::Save),
+        1 => markdown().prop_map(Call::Update),
         2 => Just(Call::Parse),
         3 => Just(Call::Settle),
         2 => (any::<usize>(), any::<usize>()).prop_map(|(at, len)| Call::Window { at, len }),
@@ -203,62 +247,70 @@ fn snap(text: &str, mut byte: usize) -> usize {
     byte
 }
 
-/// The text a syntax is of, which it is edited with.
+/// A buffer and the highlighter of it, which the calls are made on.
 struct Document {
-    text: String,
-    rope: Rope,
-    syntax: Syntax,
+    buffer: Buffer,
+    highlighter: Highlighter,
 }
 
 impl Document {
-    fn new(grammars: &Grammars, text: String) -> Self {
+    fn new(grammars: &Grammars, text: &str) -> Self {
+        let mut highlighter = Highlighter::new();
+        highlighter.set_language(Some(LanguageTag::new("markdown")));
+        highlighter.attach(&grammars.markdown);
         Self {
-            rope: Rope::from(text.as_str()),
-            syntax: Syntax::new(Arc::clone(&grammars.markdown)),
-            text,
+            buffer: Buffer::from(text),
+            highlighter,
         }
+    }
+
+    fn text(&self) -> String {
+        self.buffer.rope().to_string()
     }
 
     fn run(&mut self, grammars: &Grammars, call: Call) {
         match call {
             Call::Edit { at, len, text } => {
-                let start = snap(&self.text, at % (self.text.len() + 1));
-                let end = snap(&self.text, (start + len % 24).min(self.text.len()));
-                self.syntax.edit(&self.rope, &(start..end), &text);
-                self.rope.replace(start..end, &text);
-                self.text.replace_range(start..end, &text);
+                let before = self.text();
+                let start = snap(&before, at % (before.len() + 1));
+                let end = snap(&before, (start + len % 24).min(before.len()));
+                self.buffer.edit(start..end, &text);
             }
-            Call::Replace(text) => {
-                self.rope = Rope::from(text.as_str());
-                self.text = text;
-                self.syntax.reset();
+            Call::Burst { at, edits, text } => {
+                for step in 0..edits {
+                    let before = self.text();
+                    let start = snap(&before, (at + step * 7) % (before.len() + 1));
+                    self.buffer.edit(start..start, &text);
+                }
             }
+            Call::Revert => self.buffer.revert(),
+            Call::Save => self.buffer.saved(self.buffer.rope().clone()),
+            Call::Update(text) => self.buffer.update(text.as_bytes()).unwrap(),
             Call::Parse => {
-                grammars
-                    .loader
-                    .borrow_mut()
-                    .parse(&self.rope, &mut self.syntax)
+                self.highlighter
+                    .reparse(&self.buffer, &mut grammars.loader.borrow_mut())
                     .unwrap();
                 self.check_bounds();
             }
             Call::Settle => {
-                settle(grammars, &mut self.syntax, &self.rope);
-                self.check_against_fresh(grammars, 0..self.text.len());
+                settle_highlighter(grammars, &mut self.highlighter, &self.buffer);
+                self.check_against_fresh(grammars, 0..self.buffer.rope().byte_len());
             }
             Call::Window { at, len } => {
-                settle(grammars, &mut self.syntax, &self.rope);
-                let start = snap(&self.text, at % (self.text.len() + 1));
-                let end = snap(&self.text, (start + len % 200).min(self.text.len()));
+                settle_highlighter(grammars, &mut self.highlighter, &self.buffer);
+                let text = self.text();
+                let start = snap(&text, at % (text.len() + 1));
+                let end = snap(&text, (start + len % 200).min(text.len()));
                 self.check_against_fresh(grammars, start..end);
             }
         }
-        self.syntax.check_invariants();
+        self.highlighter.check_follows(&self.buffer);
     }
 
     /// Checks that the highlights are of the text that is there, in the order they start.
     fn check_bounds(&mut self) {
-        let len = self.text.len();
-        let found: Vec<_> = self.syntax.highlights(&self.rope, 0..len).collect();
+        let len = self.buffer.rope().byte_len();
+        let found: Vec<_> = highlights(&mut self.highlighter, &self.buffer, 0..len).collect();
         assert!(
             found
                 .iter()
@@ -275,29 +327,31 @@ impl Document {
 
     fn check_against_fresh(&mut self, grammars: &Grammars, bytes: Range<usize>) {
         self.check_bounds();
-        let mut fresh = fresh(grammars, &self.rope);
+        let rope = self.buffer.rope();
+        let mut fresh = fresh(grammars, rope);
+        let followed = syntax_of(&self.highlighter).expect("the grammar is attached");
         // Every layer is made from the first, so what they make of the text is only the same if
         // it is. The block grammar can give another tree after edits than from nothing, which is
         // what it is and not what is tested here, so then there is nothing to compare. That was one
         // comparison in ten thousand when it was counted
-        if self.syntax.root().tree().map(outline) != fresh.root().tree().map(outline) {
+        if followed.root.tree().map(outline) != fresh.root.tree().map(outline) {
             return;
         }
         assert_eq!(
-            self.syntax.ranges_of_trees(),
-            fresh.ranges_of_trees(),
+            ranges_of_trees(followed),
+            ranges_of_trees(&fresh),
             "the trees of the overlays of {:?} are over the ranges they are from nothing",
-            self.text
+            self.text()
         );
+        let found: Vec<_> =
+            highlights(&mut self.highlighter, &self.buffer, bytes.clone()).collect();
         assert_eq!(
-            self.syntax
-                .highlights(&self.rope, bytes.clone())
-                .collect::<Vec<_>>(),
+            found,
             fresh
-                .highlights(&self.rope, bytes.clone())
+                .highlights(self.buffer.rope(), bytes.clone())
                 .collect::<Vec<_>>(),
             "the text {:?} over {bytes:?} highlights as a parse of it from nothing does",
-            self.text
+            self.text()
         );
     }
 }
@@ -311,7 +365,7 @@ proptest! {
         calls in collection::vec(call(), 0..30),
     ) {
         GRAMMARS.with(|grammars| {
-            let mut document = Document::new(grammars, initial);
+            let mut document = Document::new(grammars, &initial);
             for call in calls {
                 document.run(grammars, call);
             }

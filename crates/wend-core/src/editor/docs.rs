@@ -228,17 +228,13 @@ impl Editor {
     /// frontend for what is missing. It is done again whenever a language or grammar arrives.
     pub(super) fn dress_docs(&mut self) -> Result<()> {
         let tab_width = self.config.text.tab_width;
-        let Some(hover) = self.overlays.docs_mut() else {
-            return Ok(());
-        };
-        let Some(language) = hover.language().cloned() else {
+        let Some((language, shown)) = self.overlays.docs_to_dress() else {
             return Ok(());
         };
         let languages = &self.config.languages;
-        let text_box = hover.text_box_mut();
         let dressed = self
             .workspace
-            .dress(text_box, Some(language), tab_width, languages)?;
+            .dress(shown, Some(language), tab_width, languages)?;
         // It is no file, but the settings of the language may be read from one in the root
         self.ask_about(dressed, self.places.expand(Path::new("hover.md")));
         Ok(())

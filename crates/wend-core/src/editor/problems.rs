@@ -122,7 +122,7 @@ impl Editor {
     /// Gives the keys to the box of what is wrong at the cursor or on its line, or says there
     /// is nothing.
     pub(super) fn focus_diagnostics(&mut self) {
-        // A command typed or bound may come before the marks of the edits made so far
+        // A command typed or bound may come before the annotations follow the edits made so far
         self.sync_documents();
         self.mark_diagnostics();
         if !self
@@ -283,7 +283,7 @@ mod tests {
     }
 
     fn editor_of(config: &str, items: Box<[Diagnostic]>) -> Editor {
-        let config = Config::parse(config).unwrap();
+        let config = probe::still(Config::parse(config).unwrap());
         let mut editor = Editor::new(Area::new(120, 30), &config).unwrap();
         editor.apply(Input::Theme(Box::new(probe::theme())));
         let path = FilePath::new(Path::new("/a.txt")).unwrap();
@@ -323,7 +323,6 @@ mod tests {
     }
 
     fn screen(editor: &mut Editor) -> String {
-        editor.finish_sliding();
         let frame = editor.frame();
         let mut text = String::new();
         for row in 0..frame.area().rows {
@@ -359,40 +358,22 @@ mod tests {
     }
 
     #[test]
-    fn the_text_after_a_line_counts_the_others() {
-        assert!(screen(&mut editor("")).contains("● the error (+1)"));
-    }
-
-    #[test]
-    fn the_count_of_the_others_can_be_left_out() {
-        let shown = screen(&mut editor("show_count = false"));
-        assert!(shown.contains("● the error"), "{shown}");
-        assert!(!shown.contains("(+1)"), "{shown}");
-    }
-
-    #[test]
-    fn what_is_below_the_inline_level_is_not_counted() {
-        let shown = screen(&mut editor("inline = \"error\""));
-        assert!(!shown.contains("(+1)"), "{shown}");
-    }
-
-    #[test]
     fn the_box_comes_up_for_what_is_at_the_hover_level() {
-        let mut editor = editor("hover = \"error\"\ninline = \"off\"");
+        let mut editor = editor("hover = \"error\"");
         press(&mut editor, "gn");
         assert!(screen(&mut editor).contains("the error"));
     }
 
     #[test]
     fn the_box_stays_away_for_what_is_below_the_hover_level() {
-        let mut editor = editor("hover = \"error\"\ninline = \"off\"");
+        let mut editor = editor("hover = \"error\"");
         press(&mut editor, "gngn");
         assert!(!screen(&mut editor).contains("the warning"));
     }
 
     #[test]
     fn asking_shows_what_is_at_the_cursor_when_the_box_is_off() {
-        let mut editor = editor("hover = \"off\"\ninline = \"off\"");
+        let mut editor = editor("hover = \"off\"");
         press(&mut editor, "gngn");
         perform(&mut editor, EditorAction::OpenLineDiagnostics);
         assert!(screen(&mut editor).contains("the warning"));
@@ -400,7 +381,7 @@ mod tests {
 
     #[test]
     fn asking_shows_what_is_at_the_cursor_when_it_is_below_the_hover_level() {
-        let mut editor = editor("hover = \"error\"\ninline = \"off\"");
+        let mut editor = editor("hover = \"error\"");
         press(&mut editor, "gngn");
         perform(&mut editor, EditorAction::OpenLineDiagnostics);
         let shown = screen(&mut editor);
@@ -413,7 +394,7 @@ mod tests {
 
     #[test]
     fn the_list_of_the_file_has_every_severity() {
-        let mut editor = editor("inline = \"off\"\nhover = \"off\"\nunderline = \"off\"");
+        let mut editor = editor("hover = \"off\"\nunderline = \"off\"");
         perform(&mut editor, EditorAction::OpenFileDiagnostics);
         let shown = screen(&mut editor);
         assert!(shown.contains("error: the error"), "{shown}");
@@ -422,7 +403,7 @@ mod tests {
 
     #[test]
     fn the_jumps_go_to_every_severity() {
-        let mut editor = editor("inline = \"off\"\nhover = \"off\"\nunderline = \"off\"");
+        let mut editor = editor("hover = \"off\"\nunderline = \"off\"");
         press(&mut editor, "gngn");
         assert_eq!(
             editor.scratch.first_selected().start,
@@ -433,7 +414,7 @@ mod tests {
 
     #[test]
     fn the_status_bar_counts_every_severity() {
-        let off = "inline = \"off\"\nhover = \"off\"\nunderline = \"off\"";
+        let off = "hover = \"off\"\nunderline = \"off\"";
         let row = |mut editor: Editor| screen(&mut editor).lines().last().unwrap().to_owned();
         let without = row(editor_with("", Box::default()));
         assert_ne!(row(editor(off)), without, "the counts are there");

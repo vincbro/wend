@@ -1,12 +1,16 @@
-use std::ops::Range;
+use crate::{
+    buffer::Buffer,
+    input::Mode,
+    text::{Paint, PaintSource},
+    text_box::TextBox,
+    theme::Tag,
+};
 
-use crate::{buffer::Buffer, frame::Content, input::Mode, text_box::TextBox};
-
-/// Accumulates text alongside sorted, disjoint byte-range [`Content`] tints for [`TextBox::set_tints`].
+/// Accumulates text alongside sorted, disjoint [`Paint`]s of [`Tag`]s for `PaintSource::Tint`.
 #[derive(Debug, Default, Clone)]
 pub(crate) struct StyledText {
     text: String,
-    tints: Vec<(Range<usize>, Content)>,
+    paints: Vec<Paint>,
 }
 
 impl StyledText {
@@ -17,21 +21,24 @@ impl StyledText {
 
     pub(crate) fn clear(&mut self) {
         self.text.clear();
-        self.tints.clear();
+        self.paints.clear();
     }
 
     pub(crate) fn push(&mut self, piece: &str) {
         self.text.push_str(piece);
     }
 
-    pub(crate) fn push_styled(&mut self, piece: &str, content: Content) {
+    pub(crate) fn push_styled(&mut self, piece: &str, tag: Tag) {
         if piece.is_empty() {
             return;
         }
         let start = self.text.len();
         self.text.push_str(piece);
         let end = self.text.len();
-        self.tints.push((start..end, content));
+        self.paints.push(Paint {
+            range: start..end,
+            tag,
+        });
     }
 
     pub(crate) fn newline(&mut self) {
@@ -43,22 +50,16 @@ impl StyledText {
         self.text.is_empty()
     }
 
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn as_str(&self) -> &str {
-        &self.text
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    pub(crate) fn tints(&self) -> &[(Range<usize>, Content)] {
-        &self.tints
-    }
-
-    /// Replaces `text_box`'s buffer and tints with the accumulated text and keeps normal mode.
-    pub(crate) fn apply(&self, text_box: &mut TextBox) {
+    /// Replaces `text_box`'s buffer and paints with the accumulated text and keeps normal mode. It
+    /// takes the box, not its text, so a box lent for the old text is taken back.
+    ///
+    /// The paints go to the box and are not kept here, so a `StyledText` is applied once, and
+    /// `clear`ed before the next text is built.
+    pub(crate) fn apply(&mut self, text_box: &mut TextBox) {
         drop(text_box.open_buffer(Buffer::from(self.text.as_str())));
-        text_box.set_tints(&self.tints);
-        text_box.set_mode(Mode::Normal);
+        text_box
+            .text_mut()
+            .set_paints(PaintSource::Tint, &mut self.paints);
+        text_box.text_mut().set_mode(Mode::Normal);
     }
 }

@@ -9,16 +9,36 @@
 )]
 
 use wend_core::{
+    config::{Config, Millis},
     diagnostics::Severity,
-    frame::Content,
+    frame::{Frame, Rect},
     input::Mode,
-    syntax::Highlight,
-    theme::{CursorDrawnBy, Theme},
+    layout::{Canvas, Element},
+    theme::{CursorDrawnBy, Tag, Theme, Tier},
 };
 use wend_term::{
     frame::Cell,
     style::{Color, Modifiers, Style, Underline},
 };
+
+/// `config`, but with its windows there as soon as they open and gone as soon as they close, so a
+/// screen read right after one opens is how it settles, with no time to wait for.
+#[must_use]
+pub(crate) fn still(mut config: Config) -> Config {
+    config.animation.open = Millis::new(0);
+    config.animation.close = Millis::new(0);
+    config
+}
+
+/// Draws `element` into `rect` of a frame that is exactly as big, which gives a box in it the
+/// size it takes keys at, as a draw of the editor does.
+pub(crate) fn draw(element: &mut impl Element, rect: Rect) -> Frame {
+    let mut frame = Frame::new(rect.area, None);
+    let theme = theme();
+    let mut canvas = Canvas::root(&mut frame, &theme);
+    element.render(rect, &mut canvas);
+    frame
+}
 
 /// What a test draws with to read the looks back.
 #[must_use]
@@ -42,33 +62,30 @@ pub(crate) fn theme() -> Theme {
     Theme {
         cursor_drawn_by: CursorDrawnBy::Wend,
         plain: Style::NONE,
-        line_number: foreground(Content::LineNumber),
-        current_line_number: foreground(Content::CurrentLineNumber),
-        marker: foreground(Content::Marker),
-        border: foreground(Content::Border),
-        status: foreground(Content::Status),
-        status_normal: foreground(Content::StatusNormal),
-        status_select: foreground(Content::StatusSelect),
-        status_insert: foreground(Content::StatusInsert),
-        error: foreground(Content::Error),
-        info: foreground(Content::Info),
-        warning: foreground(Content::Warning),
-        diff_removed: foreground(Content::DiffRemoved),
-        diff_added: foreground(Content::DiffAdded),
-        diff_hunk: foreground(Content::DiffHunk),
+        line_number: foreground(Tag::LineNumber),
+        current_line_number: foreground(Tag::CurrentLineNumber),
+        marker: foreground(Tag::Marker),
+        border: foreground(Tag::Border),
+        status: foreground(Tag::Status),
+        status_normal: foreground(Tag::StatusNormal),
+        status_select: foreground(Tag::StatusSelect),
+        status_insert: foreground(Tag::StatusInsert),
+        error: foreground(Tag::Error),
+        info: foreground(Tag::Info),
+        warning: foreground(Tag::Warning),
+        diff_removed: foreground(Tag::DiffRemoved),
+        diff_added: foreground(Tag::DiffAdded),
+        diff_hunk: foreground(Tag::DiffHunk),
         current_line: modifiers(Modifiers::DIM),
         diagnostic_error: underline(Underline::Line),
         diagnostic_warning: underline(Underline::Double),
         diagnostic_information: underline(Underline::Curly),
         diagnostic_hint: underline(Underline::Dotted),
-        inline_error: foreground(Content::InlineError),
-        inline_warning: foreground(Content::InlineWarning),
-        inline_information: foreground(Content::InlineInformation),
-        inline_hint: foreground(Content::InlineHint),
-        hover_error: foreground(Content::HoverError),
-        hover_warning: foreground(Content::HoverWarning),
-        hover_information: foreground(Content::HoverInformation),
-        hover_hint: foreground(Content::HoverHint),
+        suggestion: foreground(Tag::Suggestion),
+        hover_error: foreground(Tag::HoverError),
+        hover_warning: foreground(Tag::HoverWarning),
+        hover_information: foreground(Tag::HoverInformation),
+        hover_hint: foreground(Tag::HoverHint),
         search_match: background(SEARCH_MATCH),
         selection: background(SELECTION),
         selection_select: background(SELECTION + 1),
@@ -76,25 +93,25 @@ pub(crate) fn theme() -> Theme {
         cursor: modifiers(Modifiers::ITALIC),
         cursor_select: modifiers(Modifiers::STRIKETHROUGH),
         cursor_insert: modifiers(Modifiers::BOLD),
-        attribute: foreground(Content::Text(Highlight::Attribute)),
-        comment: foreground(Content::Text(Highlight::Comment)),
-        constant: foreground(Content::Text(Highlight::Constant)),
-        constructor: foreground(Content::Text(Highlight::Constructor)),
-        emphasis: foreground(Content::Text(Highlight::Emphasis)),
-        escape: foreground(Content::Text(Highlight::Escape)),
-        function: foreground(Content::Text(Highlight::Function)),
-        heading: foreground(Content::Text(Highlight::Heading)),
-        keyword: foreground(Content::Text(Highlight::Keyword)),
-        label: foreground(Content::Text(Highlight::Label)),
-        link: foreground(Content::Text(Highlight::Link)),
-        operator: foreground(Content::Text(Highlight::Operator)),
-        property: foreground(Content::Text(Highlight::Property)),
-        punctuation: foreground(Content::Text(Highlight::Punctuation)),
-        raw: foreground(Content::Text(Highlight::Raw)),
-        string: foreground(Content::Text(Highlight::String)),
-        strong: foreground(Content::Text(Highlight::Strong)),
-        type_name: foreground(Content::Text(Highlight::Type)),
-        variable: foreground(Content::Text(Highlight::Variable)),
+        attribute: foreground(Tag::Attribute),
+        comment: foreground(Tag::Comment),
+        constant: foreground(Tag::Constant),
+        constructor: foreground(Tag::Constructor),
+        emphasis: foreground(Tag::Emphasis),
+        escape: foreground(Tag::Escape),
+        function: foreground(Tag::Function),
+        heading: foreground(Tag::Heading),
+        keyword: foreground(Tag::Keyword),
+        label: foreground(Tag::Label),
+        link: foreground(Tag::Link),
+        operator: foreground(Tag::Operator),
+        property: foreground(Tag::Property),
+        punctuation: foreground(Tag::Punctuation),
+        raw: foreground(Tag::Raw),
+        string: foreground(Tag::String),
+        strong: foreground(Tag::Strong),
+        type_name: foreground(Tag::TypeName),
+        variable: foreground(Tag::Variable),
     }
 }
 
@@ -104,67 +121,74 @@ const SELECTION: u8 = 100;
 /// The background of a match of the search.
 const SEARCH_MATCH: u8 = 99;
 
-/// The foreground the probe theme gives `content`, none for plain text. Every variant says its
-/// own number, so a new one is a compile error here and not a test that can't tell it apart.
-fn foreground(content: Content) -> Option<Color> {
+/// The foreground the probe theme gives `content`, none for plain text. Every tag says its own
+/// number, so a new one is a compile error here and not a test that can't tell it apart.
+///
+/// # Panics
+///
+/// If `content` is not of the content tier, which no foreground tells apart.
+fn foreground(content: Tag) -> Option<Color> {
     let index = match content {
-        Content::Plain => return None,
-        Content::Text(highlight) => 100 + highlight_index(highlight),
-        Content::LineNumber => 1,
-        Content::CurrentLineNumber => 2,
-        Content::Marker => 3,
-        Content::Border => 4,
-        Content::Status => 5,
-        Content::InlineError => 6,
-        Content::InlineWarning => 7,
-        Content::InlineInformation => 8,
-        Content::InlineHint => 9,
-        Content::HoverError => 10,
-        Content::HoverWarning => 11,
-        Content::HoverInformation => 12,
-        Content::HoverHint => 13,
-        Content::StatusError => 14,
-        Content::StatusWarning => 15,
-        Content::StatusNormal => 16,
-        Content::StatusSelect => 17,
-        Content::StatusInsert => 18,
-        Content::Error => 19,
-        Content::Info => 20,
-        Content::Warning => 21,
-        Content::DiffRemoved => 22,
-        Content::DiffAdded => 23,
-        Content::DiffHunk => 24,
+        Tag::Plain => return None,
+        Tag::LineNumber => 1,
+        Tag::CurrentLineNumber => 2,
+        Tag::Marker => 3,
+        Tag::Border => 4,
+        Tag::Status => 5,
+        Tag::Suggestion => 6,
+        Tag::HoverError => 10,
+        Tag::HoverWarning => 11,
+        Tag::HoverInformation => 12,
+        Tag::HoverHint => 13,
+        Tag::StatusError => 14,
+        Tag::StatusWarning => 15,
+        Tag::StatusNormal => 16,
+        Tag::StatusSelect => 17,
+        Tag::StatusInsert => 18,
+        Tag::Error => 19,
+        Tag::Info => 20,
+        Tag::Warning => 21,
+        Tag::DiffRemoved => 22,
+        Tag::DiffAdded => 23,
+        Tag::DiffHunk => 24,
+        Tag::Attribute => 100,
+        Tag::Comment => 101,
+        Tag::Constant => 102,
+        Tag::Constructor => 103,
+        Tag::Emphasis => 104,
+        Tag::Escape => 105,
+        Tag::Function => 106,
+        Tag::Heading => 107,
+        Tag::Keyword => 108,
+        Tag::Label => 109,
+        Tag::Link => 110,
+        Tag::Operator => 111,
+        Tag::Property => 112,
+        Tag::Punctuation => 113,
+        Tag::Raw => 114,
+        Tag::String => 115,
+        Tag::Strong => 116,
+        Tag::TypeName => 117,
+        Tag::Variable => 118,
+        Tag::DiagnosticError
+        | Tag::DiagnosticWarning
+        | Tag::DiagnosticInformation
+        | Tag::DiagnosticHint
+        | Tag::CurrentLine
+        | Tag::Selection
+        | Tag::SelectionSelect
+        | Tag::SelectionInsert
+        | Tag::SearchMatch
+        | Tag::Cursor
+        | Tag::CursorSelect
+        | Tag::CursorInsert => unreachable!("{content:?} is not content"),
     };
     Some(Color::indexed(index))
 }
 
-fn highlight_index(highlight: Highlight) -> u8 {
-    match highlight {
-        Highlight::Attribute => 0,
-        Highlight::Comment => 1,
-        Highlight::Constant => 2,
-        Highlight::Constructor => 3,
-        Highlight::Emphasis => 4,
-        Highlight::Escape => 5,
-        Highlight::Function => 6,
-        Highlight::Heading => 7,
-        Highlight::Keyword => 8,
-        Highlight::Label => 9,
-        Highlight::Link => 10,
-        Highlight::Operator => 11,
-        Highlight::Property => 12,
-        Highlight::Punctuation => 13,
-        Highlight::Raw => 14,
-        Highlight::String => 15,
-        Highlight::Strong => 16,
-        Highlight::Type => 17,
-        Highlight::Variable => 18,
-    }
-}
-
 /// Whether the probe theme drew `cell` as `content`.
 #[must_use]
-pub(crate) fn is_content(cell: &Cell, content: Content) -> bool {
+pub(crate) fn is_content(cell: &Cell, content: Tag) -> bool {
     cell.style.foreground == foreground(content)
 }
 
@@ -225,62 +249,10 @@ pub(crate) fn diagnostic(cell: &Cell) -> Option<Severity> {
 ///
 /// If the cell wasn't drawn with the probe theme.
 #[must_use]
-pub(crate) fn content(cell: &Cell) -> Content {
-    PLAIN_AND_NAMED
-        .iter()
-        .copied()
-        .chain(HIGHLIGHTS.iter().copied().map(Content::Text))
+pub(crate) fn content(cell: &Cell) -> Tag {
+    Tag::ALL
+        .into_iter()
+        .filter(|tag| tag.tier() == Tier::Content)
         .find(|&content| is_content(cell, content))
         .expect("the probe theme draws every content in a color of its own")
 }
-
-/// Every content that isn't a highlight.
-const PLAIN_AND_NAMED: &[Content] = &[
-    Content::Plain,
-    Content::LineNumber,
-    Content::CurrentLineNumber,
-    Content::Marker,
-    Content::Border,
-    Content::Status,
-    Content::InlineError,
-    Content::InlineWarning,
-    Content::InlineInformation,
-    Content::InlineHint,
-    Content::HoverError,
-    Content::HoverWarning,
-    Content::HoverInformation,
-    Content::HoverHint,
-    Content::StatusError,
-    Content::StatusWarning,
-    Content::StatusNormal,
-    Content::StatusSelect,
-    Content::StatusInsert,
-    Content::Error,
-    Content::Info,
-    Content::Warning,
-    Content::DiffRemoved,
-    Content::DiffAdded,
-    Content::DiffHunk,
-];
-
-const HIGHLIGHTS: &[Highlight] = &[
-    Highlight::Attribute,
-    Highlight::Comment,
-    Highlight::Constant,
-    Highlight::Constructor,
-    Highlight::Emphasis,
-    Highlight::Escape,
-    Highlight::Function,
-    Highlight::Heading,
-    Highlight::Keyword,
-    Highlight::Label,
-    Highlight::Link,
-    Highlight::Operator,
-    Highlight::Property,
-    Highlight::Punctuation,
-    Highlight::Raw,
-    Highlight::String,
-    Highlight::Strong,
-    Highlight::Type,
-    Highlight::Variable,
-];

@@ -6,7 +6,8 @@ use super::{Overlay, Result};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
+    highlighted::Highlighted,
     input::{
         Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
@@ -14,10 +15,12 @@ use crate::{
     },
     layout::{Canvas, Element, divider, draw_outline, text},
     output::Output,
+    syntax::Highlighter,
     text_box::{
         TextBox,
         search_box::{Event, SearchBox},
     },
+    theme::Tag,
 };
 
 #[cfg(test)]
@@ -99,9 +102,9 @@ impl SearchOverlay {
         // Nothing cancels it: it is closed around, by the escape neither box has a use for
         let query = SearchBox::new(config, target, PROMPT, pick_action(), None)?;
         let mut results = TextBox::new(Rect::new(0, 0, Area::new(0, 0)), config, target)?;
-        results.set_read_only(true);
+        results.text_mut().set_read_only(true);
         results.set_searchable(true);
-        results.set_growable();
+        results.text_mut().set_growable();
         let mut leaving = results.clone();
         leaving.set_frozen(true);
         Ok(Self {
@@ -139,7 +142,7 @@ impl SearchOverlay {
         self.leave_preview();
         self.window.open();
         self.preview.refresh();
-        self.results.set_mode(Mode::Normal);
+        self.results.text_mut().set_mode(Mode::Normal);
         self.query.set_mode(Mode::Insert);
         self.ask();
         self.check_invariants();
@@ -211,7 +214,7 @@ impl SearchOverlay {
         if self.answer != Answer::Ready {
             return;
         }
-        let line = self.results.head_line_text();
+        let line = self.results.text().head_line_text();
         let line = line.trim();
         self.preview
             .follow((!line.is_empty()).then(|| named(self.kind, line)));
@@ -224,12 +227,17 @@ impl SearchOverlay {
 
     /// Shows `buffer` as the answer to preview request `id`, unless a newer one has been made.
     /// Returns whether it does.
-    pub(crate) fn show_preview(&mut self, id: u64, buffer: Buffer) -> bool {
-        self.preview.show(id, buffer)
+    pub(crate) fn show_preview(
+        &mut self,
+        id: u64,
+        buffer: Buffer,
+        highlighter: Highlighter,
+    ) -> bool {
+        self.preview.show(id, buffer, highlighter)
     }
 
     /// The text box of the preview and the file it is of, none while it shows nothing.
-    pub(crate) fn preview_text_mut(&mut self) -> Option<(&mut TextBox, &Path)> {
+    pub(crate) fn preview_text_mut(&mut self) -> Option<(Highlighted<'_>, &Path)> {
         self.preview.text_mut()
     }
 
@@ -258,7 +266,7 @@ impl SearchOverlay {
         let before = self
             .results
             .open_buffer(Buffer::from(text.trim_end_matches('\n')));
-        let has_none = self.results.buffer().rope().byte_len() == 0;
+        let has_none = self.results.text().buffer().rope().byte_len() == 0;
         if !has_none {
             drop(self.leaving.open_buffer(Buffer::new()));
         } else if before.rope().byte_len() > 0 {
@@ -316,7 +324,7 @@ impl SearchOverlay {
             self.answer = Answer::Picking;
             return Handled::Consumed;
         }
-        let line = self.results.head_line_text();
+        let line = self.results.text().head_line_text();
         let line = line.trim();
         if line.is_empty() {
             return Handled::Consumed;
@@ -389,8 +397,8 @@ impl Overlay for SearchOverlay {
         };
         let is_switched = take(requests, &switch_action());
         // `i` in the results moves the focus to the query, and the results are never typed in
-        if self.results.mode() == Mode::Insert {
-            self.results.set_mode(Mode::Normal);
+        if self.results.text().mode() == Mode::Insert {
+            self.results.text_mut().set_mode(Mode::Normal);
             self.query.set_mode(Mode::Insert);
         }
         match event {
@@ -448,11 +456,11 @@ impl Overlay for SearchOverlay {
         let results = &self.results;
         results.check_invariants();
         assert!(
-            results.is_read_only(),
+            results.text().is_read_only(),
             "the results are the frontend's, and are never typed in"
         );
         assert!(
-            results.mode() != Mode::Insert,
+            results.text().mode() != Mode::Insert,
             "key_press hands the focus to the query when the results go to insert mode"
         );
         assert!(
@@ -499,7 +507,7 @@ impl SearchOverlay {
         let Some(beside) = parts.preview else {
             return;
         };
-        draw_outline(beside, Content::Border, canvas);
+        draw_outline(beside, Tag::Border, canvas);
         super::draw_window_chrome(beside, "Preview", None, canvas);
         // The box is there with no file in it, so the search doesn't move when one comes
         self.preview.render(beside.inset(1), canvas);
@@ -508,7 +516,7 @@ impl SearchOverlay {
     /// The window on a blank background, with the input box at the top, a line under it and the
     /// results in what is left.
     fn render_search(&mut self, parts: &Parts, canvas: &mut Canvas<'_>) {
-        draw_outline(parts.window, Content::Border, canvas);
+        draw_outline(parts.window, Tag::Border, canvas);
         super::draw_window_chrome(parts.window, self.title(), None, canvas);
         if let Some(line) = parts.divider {
             divider::draw(line, canvas);
@@ -518,13 +526,13 @@ impl SearchOverlay {
         self.loading.clear_dirty();
         if let Some(frame) = self.loading.frame() {
             // The results are covered until the answer comes, and are up to date as they are
-            self.results.mark_drawn();
-            self.leaving.mark_drawn();
+            self.results.text_mut().mark_drawn();
+            self.leaving.text_mut().mark_drawn();
             canvas.child(&mut self.query, parts.query);
             text::cover(&mut canvas.clipped(shown), shown, usize::from(frame));
-        } else if self.results.buffer().rope().byte_len() == 0 {
+        } else if self.results.text().buffer().rope().byte_len() == 0 {
             // Not drawn, which is how it is up to date
-            self.results.mark_drawn();
+            self.results.text_mut().mark_drawn();
             if let Some(shown) = parts.shown {
                 canvas.clipped(shown).child(&mut self.leaving, shown);
             }

@@ -264,27 +264,9 @@ foreground = "#d9b77e"
 [variable]
 foreground = "#d4ccc0"
 
-# The message written after the end of a line with an error.
+# The ghost text of a completion, drawn where taking it would put the text.
 # Example: foreground = "#ea83a5", modifiers = ["italic"].
-[inline_error]
-foreground = "#e06c75"
-modifiers = ["italic"]
-
-# The message written after the end of a line with a warning.
-# Example: foreground = "#ea83a5", modifiers = ["italic"].
-[inline_warning]
-foreground = "#d9b77e"
-modifiers = ["italic"]
-
-# The message written after the end of a line with something to tell of.
-# Example: foreground = "#ea83a5", modifiers = ["italic"].
-[inline_information]
-foreground = "#a3b57a"
-modifiers = ["italic"]
-
-# The message written after the end of a line with a hint.
-# Example: foreground = "#ea83a5", modifiers = ["italic"].
-[inline_hint]
+[suggestion]
 foreground = "#756d63"
 modifiers = ["italic"]
 

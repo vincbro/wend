@@ -10,15 +10,17 @@ use super::{
 use crate::{
     buffer::Buffer,
     config::{Config, Runner, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         Mode,
-        action::{Action, OverlayAction, OverlayKind, RunnersAction, TextBoxAction},
+        action::{Action, OverlayAction, OverlayKind, RunnersAction, TextAction, TextBoxAction},
         key::{Key, KeyCode},
     },
     layout::{Canvas, Element, divider},
     output::{HarnessOutput, Output},
-    text_box::{Direction, Motion, StyledText, TextBox},
+    text::{Direction, Motion},
+    text_box::{StyledText, TextBox},
+    theme::Tag,
 };
 
 const WIDTH: u8 = 80;
@@ -55,17 +57,19 @@ impl RunnersOverlay {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut list = TextBox::new(empty, config, Target::Overlay(OverlayKind::Runners))?;
-        list.set_read_only(true);
-        list.set_growable();
+        let text = list.text_mut();
+        text.set_read_only(true);
+        text.set_growable();
 
         let mut tiers = TextBox::new(empty, config, Target::TextBox)?;
-        tiers.set_read_only(true);
+        tiers.text_mut().set_read_only(true);
         tiers.set_frozen(true);
-        tiers.set_growable();
+        tiers.text_mut().set_growable();
 
         let mut editor = TextBox::new(empty, config, Target::Overlay(OverlayKind::Runners))?;
-        editor.limit_lines(NonZeroUsize::MIN);
-        editor.set_growable();
+        let text = editor.text_mut();
+        text.limit_lines(NonZeroUsize::MIN);
+        text.set_growable();
 
         let mut overlay = Self {
             list,
@@ -140,19 +144,16 @@ impl RunnersOverlay {
             }
             let is_active = **name == *self.active_runner;
             if is_active {
-                styled.push_styled("● ", Content::DiffAdded);
-                styled.push_styled(name, Content::DiffAdded);
+                styled.push_styled("● ", Tag::DiffAdded);
+                styled.push_styled(name, Tag::DiffAdded);
             } else {
                 styled.push("  ");
-                styled.push_styled(name, Content::Info);
+                styled.push_styled(name, Tag::Info);
             }
-            styled.push_styled(&format!("  {}", runner.command), Content::LineNumber);
+            styled.push_styled(&format!("  {}", runner.command), Tag::LineNumber);
         }
         if styled.is_empty() {
-            styled.push_styled(
-                "(no [runners.<name>] profiles configured)",
-                Content::LineNumber,
-            );
+            styled.push_styled("(no [runners.<name>] profiles configured)", Tag::LineNumber);
         }
         styled.apply(&mut self.list);
 
@@ -177,38 +178,39 @@ impl RunnersOverlay {
             if index > 0 {
                 tier_text.newline();
             }
-            tier_text.push_styled(&format!("[{key}] "), Content::Info);
-            tier_text.push_styled(&format!("{:<10}", tier_label(tier)), Content::Plain);
+            tier_text.push_styled(&format!("[{key}] "), Tag::Info);
+            tier_text.push_styled(&format!("{:<10}", tier_label(tier)), Tag::Plain);
             if let Some(override_model) = self.overrides.get(tier) {
-                tier_text.push_styled(override_model, Content::DiffAdded);
-                tier_text.push_styled("  (project)", Content::LineNumber);
+                tier_text.push_styled(override_model, Tag::DiffAdded);
+                tier_text.push_styled("  (project)", Tag::LineNumber);
             } else {
-                tier_text.push_styled(profile_model.unwrap_or("default"), Content::LineNumber);
+                tier_text.push_styled(profile_model.unwrap_or("default"), Tag::LineNumber);
             }
         }
         tier_text.apply(&mut self.tiers);
-        self.editor.set_read_only(true);
-        self.editor.set_mode(Mode::Normal);
+        let text = self.editor.text_mut();
+        text.set_read_only(true);
+        text.set_mode(Mode::Normal);
     }
 
     fn rebuild_model_picker(&mut self, tier: ModelTier) {
         let mut styled = StyledText::new();
-        styled.push_styled("(use profile default)", Content::LineNumber);
+        styled.push_styled("(use profile default)", Tag::LineNumber);
         for group in &self.models {
             styled.newline();
-            styled.push_styled(&group.base, Content::Info);
+            styled.push_styled(&group.base, Tag::Info);
             if group.variants.len() > 1 {
-                styled.push_styled(&format_variant_levels(&group.variants), Content::LineNumber);
+                styled.push_styled(&format_variant_levels(&group.variants), Tag::LineNumber);
             }
         }
         styled.newline();
-        styled.push_styled("(type custom model id…)", Content::LineNumber);
+        styled.push_styled("(type custom model id…)", Tag::LineNumber);
         styled.apply(&mut self.list);
 
         let mut header = StyledText::new();
         header.push_styled(
             &format!("Pick {} model for {}", tier_label(tier), self.active_runner),
-            Content::Info,
+            Tag::Info,
         );
         header.apply(&mut self.tiers);
     }
@@ -227,11 +229,11 @@ impl RunnersOverlay {
             }
             let is_current = current == Some(variant.value.as_ref());
             if is_current {
-                styled.push_styled("● ", Content::DiffAdded);
-                styled.push_styled(&variant.level, Content::DiffAdded);
+                styled.push_styled("● ", Tag::DiffAdded);
+                styled.push_styled(&variant.level, Tag::DiffAdded);
             } else {
                 styled.push("  ");
-                styled.push_styled(&variant.level, Content::Info);
+                styled.push_styled(&variant.level, Tag::Info);
             }
         }
         styled.apply(&mut self.list);
@@ -239,7 +241,7 @@ impl RunnersOverlay {
         let mut header = StyledText::new();
         header.push_styled(
             &format!("{} · {} reasoning level", tier_label(tier), group.base),
-            Content::Info,
+            Tag::Info,
         );
         header.apply(&mut self.tiers);
     }
@@ -251,7 +253,7 @@ impl RunnersOverlay {
                 "Custom {} model (Enter save, empty clears):",
                 tier_label(tier)
             ),
-            Content::Info,
+            Tag::Info,
         );
         header.apply(&mut self.tiers);
     }
@@ -268,13 +270,16 @@ impl RunnersOverlay {
     fn start_custom_input(&mut self, tier: ModelTier) {
         self.view = View::CustomInput { tier };
         self.rebuild_text();
-        self.editor.set_read_only(false);
+        self.editor.text_mut().set_read_only(false);
         let existing = self.overrides.get(tier).unwrap_or("");
         drop(self.editor.open_buffer(Buffer::from(existing)));
         self.editor
-            .perform(TextBoxAction::Motion(Motion::Line(Direction::Forward)));
-        self.editor.perform(TextBoxAction::CollapseEnd);
-        self.editor.set_mode(Mode::Insert);
+            .perform(TextBoxAction::Text(TextAction::Motion(Motion::Line(
+                Direction::Forward,
+            ))));
+        self.editor
+            .perform(TextBoxAction::Text(TextAction::CollapseEnd));
+        self.editor.text_mut().set_mode(Mode::Insert);
     }
 
     fn commit_override(&mut self, tier: ModelTier, value: Option<Box<str>>) {
@@ -288,14 +293,14 @@ impl RunnersOverlay {
     }
 
     fn finish_custom_input(&mut self, tier: ModelTier) {
-        let raw = self.editor.buffer().rope().to_string();
+        let raw = self.editor.text().buffer().rope().to_string();
         let trimmed = raw.trim();
         let value = (!trimmed.is_empty()).then(|| Box::<str>::from(trimmed));
         self.commit_override(tier, value);
     }
 
     fn handle_model_pick(&mut self, tier: ModelTier) -> Handled {
-        let row = self.list.head_line();
+        let row = self.list.text().head_line();
         if row == 0 {
             self.commit_override(tier, None);
             return Handled::Close;
@@ -319,7 +324,7 @@ impl RunnersOverlay {
     }
 
     fn handle_reasoning_pick(&mut self, tier: ModelTier, group_index: usize) -> Handled {
-        let row = self.list.head_line();
+        let row = self.list.text().head_line();
         if let Some(variant) = self
             .models
             .get(group_index)
@@ -372,7 +377,7 @@ impl Overlay for RunnersOverlay {
             return Ok(handled);
         }
 
-        if key == Key::new(KeyCode::Esc) && self.list.mode() == Mode::Normal {
+        if key == Key::new(KeyCode::Esc) && self.list.text().mode() == Mode::Normal {
             match self.view {
                 View::PickReasoning { tier, .. } => {
                     self.view = View::PickModel { tier };
@@ -399,8 +404,8 @@ impl Overlay for RunnersOverlay {
         }
 
         let handled = self.list.key_press(key, requests);
-        if self.list.mode() == Mode::Insert {
-            self.list.set_mode(Mode::Normal);
+        if self.list.text().mode() == Mode::Insert {
+            self.list.text_mut().set_mode(Mode::Normal);
         }
         let action = requests.iter().find_map(|entry| {
             if let Action::Overlay(OverlayAction::Runners(action)) = entry {
@@ -417,7 +422,7 @@ impl Overlay for RunnersOverlay {
 
         let outcome = match (self.view, action) {
             (View::Overview, RunnersAction::Pick) => {
-                if let Some((name, _)) = self.runners.get(self.list.head_line()) {
+                if let Some((name, _)) = self.runners.get(self.list.text().head_line()) {
                     self.active_runner = name.clone();
                     self.answer = Some(Output::Harness(HarnessOutput::SelectRunner(name.clone())));
                 }
@@ -447,8 +452,9 @@ impl Overlay for RunnersOverlay {
 
     fn close(&mut self) -> Option<Output> {
         self.view = View::Overview;
-        self.editor.set_read_only(true);
-        self.editor.set_mode(Mode::Normal);
+        let text = self.editor.text_mut();
+        text.set_read_only(true);
+        text.set_mode(Mode::Normal);
         self.check_invariants();
         None
     }
@@ -481,14 +487,17 @@ impl Overlay for RunnersOverlay {
         self.list.check_invariants();
         self.tiers.check_invariants();
         self.editor.check_invariants();
-        assert!(self.list.is_read_only(), "runner list is read-only");
-        assert!(self.tiers.is_read_only(), "runner tiers box is read-only");
+        assert!(self.list.text().is_read_only(), "runner list is read-only");
         assert!(
-            self.list.mode() != Mode::Insert && self.tiers.mode() != Mode::Insert,
+            self.tiers.text().is_read_only(),
+            "runner tiers box is read-only"
+        );
+        assert!(
+            self.list.text().mode() != Mode::Insert && self.tiers.text().mode() != Mode::Insert,
             "runner read-only boxes never enter insert mode"
         );
         assert!(
-            self.editor.buffer().rope().line_len() <= 1,
+            self.editor.text().buffer().rope().line_len() <= 1,
             "runner model editor holds at most one line"
         );
     }
@@ -579,6 +588,7 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::probe;
 
     fn press(overlay: &mut RunnersOverlay, code: KeyCode) -> Handled {
         let mut requests = Vec::new();
@@ -592,9 +602,9 @@ mod tests {
         let config = Config::default();
         let mut overlay = RunnersOverlay::new(&config).expect("default config builds overlay");
         overlay.open("agy", ModelOverrides::default(), BTreeMap::new(), &[]);
-        overlay.list.resize(Rect::new(0, 0, Area::new(120, 10)));
+        probe::draw(&mut overlay.list, Rect::new(0, 0, Area::new(120, 10)));
 
-        let list_text = overlay.list.buffer().rope().to_string();
+        let list_text = overlay.list.text().buffer().rope().to_string();
         assert!(list_text.contains("● agy"));
 
         // Move down to the second runner (`opencode`) and press Enter.
@@ -624,7 +634,7 @@ mod tests {
             ]),
         }];
         overlay.open("agy", ModelOverrides::default(), BTreeMap::new(), &groups);
-        overlay.list.resize(Rect::new(0, 0, Area::new(120, 10)));
+        probe::draw(&mut overlay.list, Rect::new(0, 0, Area::new(120, 10)));
 
         // Press `o` to pick orchestra model -> moves to grouped model list
         assert_eq!(press(&mut overlay, KeyCode::Char('o')), Handled::Consumed);

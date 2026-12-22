@@ -18,7 +18,8 @@ use crate::{
     buffer::Buffer,
     config::Config,
     diagnostics::Severity,
-    frame::{Area, Cell, CellPosition, Content, Grapheme, Look, Rect},
+    frame::{Area, Cell, CellPosition, Grapheme, Look, Rect},
+    highlighted::Highlighted,
     input::{
         DirEntry, PreviewFile,
         action::{Action, OverlayAction, SearchKind},
@@ -28,12 +29,13 @@ use crate::{
     output::Output,
     scratch::Scratch,
     server::ServerKey,
-    syntax::LanguageTag,
-    text_box::{TextBox, hover_box::HoverBox},
+    syntax::{Highlighter, LanguageTag},
+    text::Paint,
+    theme::Tag,
 };
 
 mod actions;
-pub(crate) use actions::{ActionsOverlay, extend_diff_tints};
+pub(crate) use actions::{ActionsOverlay, extend_diff_paints};
 mod command_line;
 pub(crate) use command_line::CommandLine;
 mod diagnostics;
@@ -164,7 +166,7 @@ enum Shown {
 #[derive(Debug)]
 enum MenuState {
     Hidden(String),
-    /// The menu is drawn, with the inline suggestion text (empty when there is none).
+    /// The menu is drawn, with the ghost text of the suggestion (empty when there is none).
     Shown(String),
 }
 
@@ -396,12 +398,6 @@ impl Overlays {
         self.slides.tick(now);
     }
 
-    /// Lets the windows come in or go, for a test that reads the screen without waiting for time.
-    #[cfg(test)]
-    pub(crate) fn finish_sliding(&mut self) {
-        self.slides.finish();
-    }
-
     /// The time the overlays next have to be told of with `tick`. None while nothing on screen
     /// is waiting for time.
     pub(crate) fn next_wake(&self) -> Option<Duration> {
@@ -570,7 +566,7 @@ impl Overlays {
     /// Returns whether it opened.
     pub(crate) fn open_hover(&mut self, scratch: &mut Scratch, outputs: &mut Vec<Output>) -> bool {
         self.close_all(outputs);
-        let is_lent = scratch.lend_hover(self.windows.hover.hover_box());
+        let is_lent = self.windows.hover.lend(scratch);
         if is_lent {
             self.show(Shown::Hover);
         }
@@ -587,10 +583,9 @@ impl Overlays {
         outputs: &mut Vec<Output>,
     ) {
         self.close_all(outputs);
-        let hover = self.windows.docs.hover_box();
-        hover.set(text, &[], Content::Border);
-        hover.set_language(language);
-        hover.set_focused(false);
+        let docs = &mut self.windows.docs;
+        docs.set(text, &[], Tag::Border, language);
+        docs.set_focused(false);
         self.peeked = Some(of);
         self.is_dirty = true;
         self.check_invariants();
@@ -603,28 +598,27 @@ impl Overlays {
         if self.is_open() {
             return;
         }
-        let hover = self.windows.docs.hover_box();
-        hover.set(text, &[], Content::Border);
-        hover.set_language(None);
-        hover.set_focused(false);
+        let docs = &mut self.windows.docs;
+        docs.set(text, &[], Tag::Border, None);
+        docs.set_focused(false);
         self.peeked = Some(of);
         self.is_dirty = true;
         self.check_invariants();
     }
 
     /// Shows the menu of completions with `text`, a line to each entry, and the line `marked`
-    /// picked out, next to the cursor. Its stretches are drawn as `tints` say, and `suggestion`
+    /// picked out, next to the cursor. Its stretches are drawn as `paints` say, and `suggestion`
     /// is what the entry picked adds after the cursor.
     pub(crate) fn show_menu(
         &mut self,
         text: &str,
-        tints: &[(Range<usize>, Content)],
+        paints: &[Paint],
         marked: usize,
         suggestion: Option<&str>,
     ) {
-        let hover = self.menu.hover_box();
-        hover.set(text, tints, Content::Border);
-        hover.text_box_mut().set_marked_line(Some(marked));
+        let menu = &mut self.menu;
+        menu.set(text, paints, Tag::Border, None);
+        menu.set_marked_line(Some(marked));
         let mut suggestion_buf =
             match mem::replace(&mut self.menu_state, MenuState::Hidden(String::new())) {
                 MenuState::Hidden(buf) | MenuState::Shown(buf) => buf,
@@ -649,10 +643,13 @@ impl Overlays {
         }
     }
 
-    /// The box of docs, while it is shown or open.
-    pub(crate) fn docs_mut(&mut self) -> Option<&mut HoverBox> {
+    /// The box of docs, with its syntax, and the language its text is written in, while it is
+    /// shown or open and its text has a language.
+    pub(crate) fn docs_to_dress(&mut self) -> Option<(LanguageTag, Highlighted<'_>)> {
         let is_shown = self.peeked.is_some() || self.contains(Shown::Docs);
-        is_shown.then(|| self.windows.docs.hover_box())
+        let docs = is_shown.then_some(&mut *self.windows.docs)?;
+        let language = docs.language().cloned()?;
+        Some((language, docs.highlighted()))
     }
 
     /// What the box of docs that is shown without the keys is about, none while there is none.
@@ -670,7 +667,7 @@ impl Overlays {
         if self.peeked.take().is_none() {
             return;
         }
-        self.windows.docs.hover_box().set_focused(true);
+        self.windows.docs.set_focused(true);
         self.show(Shown::Docs);
     }
 
@@ -682,7 +679,7 @@ impl Overlays {
         if self.top() != Some(Shown::Hover) {
             scratch.end_hover();
             scratch.set_hover_off(self.is_open() || self.peeked.is_some());
-        } else if !scratch.refresh_hover(self.windows.hover.hover_box()) {
+        } else if !self.windows.hover.refresh(scratch) {
             self.close_top(outputs);
             scratch.set_hover_off(false);
         }
@@ -862,7 +859,7 @@ impl Overlays {
         &mut self,
         id: u64,
         file: PreviewFile,
-    ) -> result::Result<(&mut TextBox, PathBuf), PreviewFile> {
+    ) -> result::Result<(Highlighted<'_>, PathBuf), PreviewFile> {
         self.windows.explorer.show_preview(id, file)
     }
 
@@ -977,14 +974,21 @@ impl Overlays {
         self.windows.search.take_preview_request()
     }
 
-    /// Shows `buffer` as the answer to preview request `id`, if the search is open and still
-    /// waits for it. Returns whether it does.
-    pub(crate) fn show_preview(&mut self, id: u64, buffer: Buffer) -> bool {
-        self.top() == Some(Shown::Search) && self.windows.search.show_preview(id, buffer)
+    /// Shows `buffer`, which `highlighter` is the highlighter of, as the answer to preview request
+    /// `id`, if the search is open and still waits for it. Returns whether it does.
+    pub(crate) fn show_preview(
+        &mut self,
+        id: u64,
+        buffer: Buffer,
+        highlighter: Highlighter,
+    ) -> bool {
+        self.top() == Some(Shown::Search)
+            && self.windows.search.show_preview(id, buffer, highlighter)
     }
 
-    /// The text box of the preview and the file it is of, none while no preview is shown.
-    pub(crate) fn preview_text_mut(&mut self) -> Option<(&mut TextBox, &Path)> {
+    /// The text box of the preview, with its highlighter, and the file it is of, none while no preview
+    /// is shown.
+    pub(crate) fn preview_text_mut(&mut self) -> Option<(Highlighted<'_>, &Path)> {
         if self.top() != Some(Shown::Search) {
             return None;
         }
@@ -1183,7 +1187,7 @@ fn render_window(
         }
     };
     let mut canvas = canvas.lifted(parts.window);
-    layout::draw_outline(parts.window, Content::Border, &mut canvas);
+    layout::draw_outline(parts.window, Tag::Border, &mut canvas);
     draw_window_chrome(
         parts.window,
         overlay.title(),
@@ -1200,7 +1204,7 @@ pub(super) fn draw_window_chrome(
     footer_hint: Option<&str>,
     canvas: &mut Canvas<'_>,
 ) {
-    draw_window_chrome_colored(window, title, Content::Info, footer_hint, canvas);
+    draw_window_chrome_colored(window, title, Tag::Info, footer_hint, canvas);
 }
 
 /// Draws the top-border title pill in `title_color` and optional bottom-border footer hint onto
@@ -1208,7 +1212,7 @@ pub(super) fn draw_window_chrome(
 pub(super) fn draw_window_chrome_colored(
     window: Rect,
     title: &str,
-    title_color: Content,
+    title_color: Tag,
     footer_hint: Option<&str>,
     canvas: &mut Canvas<'_>,
 ) {
@@ -1237,7 +1241,7 @@ pub(super) fn draw_window_chrome_colored(
             bottom_row,
             Area::new(span_cols, 1),
         );
-        let look = Look::from(Content::LineNumber);
+        let look = Look::from(Tag::LineNumber);
         let next = layout::text::write(canvas, hint_rect, 0, 0, " ", look);
         let next = layout::text::write(canvas, hint_rect, 0, next, hint, look);
         let _ = layout::text::write(canvas, hint_rect, 0, next, " ", look);
@@ -1267,8 +1271,8 @@ fn draw_suggestion(text: &str, at: CellPosition, rect: Rect, canvas: &mut Canvas
     let end = rect.col.saturating_add(rect.area.cols);
     // A hint, drawn as the language servers' are: dim, and underlined
     let look = Look {
-        content: Content::InlineHint,
-        diagnostic: Some(Severity::Hint),
+        content: Tag::Suggestion,
+        diagnostic: Some(Severity::Hint.tag()),
         ..Look::default()
     };
     let glyphs = text.chars().take_while(|&glyph| glyph != '\n');

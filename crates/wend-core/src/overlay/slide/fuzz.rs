@@ -9,7 +9,7 @@ use crate::{
     config::{Animation, Config, Millis},
     frame::{Area, Cell, CellPosition, Frame, Grapheme, Rect},
     layout::{Canvas, Element},
-    text_box::fuzz as text_box_fuzz,
+    text::fuzz as text_fuzz,
     theme::Theme,
 };
 
@@ -52,7 +52,7 @@ fn shown() -> impl Strategy<Value = Shown> {
 
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
-        4 => (shown(), text_box_fuzz::area()).prop_map(|(shown, area)| Call::Draw(shown, area)),
+        4 => (shown(), text_fuzz::area()).prop_map(|(shown, area)| Call::Draw(shown, area)),
         3 => (shown(), 0..4usize).prop_map(|(shown, depth)| Call::Close(shown, depth)),
         3 => prop_oneof![0..200u64, 0..5_000u64].prop_map(Call::Tick),
         1 => (prop_oneof![Just(0u64), 1..300u64], prop_oneof![Just(0u64), 1..300u64])

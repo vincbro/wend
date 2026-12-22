@@ -1,7 +1,8 @@
 use crate::{
     config::Border,
-    frame::{Area, Cell, CellPosition, Content, Grapheme, Look, Rect},
+    frame::{Area, Cell, CellPosition, Grapheme, Look, Rect},
     layout::Canvas,
+    theme::Tag,
 };
 
 /// The characters a border is drawn with.
@@ -42,7 +43,7 @@ impl Lines {
 
 /// Blanks `rect` and draws a border around the edge of it as `content`, in the style of
 /// `canvas`.
-pub(crate) fn draw_outline(rect: Rect, content: Content, canvas: &mut Canvas<'_>) {
+pub(crate) fn draw_outline(rect: Rect, content: Tag, canvas: &mut Canvas<'_>) {
     let lines = Lines::of(canvas.border());
     for row in 0..rect.area.rows {
         let Some(cell_row) = rect.row.checked_add(row) else {
@@ -76,7 +77,7 @@ fn border_glyph(lines: &Lines, col: u16, row: u16, area: Area) -> Option<char> {
     }
 }
 
-fn cell(glyph: Option<char>, content: Content) -> Cell {
+fn cell(glyph: Option<char>, content: Tag) -> Cell {
     let Some(glyph) = glyph else {
         return Cell {
             grapheme: Grapheme::blank(),
@@ -116,11 +117,7 @@ mod tests {
         };
         canvas.write(CellPosition::new(2, 1), letter);
 
-        draw_outline(
-            Rect::new(1, 0, Area::new(4, 3)),
-            Content::Border,
-            &mut canvas,
-        );
+        draw_outline(Rect::new(1, 0, Area::new(4, 3)), Tag::Border, &mut canvas);
 
         assert_eq!(
             [text(&frame, 0), text(&frame, 1), text(&frame, 2)],
@@ -138,7 +135,7 @@ mod tests {
 
         draw_outline(
             Rect::new(1, 0, Area::new(4, 3)),
-            Content::Border,
+            Tag::Border,
             &mut canvas.lifted(Rect::new(0, 0, Area::new(6, 4))),
         );
 
@@ -150,11 +147,7 @@ mod tests {
         let mut frame = Frame::new(Area::new(3, 3), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
 
-        draw_outline(
-            Rect::new(0, 0, Area::new(0, 2)),
-            Content::Border,
-            &mut canvas,
-        );
+        draw_outline(Rect::new(0, 0, Area::new(0, 2)), Tag::Border, &mut canvas);
 
         assert!((0..3).all(|row| text(&frame, row) == "   "));
     }

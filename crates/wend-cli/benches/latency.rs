@@ -269,6 +269,9 @@ struct Session {
     /// The name and the text of the file that was opened, which `reload` sends again.
     file: &'static str,
     source: String,
+    /// Whether the file `reload` sent last ended with a line break more than `source` does, so
+    /// the next one is a text the buffer doesn't have, since text it has is not taken in again.
+    is_reloaded_with_break: bool,
 }
 
 impl Session {
@@ -291,6 +294,7 @@ impl Session {
             outputs: Vec::new(),
             file: kind.file(),
             source: text.to_owned(),
+            is_reloaded_with_break: false,
         };
         // Built once, so a frame doesn't time reading a theme file
         session.deliver(Input::Theme(Box::new(
@@ -369,13 +373,19 @@ impl Session {
         self.press('s');
     }
 
-    /// The file arrives again with the same text, as when it changes on the disk, which gives
-    /// the buffer a new text with no edit for the trees to follow.
+    /// The file arrives again with a line break more or less than it had the time before, as when
+    /// it changes on the disk, which gives the buffer a new text with no edit for the trees to
+    /// follow. The same text would change nothing.
     fn reload(&mut self) {
+        self.is_reloaded_with_break = !self.is_reloaded_with_break;
+        let mut bytes = self.source.clone().into_bytes();
+        if self.is_reloaded_with_break {
+            bytes.push(b'\n');
+        }
         self.deliver(Input::File {
             path: file_path(self.file),
             name: Path::new("/").join(self.file).into(),
-            bytes: self.source.as_bytes().into(),
+            bytes: bytes.into(),
             line: None,
         });
     }

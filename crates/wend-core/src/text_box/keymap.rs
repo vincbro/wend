@@ -37,19 +37,17 @@ impl Keymap {
         })
     }
 
-    /// Follows `keys` from now on and drops the combo being typed. Keys that fail leave the
-    /// keymap as it was.
-    pub(super) fn set_keys(&mut self, keys: &Keys) -> config::Result<()> {
-        let result = match keys.trees(self.target) {
-            Ok(trees) => {
-                self.trees = trees;
-                self.pending.clear();
-                Ok(())
-            }
-            Err(error) => Err(error),
-        };
+    /// Who the keys are for.
+    pub(super) fn target(&self) -> Target {
+        self.target
+    }
+
+    /// Follows `trees`, built for the target of the keymap, from now on and drops the combo being
+    /// typed.
+    pub(super) fn set_trees(&mut self, trees: KeyTrees) {
+        self.trees = trees;
+        self.pending.clear();
         self.check_invariants();
-        result
     }
 
     /// Like `press`, but the actions come out in a vector the keymap lends, so they can be
@@ -162,10 +160,10 @@ mod tests {
     use crate::{
         config::{Config, Target},
         input::{
-            action::TextBoxAction,
+            action::{TextAction, TextBoxAction},
             key::{KeyCode, Modifiers},
         },
-        text_box::{Direction, Motion},
+        text::{Direction, Motion},
     };
 
     fn key(character: char) -> Key {
@@ -188,11 +186,15 @@ mod tests {
         let keymap = default_keymap();
         assert!(matches!(
             actions(&keymap, Mode::Normal, &[key('v')]),
-            [Action::TextBox(TextBoxAction::Mode(Mode::Select))]
+            [Action::TextBox(TextBoxAction::Text(TextAction::Mode(
+                Mode::Select
+            )))]
         ));
         assert!(matches!(
             actions(&keymap, Mode::Select, &[key('v')]),
-            [Action::TextBox(TextBoxAction::Mode(Mode::Normal))]
+            [Action::TextBox(TextBoxAction::Text(TextAction::Mode(
+                Mode::Normal
+            )))]
         ));
     }
 
@@ -205,8 +207,8 @@ mod tests {
         ));
         assert!(matches!(
             actions(&keymap, Mode::Normal, &[key('g'), key('e')]),
-            [Action::TextBox(TextBoxAction::Motion(Motion::File(
-                Direction::Forward
+            [Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                Motion::File(Direction::Forward)
             )))]
         ));
     }
@@ -217,8 +219,8 @@ mod tests {
         assert!(matches!(
             actions(&keymap, Mode::Normal, &[key('o')]),
             [
-                Action::TextBox(TextBoxAction::OpenLine),
-                Action::TextBox(TextBoxAction::Mode(Mode::Insert))
+                Action::TextBox(TextBoxAction::Text(TextAction::OpenLine)),
+                Action::TextBox(TextBoxAction::Text(TextAction::Mode(Mode::Insert)))
             ]
         ));
     }
@@ -229,15 +231,15 @@ mod tests {
         assert!(keymap.press(Mode::Normal, key('g')).is_empty(), "g waits");
         assert!(matches!(
             keymap.press(Mode::Normal, key('s'))[..],
-            [Action::TextBox(TextBoxAction::Motion(Motion::File(
-                Direction::Backward
+            [Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                Motion::File(Direction::Backward)
             )))]
         ));
         assert!(
             matches!(
                 keymap.press(Mode::Normal, key('h'))[..],
-                [Action::TextBox(TextBoxAction::Motion(Motion::Horizontal(
-                    Direction::Backward
+                [Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                    Motion::Horizontal(Direction::Backward)
                 )))]
             ),
             "the finished combo is gone, h starts fresh"
@@ -255,8 +257,8 @@ mod tests {
         assert!(
             matches!(
                 keymap.press(Mode::Normal, key('h'))[..],
-                [Action::TextBox(TextBoxAction::Motion(Motion::Horizontal(
-                    Direction::Backward
+                [Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                    Motion::Horizontal(Direction::Backward)
                 )))]
             ),
             "h isn't read as g h"
@@ -270,7 +272,9 @@ mod tests {
         assert!(
             matches!(
                 keymap.press(Mode::Insert, key('s'))[..],
-                [Action::TextBox(TextBoxAction::InsertTyped)]
+                [Action::TextBox(TextBoxAction::Text(
+                    TextAction::InsertTyped
+                ))]
             ),
             "s types instead of finishing g s"
         );
@@ -281,7 +285,9 @@ mod tests {
         let mut keymap = default_keymap();
         assert!(matches!(
             keymap.press(Mode::Insert, key('h'))[..],
-            [Action::TextBox(TextBoxAction::InsertTyped)]
+            [Action::TextBox(TextBoxAction::Text(
+                TextAction::InsertTyped
+            ))]
         ));
         let control_h = Key {
             code: KeyCode::Char('h'),
@@ -311,7 +317,7 @@ mod tests {
         assert!(
             matches!(
                 keymap.trees.get(Mode::Insert).get(&[key('h')]),
-                Some(KeyTree::Leaf(actions)) if matches!(actions[..], [Action::TextBox(TextBoxAction::InsertTyped)])
+                Some(KeyTree::Leaf(actions)) if matches!(actions[..], [Action::TextBox(TextBoxAction::Text(TextAction::InsertTyped))])
             ),
             "the config types it"
         );

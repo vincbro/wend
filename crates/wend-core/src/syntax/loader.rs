@@ -6,7 +6,9 @@ use tree_sitter::{
     wasmtime::{self, Engine},
 };
 
-use super::{Error, Grammar, Highlight, Injections, LanguageTag, Overlay, Result, Syntax, exports};
+use super::{
+    Error, Grammar, Injections, LanguageTag, Overlay, Result, Syntax, exports, tag_of_capture,
+};
 
 /// The grammar of an overlay as `Loader::load` takes it: its compiled wasm, the source of its
 /// highlights, and the kinds of the nodes of the grammar it overlays that it parses.
@@ -118,7 +120,7 @@ impl Loader {
         let captures = query
             .capture_names()
             .iter()
-            .map(|name| Highlight::from_capture(name))
+            .map(|name| tag_of_capture(name))
             .collect();
 
         let injections = Self::injections(&language, injections)?;
@@ -175,7 +177,7 @@ impl fmt::Debug for Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{buffer::Buffer, syntax::tests, test_grammar};
+    use crate::{syntax::tests, test_grammar};
 
     #[test]
     fn a_language_can_have_another_name_than_its_grammar() {
@@ -220,8 +222,7 @@ mod tests {
         let grammar = loader
             .load(tag.clone(), wasm, highlights, b"", &[])
             .unwrap();
-        let mut buffer = Buffer::from("fn a() {}");
-        buffer.set_language(Some(tag));
+        let mut buffer = tests::Pair::new("fn a() {}", Some("rust"));
         buffer.attach(&grammar);
         buffer
             .reparse(&mut loader)
@@ -295,7 +296,7 @@ mod tests {
     #[test]
     fn plain_text_parses_to_nothing() {
         let (mut loader, _) = tests::rust();
-        let mut buffer = Buffer::from("fn a() {}");
+        let mut buffer = tests::Pair::new("fn a() {}", None);
         buffer.reparse(&mut loader).unwrap();
         assert_eq!(buffer.highlights(0..9).count(), 0, "no syntax, no colors");
     }

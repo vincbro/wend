@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
     input::{
         Mode,
         action::{Action, OverlayAction, OverlayKind, TasksAction},
@@ -22,6 +22,7 @@ use crate::{
     markdown,
     output::{HarnessOutput, Output},
     text_box::{StyledText, TextBox},
+    theme::Tag,
 };
 
 /// Live counts shown in the Progress overview header.
@@ -56,14 +57,14 @@ impl TasksOverlay {
     pub(crate) fn new(config: &Config) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut summary = TextBox::new(empty, config, Target::TextBox)?;
-        summary.set_read_only(true);
+        summary.text_mut().set_read_only(true);
         summary.set_frozen(true);
-        summary.set_growable();
+        summary.text_mut().set_growable();
 
         let mut list = TextBox::new(empty, config, Target::Overlay(OverlayKind::Tasks))?;
-        list.set_read_only(true);
+        list.text_mut().set_read_only(true);
         list.set_searchable(true);
-        list.set_growable();
+        list.text_mut().set_growable();
 
         let preview = PreviewPane::new(config, "Select a task to preview its spec and result.")?;
 
@@ -106,7 +107,8 @@ impl TasksOverlay {
         }
         let mut styled = StyledText::new();
         markdown::render(markdown, &mut styled);
-        self.preview.set_styled(&format!("task:{task_id}"), &styled);
+        self.preview
+            .set_styled(&format!("task:{task_id}"), &mut styled);
         self.check_invariants();
         true
     }
@@ -126,7 +128,7 @@ impl TasksOverlay {
         if self.tasks.is_empty() {
             styled.push_styled(
                 "(no tasks yet — use Ideas flow or `wend mcp` to propose tasks)",
-                Content::LineNumber,
+                Tag::LineNumber,
             );
         } else {
             self.build_dependency_tree(&mut styled);
@@ -139,7 +141,7 @@ impl TasksOverlay {
                 .iter()
                 .position(|&task_index| self.tasks[task_index].id == prev_id)
         {
-            self.list.go_to_line(line + 1);
+            self.list.text_mut().go_to_line(line + 1);
         }
         self.request_preview_if_changed();
     }
@@ -165,31 +167,31 @@ impl TasksOverlay {
         if self.stats.active_runs > 0 {
             styled.push_styled(
                 &format!("● {} active run(s)", self.stats.active_runs),
-                Content::Info,
+                Tag::Info,
             );
         } else {
-            styled.push_styled("○ idle", Content::LineNumber);
+            styled.push_styled("○ idle", Tag::LineNumber);
         }
         if self.stats.active_subagents > 0 {
             styled.push_styled(
                 &format!(" · {} subagent(s)", self.stats.active_subagents),
-                Content::Info,
+                Tag::Info,
             );
         }
         if let Some(percent) = self.stats.context_percent {
-            styled.push_styled(&format!(" · ctx:{percent}%"), Content::Info);
+            styled.push_styled(&format!(" · ctx:{percent}%"), Tag::Info);
         }
         styled.push_styled(
             &format!(" · wt:{}", self.stats.worktrees_in_use),
-            Content::LineNumber,
+            Tag::LineNumber,
         );
-        styled.push_styled("  |  ", Content::Border);
-        styled.push_styled(&format!("running:{running}"), Content::Info);
-        styled.push_styled(" · ", Content::Border);
-        styled.push_styled(&format!("ready:{ready}"), Content::Warning);
-        styled.push_styled(" · ", Content::Border);
-        styled.push_styled(&format!("done:{done}"), Content::DiffAdded);
-        styled.push_styled(&format!(" / {}", self.tasks.len()), Content::LineNumber);
+        styled.push_styled("  |  ", Tag::Border);
+        styled.push_styled(&format!("running:{running}"), Tag::Info);
+        styled.push_styled(" · ", Tag::Border);
+        styled.push_styled(&format!("ready:{ready}"), Tag::Warning);
+        styled.push_styled(" · ", Tag::Border);
+        styled.push_styled(&format!("done:{done}"), Tag::DiffAdded);
+        styled.push_styled(&format!(" / {}", self.tasks.len()), Tag::LineNumber);
         styled.apply(&mut self.summary);
     }
 
@@ -247,9 +249,9 @@ impl TasksOverlay {
         let task = &self.tasks[index];
         let (badge, color) = task_badge(task, &self.tasks);
         styled.push_styled(&format!("[{badge}] "), color);
-        styled.push_styled(&task.id, Content::Info);
+        styled.push_styled(&task.id, Tag::Info);
         if let Some(slot) = task.bound_worktree {
-            styled.push_styled(&format!(" (pool-{slot})"), Content::LineNumber);
+            styled.push_styled(&format!(" (pool-{slot})"), Tag::LineNumber);
         }
         self.row_to_task.push(index);
 
@@ -268,7 +270,7 @@ impl TasksOverlay {
     }
 
     fn selected_task(&self) -> Option<&TaskRecord> {
-        let &task_index = self.row_to_task.get(self.list.head_line())?;
+        let &task_index = self.row_to_task.get(self.list.text().head_line())?;
         self.tasks.get(task_index)
     }
 
@@ -314,8 +316,8 @@ impl Overlay for TasksOverlay {
         }
 
         let handled = self.list.key_press(key, requests);
-        if self.list.mode() == Mode::Insert {
-            self.list.set_mode(Mode::Normal);
+        if self.list.text().mode() == Mode::Insert {
+            self.list.text_mut().set_mode(Mode::Normal);
         }
         let picked = requests.iter().any(|action| {
             matches!(
@@ -394,10 +396,16 @@ impl Overlay for TasksOverlay {
         self.summary.check_invariants();
         self.list.check_invariants();
         self.preview.check_invariants();
-        assert!(self.summary.is_read_only(), "progress summary is read-only");
-        assert!(self.list.is_read_only(), "progress list is read-only");
         assert!(
-            self.summary.mode() != Mode::Insert && self.list.mode() != Mode::Insert,
+            self.summary.text().is_read_only(),
+            "progress summary is read-only"
+        );
+        assert!(
+            self.list.text().is_read_only(),
+            "progress list is read-only"
+        );
+        assert!(
+            self.summary.text().mode() != Mode::Insert && self.list.text().mode() != Mode::Insert,
             "progress boxes never enter insert mode"
         );
         assert!(
@@ -451,6 +459,8 @@ impl Element for ProgressLeft<'_> {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         if rect.area.rows <= 2 {
             canvas.child(self.list, rect);
+            // Drawn in no room, so its dirty flag is cleared and the editor doesn't redraw forever
+            canvas.child(self.summary, Rect::new(0, 0, Area::new(0, 0)));
             return;
         }
         let (top, below) = rect.split_top(1);
@@ -467,6 +477,7 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{frame::Frame, theme::Theme};
 
     #[test]
     fn dependency_cycle_still_renders_every_task() {
@@ -519,11 +530,28 @@ mod tests {
             bound_worktree: None,
         }];
         overlay.open(&tasks, ProgressStats::default());
-        let text = overlay.list.text().to_string();
+        let text = overlay.list.text().buffer().rope().to_string();
         assert!(text.contains("task-1"), "tree shows task id");
         assert!(
             !text.contains("Short task description"),
             "tree leaves short description to the preview pane"
+        );
+    }
+
+    #[test]
+    fn drawing_in_no_room_leaves_nothing_dirty() {
+        let config = Config::default();
+        let mut overlay = TasksOverlay::new(&config).unwrap();
+        overlay.open(&[], ProgressStats::default());
+        assert!(overlay.is_dirty(), "opening changes what is shown");
+
+        let mut frame = Frame::new(Area::new(0, 0), None);
+        let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
+        overlay.render(Rect::new(0, 0, Area::new(0, 0)), &mut canvas);
+
+        assert!(
+            !overlay.is_dirty(),
+            "a drawn overlay is not dirty, or the editor redraws forever"
         );
     }
 }

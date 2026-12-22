@@ -3,7 +3,7 @@ use std::{mem, path::Path};
 use super::{Editor, Error, Result, Surface};
 use crate::{
     input::{
-        action::{Action, EditorAction, ScratchAction, TextBoxAction},
+        action::{Action, EditorAction, ScratchAction, TextAction, TextBoxAction},
         key::Key,
     },
     output::{HarnessOutput, Output, SaveTarget},
@@ -199,7 +199,7 @@ impl Editor {
             }
             Surface::Harness => {
                 let (snippet, start_line, end_line) =
-                    self.harness.active_text_box().context_snippet();
+                    self.harness.active_text_box().text().context_snippet();
                 PreviewContext {
                     source: "[harness]".into(),
                     snippet: snippet.into(),
@@ -278,14 +278,16 @@ impl Editor {
                 if self.has_menu() {
                     self.move_in_menu(1);
                 } else {
-                    self.scratch.perform(TextBoxAction::Insert('\t'));
+                    self.scratch
+                        .perform(TextBoxAction::Text(TextAction::Insert('\t')));
                 }
             }
             EditorAction::CompleteAcceptOrNewline => {
                 if self.has_menu() {
                     self.accept_completion();
                 } else {
-                    self.scratch.perform(TextBoxAction::Insert('\n'));
+                    self.scratch
+                        .perform(TextBoxAction::Text(TextAction::Insert('\n')));
                 }
             }
             EditorAction::CompletePrevious => self.move_in_menu(-1),
@@ -334,7 +336,7 @@ mod tests {
 
     use toml_edit::de;
 
-    use super::*;
+    use super::{super::workspace::testing::hidden_paths, *};
     use crate::{
         FilePath,
         config::Config,
@@ -359,7 +361,9 @@ mod tests {
         let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
         editor.perform(&Action::Editor(EditorAction::OpenTestOverlay));
 
-        editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
+        editor.perform(&Action::TextBox(TextBoxAction::Text(TextAction::Mode(
+            Mode::Insert,
+        ))));
 
         assert_eq!(
             editor.mode(),
@@ -821,7 +825,7 @@ mod tests {
 
         assert!(editor.scratch.buffer().is_dirty());
         assert_eq!(kind(&editor), Some(MessageKind::Error));
-        editor.perform(&Action::TextBox(TextBoxAction::Revert));
+        editor.perform(&Action::TextBox(TextBoxAction::Text(TextAction::Revert)));
         assert_eq!(
             editor.scratch.buffer().rope().to_string(),
             "abc",
@@ -896,8 +900,12 @@ mod tests {
     }
 
     fn type_x(editor: &mut Editor) {
-        editor.perform(&Action::TextBox(TextBoxAction::Mode(Mode::Insert)));
-        editor.perform(&Action::TextBox(TextBoxAction::Insert('x')));
+        editor.perform(&Action::TextBox(TextBoxAction::Text(TextAction::Mode(
+            Mode::Insert,
+        ))));
+        editor.perform(&Action::TextBox(TextBoxAction::Text(TextAction::Insert(
+            'x',
+        ))));
     }
 
     #[test]
@@ -1167,7 +1175,7 @@ mod tests {
 
         assert!(editor.message().is_some(), "the user is told");
         assert_eq!(
-            editor.workspace.hidden_paths(),
+            hidden_paths(&editor.workspace),
             [None, Some(Path::new("/a.txt"))],
             "the unnamed document and the one that was hidden are still there"
         );

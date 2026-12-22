@@ -7,10 +7,11 @@ use wend_ui::Handled;
 use super::{Overlay, Result};
 use crate::{
     config::{Animation, Config, Messages},
-    frame::{Area, Content, Look, Rect},
+    frame::{Area, Look, Rect},
     input::{action::Action, key::Key},
     layout::{self, Canvas, Element, text},
     output::Output,
+    theme::Tag,
 };
 
 #[cfg(test)]
@@ -283,9 +284,9 @@ fn draw(placed: &Placed<'_>, rect: Rect, canvas: &mut Canvas<'_>) {
     }
     let notice = placed.notice;
     let content = match notice.kind {
-        MessageKind::Error => Content::Error,
-        MessageKind::Info => Content::Info,
-        MessageKind::Warning => Content::Warning,
+        MessageKind::Error => Tag::Error,
+        MessageKind::Info => Tag::Info,
+        MessageKind::Warning => Tag::Warning,
     };
     let Size { cols, rows } = size(&notice.text, rect.area.cols);
     let rows = rows.min(below);

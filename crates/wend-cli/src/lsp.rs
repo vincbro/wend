@@ -175,12 +175,6 @@ impl Lsp {
         drop(self.messages.send(Message::Close { path }));
     }
 
-    /// Ends the servers like a drop does, but gives them `wait` to end by themselves.
-    #[cfg(test)]
-    fn stop_within(self, wait: Duration) {
-        drop(self.messages.send(Message::Stop { wait }));
-    }
-
     /// Trusts `folder` or stops trusting it. The servers that may now run are started, and the
     /// ones that may no longer are killed.
     pub(crate) fn trust(&self, folder: Box<Path>, trusted: bool) {

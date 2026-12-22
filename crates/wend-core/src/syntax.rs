@@ -2,9 +2,11 @@ use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crop::Rope;
 use tree_sitter::{
-    Language, Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
+    InputEdit, Language, Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
 };
 use wend_term::number;
+
+use crate::theme::Tag;
 
 mod error;
 pub use error::{Error, Result};
@@ -12,7 +14,9 @@ mod exports;
 #[cfg(test)]
 mod fuzz;
 mod highlight;
-pub use highlight::Highlight;
+use highlight::tag_of_capture;
+pub(crate) mod highlighter;
+pub(crate) use highlighter::Highlighter;
 mod injection;
 use injection::InjectedLayers;
 mod layer;
@@ -47,7 +51,7 @@ pub struct Grammar {
     language: Language,
     query: Query,
     /// What each of the query's captures highlights as, by capture index.
-    captures: Box<[Option<Highlight>]>,
+    captures: Box<[Option<Tag>]>,
     /// What its injections query asks for, none for a grammar with no injections.
     injections: Option<Injections>,
     /// The grammars that parse parts of the text of this one, in the order their highlights go
@@ -99,7 +103,7 @@ struct Overlay {
 }
 
 /// A stretch of text and what it is.
-type Span = (Range<usize>, Highlight);
+type Span = (Range<usize>, Tag);
 
 /// What a buffer knows about its text as code: the grammar it's written in, and the trees of
 /// its last parse.
@@ -148,28 +152,6 @@ impl Syntax {
         }
     }
 
-    #[cfg(test)]
-    fn root(&self) -> &Layer {
-        &self.root
-    }
-
-    /// The bytes every tree of the overlays and of the injected layers was parsed over.
-    #[cfg(test)]
-    fn ranges_of_trees(&self) -> Vec<Vec<Vec<(usize, usize)>>> {
-        let mut injected: Vec<_> = self
-            .injected
-            .ready()
-            .map(|(_, trees)| trees.ranges())
-            .collect();
-        // The layers come in the order the names were found, which depends on the edits before
-        injected.sort();
-        self.overlays
-            .iter()
-            .map(|overlay| overlay.trees().ranges())
-            .chain(injected)
-            .collect()
-    }
-
     /// Returns the language of the grammar this syntax parses with.
     #[must_use]
     pub(crate) fn tag(&self) -> &LanguageTag {
@@ -183,15 +165,27 @@ impl Syntax {
         Arc::ptr_eq(self.root.grammar(), grammar)
     }
 
-    /// Moves the trees along with replacing `range` of `rope` with `text`. Takes the rope
-    /// from before the replace, where the old end of the range still exists.
-    pub(crate) fn edit(&mut self, rope: &Rope, range: &Range<usize>, text: &str) {
-        let edit = rope::input_edit(rope, range, text);
-        self.root.edit(&edit);
+    /// Whether a parse has anything to do: the text changed since the trees were made, or a
+    /// language the text names was resolved.
+    #[must_use]
+    pub(crate) fn is_stale(&self) -> bool {
+        self.root.is_stale()
+            || self
+                .overlays
+                .iter()
+                .any(|overlay| overlay.trees().is_stale())
+            // A grammar with no injections never scans, so what it leaves to scan is nothing
+            || (self.root.grammar().injections.is_some() && self.injected.needs_scan())
+    }
+
+    /// Moves the trees along with `edit`, which says where it was in rows and columns as well as
+    /// in bytes, so one that follows a buffer can do it with the edits the buffer listed.
+    pub(crate) fn apply(&mut self, edit: &InputEdit) {
+        self.root.edit(edit);
         for overlay in &mut self.overlays {
-            overlay.trees_mut().edit(&edit);
+            overlay.trees_mut().edit(edit);
         }
-        self.injected.edit(&edit);
+        self.injected.edit(edit);
         self.check_invariants();
     }
 
@@ -403,8 +397,8 @@ fn capture_highlight(
     index: usize,
 ) -> Option<Span> {
     let capture = query_match.captures()[index];
-    let highlight = grammar.captures[number::exact::<u32, usize>(capture.index)]?;
-    Some((capture.node.byte_range(), highlight))
+    let tag = grammar.captures[number::exact::<u32, usize>(capture.index)]?;
+    Some((capture.node.byte_range(), tag))
 }
 
 #[cfg(test)]
@@ -412,7 +406,57 @@ pub(crate) mod tests {
     use std::{cell::RefCell, sync::Arc};
 
     use super::*;
-    use crate::{buffer::Buffer, test_grammar};
+    use crate::{
+        buffer::{self, Buffer, Located},
+        test_grammar,
+    };
+
+    /// A buffer and the highlighter of it, as a document holds them, with the calls of both that
+    /// the tests make by the names they have in the code.
+    #[derive(Debug, Clone)]
+    pub(crate) struct Pair {
+        pub(crate) buffer: Buffer,
+        pub(crate) highlighter: Highlighter,
+    }
+
+    impl Pair {
+        /// A buffer of `text` and the highlighter of the language `tag`, with no grammar yet.
+        pub(crate) fn new(text: &str, language: Option<&str>) -> Self {
+            let mut highlighter = Highlighter::new();
+            highlighter.set_language(language.map(LanguageTag::new));
+            Self {
+                buffer: Buffer::from(text),
+                highlighter,
+            }
+        }
+
+        pub(crate) fn attach(&mut self, grammar: &Arc<Grammar>) {
+            self.highlighter.attach(grammar);
+        }
+
+        pub(crate) fn reparse(&mut self, loader: &mut Loader) -> Result<()> {
+            self.highlighter.reparse(&self.buffer, loader).map(|_| ())
+        }
+
+        pub(crate) fn highlights(
+            &mut self,
+            bytes: Range<usize>,
+        ) -> impl Iterator<Item = Span> + '_ {
+            highlighter::tests::highlights(&mut self.highlighter, &self.buffer, bytes)
+        }
+
+        pub(crate) fn edit(&mut self, range: Range<usize>, text: &str) {
+            self.buffer.edit(range, text);
+        }
+
+        pub(crate) fn rope(&self) -> &Rope {
+            self.buffer.rope()
+        }
+
+        pub(crate) fn update(&mut self, bytes: &[u8]) -> buffer::Result<()> {
+            self.buffer.update(bytes)
+        }
+    }
 
     /// A loader that has the Rust grammar, and that grammar.
     pub(crate) fn rust() -> (Loader, Arc<Grammar>) {
@@ -425,14 +469,48 @@ pub(crate) mod tests {
         (loader, grammar)
     }
 
+    /// Moves the trees of `syntax` along with replacing `range` of `rope` with `text`, which is
+    /// the rope from before the replace, where the old end of the range still exists.
+    pub(crate) fn edit(syntax: &mut Syntax, rope: &Rope, range: &Range<usize>, text: &str) {
+        syntax.apply(&rope::input_edit_of(&Located::new(rope, range, text)));
+    }
+
+    /// The bytes every tree of the overlays and of the injected layers of `syntax` was parsed
+    /// over.
+    pub(crate) fn ranges_of_trees(syntax: &Syntax) -> Vec<Vec<Vec<(usize, usize)>>> {
+        let ranges = |trees: &overlay::Trees| -> Vec<Vec<(usize, usize)>> {
+            trees
+                .trees_touching(&(0..usize::MAX))
+                .map(|tree| {
+                    tree.included_ranges()
+                        .iter()
+                        .map(|range| (range.start_byte, range.end_byte))
+                        .collect()
+                })
+                .collect()
+        };
+        let mut injected: Vec<_> = syntax
+            .injected
+            .ready()
+            .map(|(_, trees)| ranges(trees))
+            .collect();
+        // The layers come in the order the names were found, which depends on the edits before
+        injected.sort();
+        syntax
+            .overlays
+            .iter()
+            .map(|overlay| ranges(overlay.trees()))
+            .chain(injected)
+            .collect()
+    }
+
     /// A buffer of Rust code, parsed.
-    pub(crate) fn rust_buffer(text: &str) -> (Loader, Buffer) {
+    pub(crate) fn rust_buffer(text: &str) -> (Loader, Pair) {
         let (mut loader, grammar) = rust();
-        let mut buffer = Buffer::from(text);
-        buffer.set_language(Some(LanguageTag::new("rust")));
-        buffer.attach(&grammar);
-        buffer.reparse(&mut loader).unwrap();
-        (loader, buffer)
+        let mut pair = Pair::new(text, Some("rust"));
+        pair.attach(&grammar);
+        pair.reparse(&mut loader).unwrap();
+        (loader, pair)
     }
 
     #[test]
@@ -442,12 +520,12 @@ pub(crate) mod tests {
 
         let found: Vec<_> = buffer
             .highlights(0..text.len())
-            .map(|(bytes, highlight)| (&text[bytes], highlight))
+            .map(|(bytes, tag)| (&text[bytes], tag))
             .collect();
 
-        assert!(found.contains(&("fn", Highlight::Keyword)), "{found:?}");
-        assert!(found.contains(&("main", Highlight::Function)), "{found:?}");
-        assert!(found.contains(&("\"hi\"", Highlight::String)), "{found:?}");
+        assert!(found.contains(&("fn", Tag::Keyword)), "{found:?}");
+        assert!(found.contains(&("main", Tag::Function)), "{found:?}");
+        assert!(found.contains(&("\"hi\"", Tag::String)), "{found:?}");
     }
 
     #[test]
@@ -474,10 +552,10 @@ pub(crate) mod tests {
         let text = buffer.rope().to_string();
         let names: Vec<_> = buffer
             .highlights(0..text.len())
-            .map(|(bytes, highlight)| (&text[bytes], highlight))
+            .map(|(bytes, tag)| (&text[bytes], tag))
             .collect();
         assert!(
-            names.contains(&("bb", Highlight::Function)),
+            names.contains(&("bb", Tag::Function)),
             "the renamed function is highlighted whole, got {names:?}"
         );
     }
@@ -485,8 +563,7 @@ pub(crate) mod tests {
     #[test]
     fn a_buffer_with_no_parse_has_no_highlights() {
         let (_, grammar) = rust();
-        let mut buffer = Buffer::from("fn a() {}");
-        buffer.set_language(Some(LanguageTag::new("rust")));
+        let mut buffer = Pair::new("fn a() {}", Some("rust"));
         buffer.attach(&grammar);
 
         assert_eq!(
@@ -538,29 +615,28 @@ pub(crate) mod tests {
     }
 
     /// A buffer of Rust code with the overlay of `rust_in_strings`, parsed.
-    fn overlaid_buffer(loader: &mut Loader, grammar: &Arc<Grammar>, text: &str) -> Buffer {
-        let mut buffer = Buffer::from(text);
-        buffer.set_language(Some(LanguageTag::new("rust")));
+    fn overlaid_buffer(loader: &mut Loader, grammar: &Arc<Grammar>, text: &str) -> Pair {
+        let mut buffer = Pair::new(text, Some("rust"));
         buffer.attach(grammar);
         buffer.reparse(loader).unwrap();
         buffer
     }
 
     /// The highlights of the whole text, with the text each one covers.
-    fn highlighted(buffer: &mut Buffer, text: &str) -> Vec<(Range<usize>, Highlight)> {
+    fn highlighted(buffer: &mut Pair, text: &str) -> Vec<(Range<usize>, Tag)> {
         buffer.highlights(0..text.len()).collect()
     }
 
-    /// Where the last highlight of `highlight` over the text `wanted` is among `found`.
+    /// Where the last highlight of `tag` over the text `wanted` is among `found`.
     fn last_position(
-        found: &[(Range<usize>, Highlight)],
+        found: &[(Range<usize>, Tag)],
         text: &str,
         wanted: &str,
-        highlight: Highlight,
+        tag: Tag,
     ) -> Option<usize> {
         found
             .iter()
-            .rposition(|(bytes, kind)| &text[bytes.clone()] == wanted && *kind == highlight)
+            .rposition(|(bytes, kind)| &text[bytes.clone()] == wanted && *kind == tag)
     }
 
     #[test]
@@ -573,9 +649,7 @@ pub(crate) mod tests {
 
             let keywords = found
                 .iter()
-                .filter(|(bytes, highlight)| {
-                    &text[bytes.clone()] == "fn" && *highlight == Highlight::Keyword
-                })
+                .filter(|(bytes, tag)| &text[bytes.clone()] == "fn" && *tag == Tag::Keyword)
                 .count();
             assert_eq!(
                 keywords, 2,
@@ -598,10 +672,9 @@ pub(crate) mod tests {
                     .all(|pair| pair[0].0.start <= pair[1].0.start),
                 "the highlights are in the order they start, whatever layer they are from"
             );
-            let position =
-                |wanted: &str, highlight: Highlight| last_position(&found, text, wanted, highlight);
+            let position = |wanted: &str, tag: Tag| last_position(&found, text, wanted, tag);
             assert!(
-                position("\"fn b() {}\"", Highlight::String) < position("fn", Highlight::Keyword),
+                position("\"fn b() {}\"", Tag::String) < position("fn", Tag::Keyword),
                 "the string is first and the keyword in it is later, so it wins"
             );
         });
@@ -676,19 +749,19 @@ pub(crate) mod tests {
 
     #[test]
     fn merging_keeps_both_in_the_order_they_start_and_the_later_layer_after() {
-        let base = [(0..9, Highlight::String), (12..14, Highlight::Keyword)];
-        let over = [(0..2, Highlight::Escape), (5..6, Highlight::Comment)];
-        let mut merged = vec![(0..0, Highlight::Label)];
+        let base = [(0..9, Tag::String), (12..14, Tag::Keyword)];
+        let over = [(0..2, Tag::Escape), (5..6, Tag::Comment)];
+        let mut merged = vec![(0..0, Tag::Label)];
 
         merge(&base, &over, &mut merged);
 
         assert_eq!(
             merged,
             [
-                (0..9, Highlight::String),
-                (0..2, Highlight::Escape),
-                (5..6, Highlight::Comment),
-                (12..14, Highlight::Keyword),
+                (0..9, Tag::String),
+                (0..2, Tag::Escape),
+                (5..6, Tag::Comment),
+                (12..14, Tag::Keyword),
             ],
             "what was in the buffer is gone, and at byte 0 the overlay is after the base"
         );
@@ -696,7 +769,7 @@ pub(crate) mod tests {
 
     #[test]
     fn merging_with_nothing_gives_the_other_side() {
-        let some = [(1..2, Highlight::String)];
+        let some = [(1..2, Tag::String)];
         let mut merged = vec![];
 
         merge(&some, &[], &mut merged);
@@ -753,9 +826,7 @@ pub(crate) mod tests {
     fn keywords(syntax: &mut Syntax, rope: &Rope, text: &str) -> usize {
         syntax
             .highlights(rope, 0..text.len())
-            .filter(|(bytes, highlight)| {
-                &text[bytes.clone()] == "fn" && *highlight == Highlight::Keyword
-            })
+            .filter(|(bytes, tag)| &text[bytes.clone()] == "fn" && *tag == Tag::Keyword)
             .count()
     }
 
@@ -829,7 +900,7 @@ pub(crate) mod tests {
         for (find, replacement) in steps {
             let start = text.find(find).expect("every step finds its text");
             let range = start..start + find.len();
-            syntax.edit(&rope, &range, replacement);
+            edit(&mut syntax, &rope, &range, replacement);
             rope.replace(range.clone(), replacement);
             text.replace_range(range, replacement);
             settle(&mut loader, &grammar, &rope, &mut syntax);
@@ -900,16 +971,16 @@ pub(crate) mod tests {
         let mut text = String::from("fn a() { let s = \"x\"; }");
         let mut rope = Rope::from(text.as_str());
         let mut syntax = injected_syntax(&mut loader, &grammar, &rope);
-        assert_eq!(syntax.ranges_of_trees().len(), 1, "a layer for inner");
+        assert_eq!(ranges_of_trees(&syntax).len(), 1, "a layer for inner");
 
         let start = text.find("\"x\"").unwrap();
-        syntax.edit(&rope, &(start..start + 3), "1");
+        edit(&mut syntax, &rope, &(start..start + 3), "1");
         rope.replace(start..start + 3, "1");
         text.replace_range(start..start + 3, "1");
         settle(&mut loader, &grammar, &rope, &mut syntax);
 
         assert_eq!(
-            syntax.ranges_of_trees().len(),
+            ranges_of_trees(&syntax).len(),
             0,
             "there is no string to name it"
         );
@@ -921,7 +992,7 @@ pub(crate) mod tests {
         let rope = Rope::from("fn a() { let s = \"fn b() {}\"; }");
         let mut syntax = injected_syntax(&mut loader, &grammar, &rope);
         assert_eq!(
-            syntax.ranges_of_trees().len(),
+            ranges_of_trees(&syntax).len(),
             1,
             "the inner layer has a tree"
         );

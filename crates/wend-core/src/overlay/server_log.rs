@@ -49,7 +49,7 @@ impl ServerLogOverlay {
             config,
             Target::Overlay(OverlayKind::Servers),
         )?;
-        log.set_read_only(true);
+        log.text_mut().set_read_only(true);
         log.set_searchable(true);
         Ok(Self {
             log,
@@ -65,8 +65,9 @@ impl ServerLogOverlay {
         self.appended = 0;
         self.is_filled = true;
         drop(self.log.open_buffer(Buffer::from(text)));
-        self.log.set_mode(Mode::Normal);
-        self.log.go_to_line(usize::MAX);
+        let shown = self.log.text_mut();
+        shown.set_mode(Mode::Normal);
+        shown.go_to_line(usize::MAX);
         self.check_invariants();
     }
 
@@ -82,7 +83,7 @@ impl ServerLogOverlay {
             return false;
         }
         // Once for the whole of it, since each append lays the box out again
-        self.log.append(text);
+        self.log.text_mut().append(text);
         self.appended += lines;
         self.check_invariants();
         self.appended > SPARE_LINES
@@ -98,8 +99,8 @@ impl Overlay for ServerLogOverlay {
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         let handled = self.log.key_press(key, requests);
         // The text is the editor's, so there is nothing to type
-        if self.log.mode() == Mode::Insert {
-            self.log.set_mode(Mode::Normal);
+        if self.log.text().mode() == Mode::Insert {
+            self.log.text_mut().set_mode(Mode::Normal);
         }
         // The keys are the list's too, and there is no log to open from a log
         requests.retain(|action| {
@@ -130,9 +131,9 @@ impl Overlay for ServerLogOverlay {
             return;
         }
         self.log.check_invariants();
-        assert!(self.log.is_read_only(), "the text is the editor's");
+        assert!(self.log.text().is_read_only(), "the text is the editor's");
         assert!(
-            self.log.mode() != Mode::Insert,
+            self.log.text().mode() != Mode::Insert,
             "key_press takes the log out of insert mode"
         );
     }
@@ -163,11 +164,11 @@ mod tests {
             root: Path::new("/p").into(),
         };
         overlay.fill(key.clone(), "start\n");
-        let before = overlay.log.buffer().rope().to_string();
+        let before = overlay.log.text().buffer().rope().to_string();
 
         assert!(!overlay.append(&key, "", 0));
         assert_eq!(
-            overlay.log.buffer().rope().to_string(),
+            overlay.log.text().buffer().rope().to_string(),
             before,
             "an empty chunk must not append a blank line"
         );

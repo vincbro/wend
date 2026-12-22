@@ -32,10 +32,9 @@ pub(crate) fn built_in(name: &str) -> Option<Theme> {
 mod tests {
     use wend_core::{
         diagnostics::Severity,
-        frame::{Content, Look},
+        frame::Look,
         input::Mode,
-        syntax::Highlight,
-        theme::CursorDrawnBy,
+        theme::{CursorDrawnBy, Tag},
     };
     use wend_term::style::Modifiers;
 
@@ -49,9 +48,9 @@ mod tests {
                 cursor_drawn_by: CursorDrawnBy::Wend,
                 ..built_in(name).unwrap()
             };
-            let cursor = |mode| {
+            let cursor = |mode: Mode| {
                 theme.resolve(Look {
-                    cursor: Some(mode),
+                    cursor: Some(mode.cursor_tag()),
                     ..Look::default()
                 })
             };
@@ -77,12 +76,12 @@ mod tests {
                 })
             };
             let block = |content| drawn(content).background;
-            let row = drawn(Content::Status).background;
+            let row = drawn(Tag::Status).background;
 
-            assert_ne!(row, drawn(Content::Plain).background, "{name}: the text");
-            let normal = block(Content::StatusNormal);
-            let select = block(Content::StatusSelect);
-            let insert = block(Content::StatusInsert);
+            assert_ne!(row, drawn(Tag::Plain).background, "{name}: the text");
+            let normal = block(Tag::StatusNormal);
+            let select = block(Tag::StatusSelect);
+            let insert = block(Tag::StatusInsert);
             assert_ne!(normal, row, "{name}: normal");
             assert_ne!(normal, insert, "{name}: insert");
             assert_ne!(normal, select, "{name}: select");
@@ -101,8 +100,8 @@ mod tests {
                 })
             };
 
-            assert_ne!(drawn(Content::Info), drawn(Content::Plain), "{name}: plain");
-            assert_ne!(drawn(Content::Info), drawn(Content::Error), "{name}: error");
+            assert_ne!(drawn(Tag::Info), drawn(Tag::Plain), "{name}: plain");
+            assert_ne!(drawn(Tag::Info), drawn(Tag::Error), "{name}: error");
         }
     }
 
@@ -117,21 +116,9 @@ mod tests {
                 })
             };
 
-            assert_ne!(
-                drawn(Content::Warning),
-                drawn(Content::Plain),
-                "{name}: plain"
-            );
-            assert_ne!(
-                drawn(Content::Warning),
-                drawn(Content::Error),
-                "{name}: error"
-            );
-            assert_ne!(
-                drawn(Content::Warning),
-                drawn(Content::Info),
-                "{name}: info"
-            );
+            assert_ne!(drawn(Tag::Warning), drawn(Tag::Plain), "{name}: plain");
+            assert_ne!(drawn(Tag::Warning), drawn(Tag::Error), "{name}: error");
+            assert_ne!(drawn(Tag::Warning), drawn(Tag::Info), "{name}: info");
         }
     }
 
@@ -147,7 +134,7 @@ mod tests {
             let theme = built_in(name).unwrap();
             let drawn = severities.map(|severity| {
                 theme.resolve(Look {
-                    diagnostic: Some(severity),
+                    diagnostic: Some(severity.tag()),
                     ..Look::default()
                 })
             });
@@ -165,11 +152,11 @@ mod tests {
     #[test]
     fn every_built_in_theme_draws_the_markup_kinds_apart_from_plain_text() {
         let kinds = [
-            Highlight::Emphasis,
-            Highlight::Heading,
-            Highlight::Link,
-            Highlight::Raw,
-            Highlight::Strong,
+            Tag::Emphasis,
+            Tag::Heading,
+            Tag::Link,
+            Tag::Raw,
+            Tag::Strong,
         ];
         for name in built_in_names() {
             let theme = built_in(name).unwrap();
@@ -182,14 +169,14 @@ mod tests {
 
             for kind in kinds {
                 assert_ne!(
-                    drawn(Content::Text(kind)),
-                    drawn(Content::Plain),
+                    drawn(kind),
+                    drawn(Tag::Plain),
                     "{name}: {kind:?} looks like plain text"
                 );
             }
             assert_ne!(
-                drawn(Content::Text(Highlight::Emphasis)),
-                drawn(Content::Text(Highlight::Strong)),
+                drawn(Tag::Emphasis),
+                drawn(Tag::Strong),
                 "{name}: emphasis and strong look the same"
             );
         }
@@ -230,7 +217,7 @@ mod tests {
             let rules: Vec<_> = (0..lines.len())
                 .filter(|&row| lines[row].starts_with('['))
                 .collect();
-            assert_eq!(rules.len(), 54, "{name} has a section for every rule");
+            assert_eq!(rules.len(), 51, "{name} has a section for every rule");
             for row in rules {
                 assert!(
                     lines[row - 1].starts_with("# "),
@@ -261,6 +248,26 @@ mod tests {
                 .is_err(),
             "the other rules are missing"
         );
+    }
+
+    #[test]
+    fn the_rules_for_the_text_after_a_line_are_gone() {
+        for rule in [
+            "inline_error",
+            "inline_warning",
+            "inline_information",
+            "inline_hint",
+        ] {
+            let text = format!(
+                "{}\n[{rule}]\nforeground = \"#ff0000\"\n",
+                built_in_text("default").unwrap()
+            );
+            let error = text.parse::<Theme>().unwrap_err().to_string();
+            assert!(
+                error.contains(rule),
+                "a theme of the old kind says what is unknown: {error}"
+            );
+        }
     }
 
     /// The first built-in theme with its keyword section swapped for `rule`.

@@ -1,6 +1,6 @@
 use std::num::NonZeroUsize;
 
-use crate::{buffer::Buffer, frame::Area, text_box::Direction};
+use crate::{buffer::Buffer, frame::Area, text::Direction};
 
 mod build;
 mod slot;
@@ -336,10 +336,10 @@ mod fuzz;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
+    use crate::text::TextSettings;
 
     fn tab_width() -> NonZeroUsize {
-        Config::default().text.tab_width
+        TextSettings::default().tab_width
     }
 
     fn wrap(text: &str, cols: u16, rows: u16) -> Wrap {

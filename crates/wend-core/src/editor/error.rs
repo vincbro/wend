@@ -6,7 +6,7 @@ use crate::{
     input::{self, Failure},
     overlay,
     places::Places,
-    scratch, syntax, text_box,
+    scratch, syntax, text, text_box,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +17,8 @@ pub enum Error {
     Scratch(#[from] scratch::Error),
     #[error("text box operation failed")]
     TextBox(#[from] text_box::Error),
+    #[error("text operation failed")]
+    Text(#[from] text::Error),
     #[error("config is invalid")]
     Config(#[from] config::Error),
     /// What a command typed in the command line got wrong, which is all there is to say.
@@ -48,6 +50,7 @@ impl Error {
             Self::Buffer(_)
             | Self::Scratch(_)
             | Self::TextBox(_)
+            | Self::Text(_)
             | Self::Config(_)
             | Self::Command(_)
             | Self::NoPath
@@ -112,5 +115,33 @@ impl From<overlay::Error> for Error {
             overlay::Error::Config(error) => Self::Config(error),
             overlay::Error::Input(error) => Self::Command(error),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use toml_edit::de;
+
+    use super::*;
+    use crate::{
+        config::{Config, Target},
+        frame::{Area, Rect},
+        text_box::TextBox,
+    };
+
+    #[test]
+    fn a_message_for_a_config_the_text_box_refused_says_why() {
+        let rect = Rect::new(0, 0, Area::new(20, 5));
+        let mut config = Config::default();
+        // A key that is a combo of its own and the start of a longer one
+        config.keys.normal = de::from_str("g = \"quit\"\n\"g a\" = \"quit\"\n").unwrap();
+
+        let error = TextBox::new(rect, &config, Target::TextBox).unwrap_err();
+        let message = Error::from(error).describe(&Places::default());
+
+        let reason = message
+            .strip_prefix("text box operation failed: config is invalid: ")
+            .unwrap_or_else(|| panic!("the chain of causes is told, got {message:?}"));
+        assert!(!reason.is_empty(), "down to the reason, got {message:?}");
     }
 }

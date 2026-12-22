@@ -18,7 +18,7 @@ impl Wrap {
 
     /// Lays `buffer` out from `scroll_offset`. The row is clamped to the rows the first line
     /// has, `scroll_offset()` returns where the wrap really starts.
-    pub(in crate::text_box) fn rebuild(
+    pub(in crate::text) fn rebuild(
         &mut self,
         buffer: &Buffer,
         area: Area,

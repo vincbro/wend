@@ -15,7 +15,8 @@ use wend_ui::Handled;
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Content, Rect},
+    frame::{Area, Rect},
+    highlighted::Highlighted,
     input::{
         Mode,
         action::Action,
@@ -23,7 +24,9 @@ use crate::{
     },
     layout::{self, Canvas, Element, divider},
     overlay::{self, Result},
+    syntax::Highlighter,
     text_box::{StyledText, TextBox},
+    theme::Tag,
 };
 
 /// Minimum spare margin columns required to dock a [`SidePanel`].
@@ -43,7 +46,7 @@ pub(crate) enum Side {
 pub(crate) struct SidePanel<'a> {
     side: Side,
     title: &'a str,
-    title_color: Content,
+    title_color: Tag,
     footer_hint: Option<&'a str>,
 }
 
@@ -52,7 +55,7 @@ impl<'a> SidePanel<'a> {
     pub(crate) const fn new(
         side: Side,
         title: &'a str,
-        title_color: Content,
+        title_color: Tag,
         footer_hint: Option<&'a str>,
     ) -> Self {
         Self {
@@ -79,7 +82,7 @@ impl<'a> SidePanel<'a> {
                 .saturating_add(1),
         };
         let rect = Rect::new(col, area.row, Area::new(width, area.area.rows));
-        layout::draw_outline(rect, Content::Border, canvas);
+        layout::draw_outline(rect, Tag::Border, canvas);
         overlay::draw_window_chrome_colored(
             rect,
             self.title,
@@ -105,48 +108,43 @@ impl ListPicker {
     pub(crate) fn new(config: &Config, target: Target, searchable: bool) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut text_box = TextBox::new(empty, config, target)?;
-        text_box.set_read_only(true);
+        text_box.text_mut().set_read_only(true);
         text_box.set_searchable(searchable);
-        text_box.set_growable();
+        text_box.text_mut().set_growable();
         let picker = Self { text_box };
         picker.check_invariants();
         Ok(picker)
     }
 
-    pub(crate) fn set_styled(&mut self, styled: &StyledText) {
+    pub(crate) fn set_styled(&mut self, styled: &mut StyledText) {
         styled.apply(&mut self.text_box);
-        self.text_box.set_mode(Mode::Normal);
+        self.text_box.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
     pub(crate) fn set_text(&mut self, text: &str) {
         drop(self.text_box.open_buffer(Buffer::from(text)));
-        self.text_box.set_mode(Mode::Normal);
+        self.text_box.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
     #[must_use]
     pub(crate) fn head_line(&self) -> usize {
-        self.text_box.head_line()
+        self.text_box.text().head_line()
     }
 
     #[must_use]
     pub(crate) fn mode(&self) -> Mode {
-        self.text_box.mode()
+        self.text_box.text().mode()
     }
 
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
         let handled = self.text_box.key_press(key, requests);
-        if self.text_box.mode() == Mode::Insert {
-            self.text_box.set_mode(Mode::Normal);
+        if self.text_box.text().mode() == Mode::Insert {
+            self.text_box.text_mut().set_mode(Mode::Normal);
         }
         self.check_invariants();
         handled
-    }
-
-    #[cfg(test)]
-    pub(crate) fn resize(&mut self, rect: Rect) {
-        self.text_box.resize(rect);
     }
 
     pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
@@ -160,9 +158,12 @@ impl ListPicker {
             return;
         }
         self.text_box.check_invariants();
-        assert!(self.text_box.is_read_only(), "list picker is read-only");
         assert!(
-            self.text_box.mode() != Mode::Insert,
+            self.text_box.text().is_read_only(),
+            "list picker is read-only"
+        );
+        assert!(
+            self.text_box.text().mode() != Mode::Insert,
             "list picker never enters insert mode"
         );
     }
@@ -198,9 +199,9 @@ impl PromptChoices {
     pub(crate) fn new(config: &Config, target: Target, max_header_rows: u16) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut header = TextBox::new(empty, config, Target::TextBox)?;
-        header.set_read_only(true);
+        header.text_mut().set_read_only(true);
         header.set_frozen(true);
-        header.set_growable();
+        header.text_mut().set_growable();
         let choices = ListPicker::new(config, target, false)?;
         let widget = Self {
             header,
@@ -211,19 +212,19 @@ impl PromptChoices {
         Ok(widget)
     }
 
-    pub(crate) fn set_header_styled(&mut self, styled: &StyledText) {
+    pub(crate) fn set_header_styled(&mut self, styled: &mut StyledText) {
         styled.apply(&mut self.header);
-        self.header.set_mode(Mode::Normal);
+        self.header.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
     pub(crate) fn set_header_text(&mut self, text: &str) {
         drop(self.header.open_buffer(Buffer::from(text)));
-        self.header.set_mode(Mode::Normal);
+        self.header.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
-    pub(crate) fn set_choices_styled(&mut self, styled: &StyledText) {
+    pub(crate) fn set_choices_styled(&mut self, styled: &mut StyledText) {
         self.choices.set_styled(styled);
         self.check_invariants();
     }
@@ -249,11 +250,6 @@ impl PromptChoices {
         handled
     }
 
-    #[cfg(test)]
-    pub(crate) fn resize_choices(&mut self, rect: Rect) {
-        self.choices.resize(rect);
-    }
-
     pub(crate) fn set_config(&mut self, config: &Config) -> Result<()> {
         self.header.set_config(config)?;
         self.choices.set_config(config)?;
@@ -267,9 +263,12 @@ impl PromptChoices {
         }
         self.header.check_invariants();
         self.choices.check_invariants();
-        assert!(self.header.is_read_only(), "prompt header is read-only");
         assert!(
-            self.header.mode() != Mode::Insert,
+            self.header.text().is_read_only(),
+            "prompt header is read-only"
+        );
+        assert!(
+            self.header.text().mode() != Mode::Insert,
             "prompt header never enters insert mode"
         );
     }
@@ -329,11 +328,13 @@ pub(crate) enum SplitFocus {
 /// Reusable right-hand read-only preview pane (`TextBox`) paired with a left-hand browser.
 ///
 /// After every public call `text_box` is read-only and never in insert mode.
-/// Known hole: [`text_box_mut`](Self::text_box_mut) exposes `&mut TextBox` so callers can dress
-/// syntax highlighting after loading a preview.
+/// The box is private and the text is swapped only with its highlighter beside it (`set_text`,
+/// `set_styled` and what [`highlighted`](Self::highlighted) gives), so the two stay a pair.
 #[derive(Debug)]
 pub(crate) struct PreviewPane {
     text_box: TextBox,
+    /// The highlighter of the text shown, which a file shown with `set_text` is dressed with.
+    highlighter: Highlighter,
     focus: SplitFocus,
     source_label: Option<Box<str>>,
 }
@@ -342,13 +343,14 @@ impl PreviewPane {
     pub(crate) fn new(config: &Config, placeholder: &str) -> Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut text_box = TextBox::new(empty, config, Target::TextBox)?;
-        text_box.set_read_only(true);
+        text_box.text_mut().set_read_only(true);
         text_box.set_searchable(true);
         text_box.set_frozen(true);
         drop(text_box.open_buffer(Buffer::from(placeholder)));
 
         let pane = Self {
             text_box,
+            highlighter: Highlighter::new(),
             focus: SplitFocus::Left,
             source_label: None,
         };
@@ -364,7 +366,7 @@ impl PreviewPane {
     pub(crate) fn set_focus(&mut self, focus: SplitFocus) {
         self.focus = focus;
         self.text_box.set_frozen(focus != SplitFocus::Preview);
-        self.text_box.set_mode(Mode::Normal);
+        self.text_box.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
@@ -378,19 +380,26 @@ impl PreviewPane {
 
     pub(crate) fn set_text(&mut self, source_label: &str, text: &str) {
         self.source_label = (!source_label.is_empty()).then(|| Box::from(source_label));
-        drop(self.text_box.open_buffer(Buffer::from(text)));
-        self.text_box.set_mode(Mode::Normal);
+        drop(
+            self.highlighted()
+                .open(Buffer::from(text), Highlighter::new()),
+        );
+        self.text_box.text_mut().set_mode(Mode::Normal);
         self.check_invariants();
     }
 
-    pub(crate) fn set_styled(&mut self, source_label: &str, styled: &StyledText) {
+    pub(crate) fn set_styled(&mut self, source_label: &str, styled: &mut StyledText) {
         self.source_label = (!source_label.is_empty()).then(|| Box::from(source_label));
         styled.apply(&mut self.text_box);
+        // The text is another, which the highlighter of the one before is of no use for
+        self.highlighter = Highlighter::new();
         self.check_invariants();
     }
 
-    pub(crate) fn text_box_mut(&mut self) -> &mut TextBox {
-        &mut self.text_box
+    /// The box and the highlighter next to it, for the editor to dress with the language of the
+    /// text.
+    pub(crate) fn highlighted(&mut self) -> Highlighted<'_> {
+        Highlighted::new(&mut self.text_box, &mut self.highlighter)
     }
 
     /// Returns the selected context when the preview pane is focused, enabling `<leader>q` quick
@@ -400,7 +409,7 @@ impl PreviewPane {
         if self.focus != SplitFocus::Preview {
             return None;
         }
-        let (snippet, start_line, end_line) = self.text_box.context_snippet();
+        let (snippet, start_line, end_line) = self.text_box.text().context_snippet();
         let source = self
             .source_label
             .clone()
@@ -419,8 +428,8 @@ impl PreviewPane {
             return Handled::Consumed;
         }
         let handled = self.text_box.key_press(key, requests);
-        if self.text_box.mode() == Mode::Insert {
-            self.text_box.set_mode(Mode::Normal);
+        if self.text_box.text().mode() == Mode::Insert {
+            self.text_box.text_mut().set_mode(Mode::Normal);
         }
         self.check_invariants();
         handled
@@ -453,6 +462,7 @@ impl PreviewPane {
         left: &mut impl Element,
         canvas: &mut Canvas<'_>,
     ) {
+        let highlighter = &mut self.highlighter;
         let rows = (u32::from(bounds.area.rows) * HEIGHT_PERCENT / 100)
             .saturating_as::<u16>()
             .max(SHORTEST_ROWS)
@@ -470,11 +480,14 @@ impl PreviewPane {
                 .col
                 .saturating_add(bounds.area.cols.saturating_sub(width) / 2);
             let win = Rect::new(col, top, Area::new(width, rows));
-            layout::draw_outline(win, Content::Info, canvas);
+            layout::draw_outline(win, Tag::Info, canvas);
             overlay::draw_window_chrome(win, left_title, footer_hint, canvas);
             canvas.child(left, win.inset(1));
             // Clear the hidden preview's dirty flag so narrow terminals don't redraw-loop.
-            canvas.child(&mut self.text_box, Rect::new(0, 0, Area::new(0, 0)));
+            canvas.child(
+                &mut self.text_box.painted(|text| highlighter.push(text)),
+                Rect::new(0, 0, Area::new(0, 0)),
+            );
             return;
         }
 
@@ -492,14 +505,14 @@ impl PreviewPane {
         let right_win = Rect::new(right_col, top, Area::new(right_width, rows));
 
         let left_border = if self.focus == SplitFocus::Left {
-            Content::Info
+            Tag::Info
         } else {
-            Content::Border
+            Tag::Border
         };
         let right_border = if self.focus == SplitFocus::Preview {
-            Content::Info
+            Tag::Info
         } else {
-            Content::Border
+            Tag::Border
         };
 
         layout::draw_outline(left_win, left_border, canvas);
@@ -509,7 +522,10 @@ impl PreviewPane {
         layout::draw_outline(right_win, right_border, canvas);
         let preview_title = self.source_label.as_deref().unwrap_or("Preview");
         overlay::draw_window_chrome(right_win, preview_title, None, canvas);
-        canvas.child(&mut self.text_box, right_win.inset(1));
+        canvas.child(
+            &mut self.text_box.painted(|text| highlighter.push(text)),
+            right_win.inset(1),
+        );
     }
 
     pub(crate) fn check_invariants(&self) {
@@ -517,9 +533,14 @@ impl PreviewPane {
             return;
         }
         self.text_box.check_invariants();
-        assert!(self.text_box.is_read_only(), "preview pane is read-only");
+        self.highlighter
+            .check_follows(self.text_box.text().buffer());
         assert!(
-            self.text_box.mode() != Mode::Insert,
+            self.text_box.text().is_read_only(),
+            "preview pane is read-only"
+        );
+        assert!(
+            self.text_box.text().mode() != Mode::Insert,
             "preview pane never enters insert mode"
         );
     }
@@ -529,11 +550,11 @@ impl PreviewPane {
 pub(super) fn write_tree_guides(guides: &[bool], is_last: bool, styled: &mut StyledText) {
     for &has_more in guides {
         let bar = if has_more { "│  " } else { "   " };
-        styled.push_styled(bar, Content::Border);
+        styled.push_styled(bar, Tag::Border);
     }
     if !guides.is_empty() {
         let branch = if is_last { "└─ " } else { "├─ " };
-        styled.push_styled(branch, Content::Border);
+        styled.push_styled(branch, Tag::Border);
     }
 }
 
@@ -546,18 +567,18 @@ pub(super) fn next_guide_stack(guides: &[bool], is_last: bool) -> Vec<bool> {
 }
 
 /// Status badge text and semantic color shared by the Task Explorer and Progress Overview.
-pub(super) fn task_badge(task: &TaskRecord, all: &[TaskRecord]) -> (&'static str, Content) {
+pub(super) fn task_badge(task: &TaskRecord, all: &[TaskRecord]) -> (&'static str, Tag) {
     match task.status {
-        TaskStatus::Draft => ("Draft", Content::LineNumber),
-        TaskStatus::Ready => ("Ready", Content::Info),
+        TaskStatus::Draft => ("Draft", Tag::LineNumber),
+        TaskStatus::Ready => ("Ready", Tag::Info),
         TaskStatus::Approved if wend_harness::can_dispatch(task, all) => {
-            ("Approved", Content::DiffAdded)
+            ("Approved", Tag::DiffAdded)
         }
-        TaskStatus::Approved => ("Blocked", Content::Warning),
-        TaskStatus::Running => ("Running", Content::Info),
-        TaskStatus::InReview => ("Review", Content::Warning),
-        TaskStatus::NeedsSplit => ("Split", Content::Error),
-        TaskStatus::Done => ("Done", Content::DiffAdded),
+        TaskStatus::Approved => ("Blocked", Tag::Warning),
+        TaskStatus::Running => ("Running", Tag::Info),
+        TaskStatus::InReview => ("Review", Tag::Warning),
+        TaskStatus::NeedsSplit => ("Split", Tag::Error),
+        TaskStatus::Done => ("Done", Tag::DiffAdded),
     }
 }
 

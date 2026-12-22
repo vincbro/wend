@@ -2,7 +2,7 @@
 //! canvas turns into one of the frame with the theme.
 
 mod look;
-pub use look::{Content, Look, Selected};
+pub use look::Look;
 pub use wend_term::frame::{Area, CellPosition, Frame, Grapheme, Layer, Rect};
 
 /// What an element writes into a cell of the frame. It says what the cell is, with a `Look`,

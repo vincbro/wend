@@ -24,10 +24,10 @@ use wend_ui::{Align, Animator, Fixed, Id, Layout, Size, Spec};
 use crate::{
     buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Content, Look, Rect},
+    frame::{Area, Look, Rect},
     input::{
         HarnessInput, Mode,
-        action::{Action, EditorAction, TextBoxAction},
+        action::{Action, EditorAction, TextAction, TextBoxAction},
         key::{Key, KeyCode},
     },
     layout::{self, Canvas, Element, text},
@@ -38,6 +38,7 @@ use crate::{
         widgets::{Side, SidePanel},
     },
     text_box::{self, StyledText, TextBox},
+    theme::Tag,
 };
 
 const ROOT: Id = Id::new(100);
@@ -142,11 +143,11 @@ impl HarnessSurface {
     pub(crate) fn new(area: Rect, config: &Config) -> text_box::Result<Self> {
         let empty = Rect::new(0, 0, Area::new(0, 0));
         let mut output = TextBox::new(empty, config, Target::Scratch)?;
-        output.set_read_only(true);
+        output.text_mut().set_read_only(true);
         output.set_searchable(true);
 
         let mut prompt = TextBox::new(empty, config, Target::Scratch)?;
-        prompt.set_growable();
+        prompt.text_mut().set_growable();
         let mut animator = Animator::new();
         animator.own(SPINNER, OWNER);
         let mut surface = Self {
@@ -301,7 +302,7 @@ impl HarnessSurface {
         if !always_show && !self.is_working() && self.tasks.is_empty() {
             return;
         }
-        let panel = SidePanel::new(Side::Left, "Progress", Content::Info, Some("<leader>p"));
+        let panel = SidePanel::new(Side::Left, "Progress", Tag::Info, Some("<leader>p"));
         let Some(content) = panel.draw(area, left_margin, canvas) else {
             return;
         };
@@ -321,9 +322,9 @@ impl HarnessSurface {
             let _ = write!(self.text_scratch, " · {percent}%");
         }
         let status_color = if self.is_working() {
-            Content::Info
+            Tag::Info
         } else {
-            Content::DiffAdded
+            Tag::DiffAdded
         };
         let _ = text::write(
             canvas,
@@ -358,7 +359,7 @@ impl HarnessSurface {
                 line,
                 0,
                 &self.text_scratch,
-                Look::from(Content::LineNumber),
+                Look::from(Tag::LineNumber),
             );
             line += 1;
         }
@@ -372,7 +373,7 @@ impl HarnessSurface {
                 line,
                 0,
                 &self.text_scratch,
-                Look::from(Content::Border),
+                Look::from(Tag::Border),
             );
             line += 1;
         }
@@ -393,9 +394,9 @@ impl HarnessSurface {
             return;
         }
         let header_color = if open_count > 0 {
-            Content::Warning
+            Tag::Warning
         } else {
-            Content::Info
+            Tag::Info
         };
         let title = if open_count > 0 {
             format!("Inbox ({open_count})")
@@ -421,7 +422,7 @@ impl HarnessSurface {
             0,
             0,
             "No open questions",
-            Look::from(Content::LineNumber),
+            Look::from(Tag::LineNumber),
         );
         let mut line = 1u16;
         let has_answered = self
@@ -440,7 +441,7 @@ impl HarnessSurface {
             line,
             0,
             &self.text_scratch,
-            Look::from(Content::Border),
+            Look::from(Tag::Border),
         );
         line += 1;
         for item in self
@@ -449,21 +450,14 @@ impl HarnessSurface {
             .filter(|item| item.status == InboxStatus::Answered)
             .take(usize::from(body_rows.saturating_sub(line)))
         {
-            let _ = text::write(
-                canvas,
-                content,
-                line,
-                0,
-                "✓",
-                Look::from(Content::DiffAdded),
-            );
+            let _ = text::write(canvas, content, line, 0, "✓", Look::from(Tag::DiffAdded));
             let _ = text::write(
                 canvas,
                 content,
                 line,
                 2,
                 item.summary(),
-                Look::from(Content::LineNumber),
+                Look::from(Tag::LineNumber),
             );
             line += 1;
         }
@@ -478,7 +472,7 @@ impl HarnessSurface {
             if self.inbox[index].status != InboxStatus::Open {
                 continue;
             }
-            let _ = text::write(canvas, content, line, 0, "●", Look::from(Content::Warning));
+            let _ = text::write(canvas, content, line, 0, "●", Look::from(Tag::Warning));
             self.text_scratch.clear();
             let option_count = self.inbox[index].options.len();
             if option_count == 0 {
@@ -496,7 +490,7 @@ impl HarnessSurface {
                 line,
                 2,
                 &self.text_scratch,
-                Look::from(Content::Info),
+                Look::from(Tag::Info),
             );
             line += 1;
             if line < body_rows {
@@ -506,7 +500,7 @@ impl HarnessSurface {
                     line,
                     2,
                     self.inbox[index].summary(),
-                    Look::from(Content::Plain),
+                    Look::from(Tag::Plain),
                 );
                 line += 1;
             }
@@ -522,7 +516,7 @@ impl HarnessSurface {
                 line,
                 0,
                 "No tasks",
-                Look::from(Content::LineNumber),
+                Look::from(Tag::LineNumber),
             );
             return;
         }
@@ -532,21 +526,14 @@ impl HarnessSurface {
             .take(usize::from(content.area.rows.saturating_sub(line)))
         {
             let (dot, color) = match task.status {
-                TaskStatus::Running => ("●", Content::Info),
-                TaskStatus::Done | TaskStatus::Approved => ("✓", Content::DiffAdded),
-                TaskStatus::NeedsSplit => ("!", Content::Error),
-                TaskStatus::InReview => ("◐", Content::Warning),
-                TaskStatus::Ready | TaskStatus::Draft => ("○", Content::LineNumber),
+                TaskStatus::Running => ("●", Tag::Info),
+                TaskStatus::Done | TaskStatus::Approved => ("✓", Tag::DiffAdded),
+                TaskStatus::NeedsSplit => ("!", Tag::Error),
+                TaskStatus::InReview => ("◐", Tag::Warning),
+                TaskStatus::Ready | TaskStatus::Draft => ("○", Tag::LineNumber),
             };
             let _ = text::write(canvas, content, line, 0, dot, Look::from(color));
-            let _ = text::write(
-                canvas,
-                content,
-                line,
-                2,
-                &task.id,
-                Look::from(Content::Plain),
-            );
+            let _ = text::write(canvas, content, line, 2, &task.id, Look::from(Tag::Plain));
             line += 1;
         }
     }
@@ -588,8 +575,8 @@ impl HarnessSurface {
 
     pub(crate) fn mode(&self) -> Mode {
         match self.focus {
-            FocusPane::Prompt => self.prompt.mode(),
-            FocusPane::Output => self.output.mode(),
+            FocusPane::Prompt => self.prompt.text().mode(),
+            FocusPane::Output => self.output.text().mode(),
         }
     }
 
@@ -645,8 +632,8 @@ impl HarnessSurface {
     pub(crate) fn resize(&mut self, area: Rect) {
         self.area = area;
         self.solve_layout();
-        self.output.resize(inner(self.output_box));
-        self.prompt.resize(inner(self.prompt_box));
+        self.output.text_mut().resize(inner(self.output_box));
+        self.prompt.text_mut().resize(inner(self.prompt_box));
         self.check_invariants();
     }
 
@@ -656,7 +643,7 @@ impl HarnessSurface {
             FlowChoice::SetFlow(flow) => {
                 self.flow = flow;
                 self.focus = FocusPane::Prompt;
-                self.prompt.set_mode(Mode::Insert);
+                self.prompt.text_mut().set_mode(Mode::Insert);
             }
             FlowChoice::CircleBack => {
                 self.flow = OrchestraFlow::CircleBack;
@@ -755,7 +742,7 @@ impl HarnessSurface {
         requests: &mut Vec<Action>,
         outputs: &mut Vec<Output>,
     ) {
-        if self.focus == FocusPane::Prompt && self.prompt.mode() == Mode::Insert {
+        if self.focus == FocusPane::Prompt && self.prompt.text().mode() == Mode::Insert {
             self.prompt.key_press(key, requests);
             let mut insert_newline = false;
             let mut insert_tab = false;
@@ -771,10 +758,12 @@ impl HarnessSurface {
                 _ => true,
             });
             if insert_newline {
-                self.prompt.perform(TextBoxAction::Insert('\n'));
+                self.prompt
+                    .perform(TextBoxAction::Text(TextAction::Insert('\n')));
             }
             if insert_tab {
-                self.prompt.perform(TextBoxAction::Insert('\t'));
+                self.prompt
+                    .perform(TextBoxAction::Text(TextAction::Insert('\t')));
             }
             self.sync_prompt_height();
             self.check_invariants();
@@ -795,16 +784,17 @@ impl HarnessSurface {
                 self.sync_prompt_height();
             }
             FocusPane::Output => {
-                if key == Key::new(KeyCode::Char('i')) && self.output.mode() == Mode::Normal {
+                if key == Key::new(KeyCode::Char('i')) && self.output.text().mode() == Mode::Normal
+                {
                     self.focus = FocusPane::Prompt;
-                    self.prompt.set_mode(Mode::Insert);
+                    self.prompt.text_mut().set_mode(Mode::Insert);
                     self.is_dirty = true;
                     self.check_invariants();
                     return;
                 }
                 self.output.key_press(key, requests);
-                if self.output.mode() == Mode::Insert {
-                    self.output.set_mode(Mode::Normal);
+                if self.output.text().mode() == Mode::Insert {
+                    self.output.text_mut().set_mode(Mode::Normal);
                 }
                 self.update_follow_state();
             }
@@ -851,9 +841,12 @@ impl HarnessSurface {
         }
         self.output.check_invariants();
         self.prompt.check_invariants();
-        assert!(self.output.is_read_only(), "harness output is read-only");
         assert!(
-            self.output.mode() != Mode::Insert,
+            self.output.text().is_read_only(),
+            "harness output is read-only"
+        );
+        assert!(
+            self.output.text().mode() != Mode::Insert,
             "harness output never enters insert mode"
         );
         assert_eq!(
@@ -877,14 +870,14 @@ impl HarnessSurface {
     }
 
     fn submit_prompt(&mut self, outputs: &mut Vec<Output>) -> bool {
-        let raw = self.prompt.buffer().rope().to_string();
+        let raw = self.prompt.text().buffer().rope().to_string();
         let trimmed = raw.trim();
         if trimmed.is_empty() {
             return false;
         }
         let prompt_text: Box<str> = trimmed.into();
         drop(self.prompt.open_buffer(Buffer::new()));
-        self.prompt.set_mode(Mode::Normal);
+        self.prompt.text_mut().set_mode(Mode::Normal);
 
         self.scroll = ScrollMode::Follow;
         self.pending_submit = true;
@@ -1010,7 +1003,7 @@ impl HarnessSurface {
     }
 
     fn rebuild_output(&mut self) {
-        let prev_line = self.output.head_line();
+        let prev_line = self.output.text().head_line();
         self.styled_scratch.clear();
         let spin = self.spinner_frame();
         let working = self.is_working() && !self.has_running_tool();
@@ -1019,18 +1012,18 @@ impl HarnessSurface {
         if self.scroll == ScrollMode::Follow {
             self.scroll_output_to_bottom();
         } else {
-            self.output.go_to_line(prev_line + 1);
+            self.output.text_mut().go_to_line(prev_line + 1);
         }
         self.is_dirty = true;
     }
 
     fn scroll_output_to_bottom(&mut self) {
-        self.output.scroll_to_bottom();
+        self.output.text_mut().scroll_to_bottom();
     }
 
     fn update_follow_state(&mut self) {
-        let total_lines = self.output.buffer().rope().line_len().max(1);
-        self.scroll = if self.output.head_line() + 1 >= total_lines {
+        let total_lines = self.output.text().buffer().rope().line_len().max(1);
+        self.scroll = if self.output.text().head_line() + 1 >= total_lines {
             ScrollMode::Follow
         } else {
             ScrollMode::Manual
@@ -1041,8 +1034,8 @@ impl HarnessSurface {
         let prev_prompt = self.prompt_box;
         self.solve_layout();
         if self.prompt_box != prev_prompt {
-            self.output.resize(inner(self.output_box));
-            self.prompt.resize(inner(self.prompt_box));
+            self.output.text_mut().resize(inner(self.output_box));
+            self.prompt.text_mut().resize(inner(self.prompt_box));
             self.is_dirty = true;
         }
     }
@@ -1115,9 +1108,9 @@ impl HarnessSurface {
 
     fn draw_output(&mut self, canvas: &mut Canvas<'_>) {
         let border = if self.focus == FocusPane::Output {
-            Content::Info
+            Tag::Info
         } else {
-            Content::Border
+            Tag::Border
         };
         layout::draw_outline(self.output_box, border, canvas);
 
@@ -1160,9 +1153,9 @@ impl HarnessSurface {
 
     fn draw_prompt(&mut self, canvas: &mut Canvas<'_>) {
         let border = if self.focus == FocusPane::Prompt {
-            Content::Info
+            Tag::Info
         } else {
-            Content::Border
+            Tag::Border
         };
         layout::draw_outline(self.prompt_box, border, canvas);
         self.text_scratch.clear();
@@ -1203,12 +1196,12 @@ fn render_transcript(entries: &[ChatEntry], spin: &str, working: bool, out: &mut
         if !entries.is_empty() {
             out.newline();
         }
-        out.push_styled(&format!("{spin} "), Content::Info);
+        out.push_styled(&format!("{spin} "), Tag::Info);
     }
 }
 
 fn render_welcome(out: &mut StyledText) {
-    out.push_styled("wend harness", Content::Info);
+    out.push_styled("wend harness", Tag::Info);
 }
 
 fn render_chat_entry(entry: &ChatEntry, spin: &str, out: &mut StyledText) {
@@ -1218,18 +1211,14 @@ fn render_chat_entry(entry: &ChatEntry, spin: &str, out: &mut StyledText) {
             flow,
             is_note,
         } => {
-            let bar_color = if *is_note {
-                Content::DiffAdded
-            } else {
-                Content::Info
-            };
+            let bar_color = if *is_note { Tag::DiffAdded } else { Tag::Info };
             let tag = if *is_note {
                 "note".to_owned()
             } else {
                 format!("{flow:?}")
             };
             out.push_styled("┃ ", bar_color);
-            out.push_styled(&tag, Content::LineNumber);
+            out.push_styled(&tag, Tag::LineNumber);
             for line in text.lines() {
                 out.newline();
                 out.push_styled("┃ ", bar_color);
@@ -1242,10 +1231,7 @@ fn render_chat_entry(entry: &ChatEntry, spin: &str, out: &mut StyledText) {
         ChatEntry::Tools(group) => {
             let hidden = group.len().saturating_sub(MAX_VISIBLE_TOOLS);
             if hidden > 0 {
-                out.push_styled(
-                    &format!("  … +{hidden} earlier tool call(s)"),
-                    Content::Border,
-                );
+                out.push_styled(&format!("  … +{hidden} earlier tool call(s)"), Tag::Border);
             }
             for (index, tool) in group[hidden..].iter().enumerate() {
                 if hidden > 0 || index > 0 {
@@ -1253,21 +1239,21 @@ fn render_chat_entry(entry: &ChatEntry, spin: &str, out: &mut StyledText) {
                 }
                 match &tool.status {
                     ToolStatus::Running => {
-                        out.push_styled(&format!("  {spin} {}", tool.label), Content::LineNumber);
+                        out.push_styled(&format!("  {spin} {}", tool.label), Tag::LineNumber);
                     }
                     ToolStatus::Done => {
-                        out.push_styled(&format!("  ✓ {}", tool.label), Content::LineNumber);
+                        out.push_styled(&format!("  ✓ {}", tool.label), Tag::LineNumber);
                     }
                     ToolStatus::Failed(why) => {
-                        out.push_styled(&format!("  ✗ {} — {why}", tool.label), Content::Error);
+                        out.push_styled(&format!("  ✗ {} — {why}", tool.label), Tag::Error);
                     }
                 }
             }
         }
         ChatEntry::Notice { kind, text } => {
             let color = match kind {
-                NoticeKind::Info => Content::LineNumber,
-                NoticeKind::Error => Content::Error,
+                NoticeKind::Info => Tag::LineNumber,
+                NoticeKind::Error => Tag::Error,
             };
             out.push_styled("│ ", color);
             out.push_styled(text, color);
@@ -1296,7 +1282,7 @@ fn inner(rect: Rect) -> Rect {
     )
 }
 
-fn draw_header(rect: Rect, title: &str, color: Content, canvas: &mut Canvas<'_>) {
+fn draw_header(rect: Rect, title: &str, color: Tag, canvas: &mut Canvas<'_>) {
     if rect.area.cols <= 4 || rect.area.rows == 0 {
         return;
     }
@@ -1378,20 +1364,20 @@ mod tests {
             });
         }
         assert_eq!(harness.scroll, ScrollMode::Follow);
-        let bottom_line = harness.output.head_line();
+        let bottom_line = harness.output.text().head_line();
         assert!(bottom_line >= 19);
 
         harness.key_press(Key::new(KeyCode::Tab), &mut requests, &mut outputs);
         harness.key_press(Key::new(KeyCode::Char('k')), &mut requests, &mut outputs);
         assert_eq!(harness.scroll, ScrollMode::Manual);
-        let paused_line = harness.output.head_line();
+        let paused_line = harness.output.text().head_line();
 
         harness.apply_input(HarnessInput::Event {
             run,
             is_orchestra: true,
             event: HarnessEvent::Text("new line\n".into()),
         });
-        assert_eq!(harness.output.head_line(), paused_line);
+        assert_eq!(harness.output.text().head_line(), paused_line);
     }
 
     #[test]
@@ -1422,7 +1408,7 @@ mod tests {
             });
         }
 
-        let rendered = harness.output.buffer().rope().to_string();
+        let rendered = harness.output.text().buffer().rope().to_string();
         assert!(rendered.contains("+2 earlier tool call(s)"));
         assert!(!rendered.contains("file-1.rs"));
         assert!(!rendered.contains("file-2.rs"));

@@ -3,10 +3,24 @@
 
 use std::{collections::BTreeMap, path::Path};
 
+use crop::Rope;
 use proptest::{collection, prelude::*};
 
 use super::{Counts, Diagnostic, Position, Ranges, Severity, Store, Unit};
-use crate::{FilePath, buffer::Buffer, text_box::fuzz as text_box_fuzz};
+use crate::{
+    FilePath,
+    buffer::{Buffer, Changes},
+    text::fuzz as text_fuzz,
+};
+
+/// Has `store` follow `changes`, which took the open document of `path` to `rope`.
+fn follow(store: &mut Store, path: &FilePath, rope: &Rope, changes: &Changes) {
+    let edits = match changes {
+        Changes::Edits(edits) => Some(&**edits),
+        Changes::Replaced => None,
+    };
+    store.follow_edits(path, rope, edits);
+}
 
 #[derive(Debug, Clone)]
 enum Call {
@@ -47,7 +61,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => (0..FILES.len()).prop_map(|file| Call::Forget { file }),
         1 => (0..SERVERS.len(), 0..FILES.len())
             .prop_map(|(server, file)| Call::DropServer { server, file }),
-        4 => (0..FILES.len(), any::<usize>(), 0..6usize, text_box_fuzz::text())
+        4 => (0..FILES.len(), any::<usize>(), 0..6usize, text_fuzz::text())
             .prop_map(|(file, at, len, text)| Call::Edit { file, at, len, text }),
     ]
 }
@@ -121,14 +135,14 @@ proptest! {
                     let buffer = buffers[at].get_or_insert_with(|| {
                         let mut buffer = Buffer::from("é\r\n🦀 text\n");
                         let changes = buffer.take_changes();
-                        store.follow(&file(at), buffer.rope(), &changes);
+                        follow(&mut store, &file(at), buffer.rope(), &changes);
                         buffer
                     });
                     let start = snap(buffer, from % (buffer.rope().byte_len() + 1));
                     let end = snap(buffer, (start + len).min(buffer.rope().byte_len()));
                     buffer.edit(start..end, &text);
                     let changes = buffer.take_changes();
-                    store.follow(&file(at), buffer.rope(), &changes);
+                    follow(&mut store, &file(at), buffer.rope(), &changes);
                 }
             }
             for (at, buffer) in buffers.iter().enumerate() {
