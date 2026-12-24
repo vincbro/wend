@@ -1,9 +1,9 @@
 use std::{collections::BTreeMap, path::Path};
 
 use serde::Deserialize;
+use wend_syntax::LanguageTag;
 
 use super::{Error, Result};
-use crate::syntax::LanguageTag;
 
 #[cfg(test)]
 mod fuzz;

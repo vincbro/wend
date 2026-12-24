@@ -1,11 +1,13 @@
 use wend_text::{Mode, TextAction};
+use wend_widgets::keys::{Binding, Command, KeyTree, KeyTrees};
 
 use super::{Bindings, Keys, Overrides};
 use crate::{
+    commands,
     config::{Error, Result},
     input::{
         action::{Action, FindAction, OverlayAction, OverlayKind, TextBoxAction},
-        key::{Key, KeyCode, KeyTree},
+        key::{Key, KeyCode},
     },
 };
 
@@ -16,25 +18,6 @@ pub enum Target {
     TextBox,
     Scratch,
     Overlay(OverlayKind),
-}
-
-/// The key tree of each mode.
-#[derive(Debug, Clone)]
-pub struct KeyTrees {
-    pub normal: KeyTree,
-    pub select: KeyTree,
-    pub insert: KeyTree,
-}
-
-impl KeyTrees {
-    #[must_use]
-    pub fn get(&self, mode: Mode) -> &KeyTree {
-        match mode {
-            Mode::Normal => &self.normal,
-            Mode::Select => &self.select,
-            Mode::Insert => &self.insert,
-        }
-    }
 }
 
 /// Fails when escape in one of `trees` doesn't run out, naming the table `table` gives for the
@@ -59,7 +42,7 @@ impl Keys {
     /// Builds the key tree of each mode for `target`, with `<leader>` resolved: the shared
     /// tables with the target's laid over them. Fails when a combo is bound as a key and also
     /// continued by a longer one.
-    pub fn trees(&self, target: Target) -> Result<KeyTrees> {
+    pub(crate) fn trees(&self, target: Target) -> Result<KeyTrees> {
         let leader = self.leader.0;
         let [normal, select, insert] = self.merged(target);
         Ok(KeyTrees {
@@ -94,12 +77,6 @@ impl Keys {
             self.trees(target)?;
         }
         Ok(())
-    }
-
-    /// Builds the key tree of the normal mode of `overlay`, which is all of the keys of an
-    /// overlay that has no modes of its own.
-    pub fn overlay_tree(&self, overlay: OverlayKind) -> Result<KeyTree> {
-        Ok(self.trees(Target::Overlay(overlay))?.normal)
     }
 
     /// Returns the bindings of the normal, select and insert modes of `target`: the shared
@@ -154,7 +131,11 @@ fn merged(shared: &Bindings, overrides: Option<&Bindings>) -> Bindings {
 fn build_tree(mode: &'static str, bindings: &Bindings, leader: Key) -> Result<KeyTree> {
     let mut tree = KeyTree::new();
     for (chord, actions) in bindings {
-        if !tree.insert(&chord.patterns(leader), actions.0.clone()) {
+        let binding = Binding {
+            commands: actions.0.iter().map(commands::command).collect(),
+            description: actions.0.first().map_or("action", Action::description),
+        };
+        if !tree.insert(&chord.patterns(leader), binding) {
             return Err(Error::Conflict {
                 mode,
                 chord: chord.to_string().into(),
@@ -167,13 +148,13 @@ fn build_tree(mode: &'static str, bindings: &Bindings, leader: Key) -> Result<Ke
 /// Whether an escape that leads to `tree` stops doing anything after a press or two, so that the
 /// window it is pressed in gets to close.
 fn runs_out(tree: &KeyTree) -> bool {
-    let KeyTree::Leaf(actions) = tree else {
+    let KeyTree::Leaf(binding) = tree else {
         return false;
     };
-    actions.iter().all(|action| {
+    binding.commands.iter().all(|command| {
         matches!(
-            action,
-            Action::TextBox(TextBoxAction::Text(
+            command,
+            Command::TextBox(TextBoxAction::Text(
                 TextAction::CollapseSelection | TextAction::Mode(Mode::Normal)
             ))
         )

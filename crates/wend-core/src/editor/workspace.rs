@@ -7,6 +7,7 @@ use std::{
 };
 
 use crop::Rope;
+use wend_syntax::{Grammar, Highlighter, LanguageTag, Loader, OverlaySource};
 use wend_text::buffer::{Buffer, Change, Reload};
 
 use super::{Error, Result};
@@ -18,7 +19,6 @@ use crate::{
     input::GrammarFiles,
     output::Output,
     scratch::Scratch,
-    syntax::{Grammar, Highlighter, LanguageTag, Loader, OverlaySource},
 };
 
 mod document;
@@ -654,6 +654,7 @@ pub(super) mod testing;
 
 #[cfg(test)]
 mod tests {
+    use wend_syntax::testing::grammar;
     use wend_term::{
         canvas::Canvas,
         frame::{Area, CellPosition, Frame, Rect},
@@ -661,14 +662,14 @@ mod tests {
     };
 
     use super::*;
-    use crate::{config::Config, probe, test_grammar};
+    use crate::{config::Config, probe};
 
     #[test]
     fn a_loaded_grammar_reaches_the_buffers_that_are_not_shown() {
         let mut scratch =
             Scratch::new(Rect::new(0, 0, Area::new(80, 24)), &Config::default()).unwrap();
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut workspace = Workspace::new(Loader::new().unwrap());
         let text = "fn a() {}";
         let mut highlighter = Highlighter::new();

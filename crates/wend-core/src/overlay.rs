@@ -11,6 +11,7 @@ use wend_harness::{
     InboxItem, InputRequest, ModelGroup, ModelOverrides, OrchestraFlow, RunId, RunnerUsage,
     TaskRecord,
 };
+use wend_syntax::{Highlighter, LanguageTag};
 use wend_term::{
     canvas::{Canvas, Element, Sketch},
     frame::{Area, CellPosition, Grapheme, Rect},
@@ -37,7 +38,6 @@ use crate::{
     output::Output,
     scratch::Scratch,
     server::ServerKey,
-    syntax::{Highlighter, LanguageTag},
 };
 
 mod actions;
@@ -59,7 +59,6 @@ use hover::HoverOverlay;
 mod inbox;
 pub(crate) use inbox::InboxOverlay;
 pub(crate) mod key_hints;
-mod keymap;
 mod notifications;
 mod permission;
 pub(crate) use permission::PermissionOverlay;

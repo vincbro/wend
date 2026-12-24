@@ -16,8 +16,7 @@ pub use overlay::{
 };
 mod scratch;
 pub use scratch::ScratchAction;
-mod text_box;
-pub use text_box::TextBoxAction;
+pub use wend_widgets::text_box::TextBoxAction;
 
 use crate::input;
 

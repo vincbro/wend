@@ -18,11 +18,11 @@ use tree_sitter::Tree;
 use wend_text::buffer::Buffer;
 
 use super::{
-    Grammar, LanguageTag, Loader, OverlaySource, Syntax,
-    highlighter::tests::{highlights, syntax_of},
+    Grammar, Highlighter, LanguageTag, Loader, OverlaySource, Syntax,
+    highlighter::tests::syntax_of,
+    testing::{grammar, highlights},
     tests::ranges_of_trees,
 };
-use crate::{syntax::Highlighter, test_grammar};
 
 /// The grammars of the fuzz test, which each thread loads once, as loading takes far longer than
 /// a case.
@@ -37,11 +37,10 @@ struct Grammars {
 }
 
 fn load() -> Grammars {
-    let read = |name: &str| test_grammar::grammar(name).expect("the grammar of the tests is built");
+    let read = |name: &str| grammar::grammar(name).expect("the grammar of the tests is built");
     let (wasm, highlights) = read("markdown");
     let (inline_wasm, inline_highlights) = read("markdown_inline");
-    let injections =
-        test_grammar::injections("markdown").expect("the grammar of the tests is built");
+    let injections = grammar::injections("markdown").expect("the grammar of the tests is built");
     let on = [Box::from("inline"), Box::from("pipe_table_cell")];
     let overlays = [OverlaySource {
         tag: LanguageTag::new("markdown_inline"),

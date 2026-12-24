@@ -7,6 +7,7 @@
 extern crate self as wend_core;
 
 pub mod actions;
+mod commands;
 pub mod completion;
 pub mod config;
 pub mod diagnostics;
@@ -22,19 +23,12 @@ mod overlay;
 pub mod places;
 pub mod scratch;
 pub mod server;
-pub mod syntax;
 pub mod text_box;
 pub mod theme;
 
 /// The text of a buffer, which an `Output::Save` carries, so a frontend names it from here and
 /// its version can't differ from the core's.
 pub use crop::Rope;
-
-/// The Rust grammar of the tests, read from the cache, the same helper the integration tests
-/// and the benches use.
-#[cfg(test)]
-#[path = "../tests/support/grammar.rs"]
-pub(crate) mod test_grammar;
 
 /// A theme that tells the layers of a cell apart, so the tests can read what an element said.
 #[cfg(test)]
