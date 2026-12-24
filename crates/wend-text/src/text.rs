@@ -195,11 +195,12 @@ impl Text {
             TextAction::CollapseStart => self.collapse_start(),
             TextAction::CollapseEnd => self.collapse_end(),
             TextAction::Insert(c) => self.insert(c),
-            // Needs the key that ran it, which only `key_press` has
-            TextAction::InsertTyped => {}
+            // These need the key that ran them, which only `key_press` has
+            TextAction::InsertTyped | TextAction::FindTyped | TextAction::TillTyped => {}
             TextAction::Delete => self.delete(),
             TextAction::DeleteSelection => self.delete_selection(),
             TextAction::SelectRow => self.select_row(),
+            TextAction::SelectAll => self.select_all(),
             TextAction::OpenLine => self.new_line(),
             TextAction::OpenLineAbove => self.new_line_above(),
             TextAction::Revert => self.revert(),
@@ -311,6 +312,14 @@ impl Text {
         let on_break = after > last && self.buffer.rope().byte(after - 1) == b'\n';
         let at = if on_break { last } else { after };
         self.set_selection(Selection::point(at), ColumnPolicy::Sync);
+        self.check_invariants();
+    }
+
+    /// Selects the whole text, the head on its last grapheme.
+    pub fn select_all(&mut self) {
+        let len = self.buffer.rope().byte_len();
+        let last = self.grapheme_start(len.saturating_sub(1));
+        self.set_selection(Selection::new(0, last), ColumnPolicy::Sync);
         self.check_invariants();
     }
 
