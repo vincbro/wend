@@ -7,6 +7,7 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Focus, Handled, Id, Loading};
+use wend_widgets::{divider, outline, text};
 
 use super::{Overlay, Result};
 use crate::{
@@ -16,7 +17,6 @@ use crate::{
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{divider, draw_outline, text},
     output::Output,
     syntax::Highlighter,
     text_box::{
@@ -509,7 +509,7 @@ impl SearchOverlay {
         let Some(beside) = parts.preview else {
             return;
         };
-        draw_outline(beside, Tag::Border, canvas);
+        outline::draw_outline(beside, Tag::Border, canvas);
         super::draw_window_chrome(beside, "Preview", None, canvas);
         // The box is there with no file in it, so the search doesn't move when one comes
         self.preview.render(beside.inset(1), canvas);
@@ -518,7 +518,7 @@ impl SearchOverlay {
     /// The window on a blank background, with the input box at the top, a line under it and the
     /// results in what is left.
     fn render_search(&mut self, parts: &Parts, canvas: &mut Canvas<'_>) {
-        draw_outline(parts.window, Tag::Border, canvas);
+        outline::draw_outline(parts.window, Tag::Border, canvas);
         super::draw_window_chrome(parts.window, self.title(), None, canvas);
         if let Some(line) = parts.divider {
             divider::draw(line, canvas);

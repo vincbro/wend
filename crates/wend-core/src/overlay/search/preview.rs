@@ -6,6 +6,7 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Handled, Loading};
+use wend_widgets::text;
 
 use crate::{
     config::{Config, Target},
@@ -14,7 +15,6 @@ use crate::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::text,
     overlay::Result,
     syntax::Highlighter,
     text_box::TextBox,

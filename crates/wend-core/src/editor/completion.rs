@@ -10,8 +10,9 @@ use wend_text::{
     Mode,
     text::{Paint, TextEdit},
 };
+use wend_widgets::notifications::MessageKind;
 
-use super::{Editor, MessageKind};
+use super::Editor;
 use crate::{
     FilePath, actions, completion,
     completion::{CompletionAnswer, CompletionItem, Resolved, Trigger},

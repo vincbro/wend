@@ -42,7 +42,7 @@ impl Lines {
 
 /// Blanks `rect` and draws a border around the edge of it as `content`, in the style of
 /// `canvas`.
-pub(crate) fn draw_outline(rect: Rect, content: Tag, canvas: &mut Canvas<'_>) {
+pub fn draw_outline(rect: Rect, content: Tag, canvas: &mut Canvas<'_>) {
     let lines = Lines::of(canvas.border());
     for row in 0..rect.area.rows {
         let Some(cell_row) = rect.row.checked_add(row) else {

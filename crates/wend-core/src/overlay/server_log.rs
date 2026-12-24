@@ -4,11 +4,9 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
+use wend_widgets::window::{Shape, Share};
 
-use super::{
-    Overlay, Result,
-    window::{Shape, Share},
-};
+use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     input::{

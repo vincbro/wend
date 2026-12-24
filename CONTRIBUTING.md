@@ -11,6 +11,7 @@ The coding rules are in the `code-standards/` submodule: clone with `--recurse-s
 ```sh
 just setup       # initializes submodules, installs the pinned Rust, nightly rustfmt, cargo tools, the pinned Kani and git hooks
 just run FILE    # runs wend from source, opening FILE
+just install     # builds wend from source and installs it, as `cargo install` would
 just check       # the everyday gate: standards, fmt, clippy, docs, tests (1000 cases per property test), dependencies
 just check-full  # the same with 40000 cases, as CI runs it
 just prove       # proves every Kani harness, for every input up to its bounds; not part of check

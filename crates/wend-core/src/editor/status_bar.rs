@@ -11,9 +11,10 @@ use wend_term::{
 };
 use wend_text::Mode;
 use wend_ui::{Animator, Fixed, Id, Layout, Size, Source, Spec};
+use wend_widgets::text;
 
 use super::servers;
-use crate::{layout::text, server::ServerState};
+use crate::server::ServerState;
 
 /// What the row says of the document shown.
 #[derive(Debug, Clone, Copy)]

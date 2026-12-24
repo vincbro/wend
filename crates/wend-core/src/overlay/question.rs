@@ -13,6 +13,7 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
+use wend_widgets::divider;
 
 use super::Result;
 use crate::{
@@ -21,7 +22,6 @@ use crate::{
         action::Action,
         key::{Key, KeyCode},
     },
-    layout::divider,
     markdown,
     text_box::{StyledText, TextBox},
 };

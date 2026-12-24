@@ -21,12 +21,12 @@ serde.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
 tree-sitter.workspace = true
-unicode-segmentation.workspace = true
 unicode-width.workspace = true
 wend-harness.workspace = true
 wend-term.workspace = true
 wend-text.workspace = true
 wend-ui.workspace = true
+wend-widgets.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true

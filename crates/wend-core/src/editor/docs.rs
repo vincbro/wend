@@ -6,15 +6,15 @@ use std::{path::Path, time::Duration};
 use wend_term::{cover, frame::Area};
 use wend_text::Mode;
 use wend_ui::Loading;
+use wend_widgets::{notifications::MessageKind, text};
 
-use super::{Editor, MessageKind, Result};
+use super::{Editor, Result};
 use crate::{
     config::Config,
     input::{
         HoverAnswer,
         key::{Key, KeyCode},
     },
-    layout::text,
     output::Output,
     overlay::Place,
 };

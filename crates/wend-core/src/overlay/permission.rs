@@ -8,12 +8,9 @@ use wend_term::{
 };
 use wend_text::Mode;
 use wend_ui::Handled;
+use wend_widgets::window::{Fitted, Shape};
 
-use super::{
-    Overlay, Result,
-    widgets::PromptChoices,
-    window::{Fitted, Shape},
-};
+use super::{Overlay, Result, widgets::PromptChoices};
 use crate::{
     config::{Config, Target},
     input::{

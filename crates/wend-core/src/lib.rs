@@ -16,7 +16,6 @@ pub use file_path::FilePath;
 pub(crate) mod harness;
 mod highlighted;
 pub mod input;
-pub mod layout;
 mod markdown;
 pub mod output;
 mod overlay;

@@ -6,18 +6,18 @@ use wend_term::{
 };
 use wend_text::{Mode, text::Direction};
 use wend_ui::Handled;
-
-use super::{
-    Overlay, Result,
+use wend_widgets::{
+    divider,
     window::{Fitted, Shape},
 };
+
+use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     input::{
         action::{Action, CommandAction, OverlayAction, OverlayKind, Scope},
         key::{Key, KeyCode},
     },
-    layout::divider,
     output::Output,
     text_box::{StyledText, TextBox, input_box::InputBox},
 };

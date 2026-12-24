@@ -6,18 +6,18 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Handled, Loading};
-
-use super::{
-    Overlay, Result,
+use wend_widgets::{
+    text,
     window::{Shape, Share},
 };
+
+use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     input::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::text,
     output::{Output, SHELL_OUTPUT_LIMIT},
     text_box::TextBox,
 };

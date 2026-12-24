@@ -15,7 +15,7 @@ use wend_ui::Loading;
 
 /// Writes `text` on the row `row` of `rect` from its column `col`, up to the last grapheme that
 /// fits whole. Returns the column after it.
-pub(crate) fn write(
+pub fn write(
     canvas: &mut Canvas<'_>,
     rect: Rect,
     row: u16,
@@ -49,7 +49,8 @@ pub(crate) fn write(
 }
 
 /// A wait that covers what it is of with the spinner of `cover` once `delay` has passed.
-pub(crate) fn loading(delay: Duration) -> Loading {
+#[must_use]
+pub fn loading(delay: Duration) -> Loading {
     let frames = u16::try_from(cover::FRAMES.len()).unwrap_or(u16::MAX);
     Loading::new(
         delay,
@@ -61,7 +62,7 @@ pub(crate) fn loading(delay: Duration) -> Loading {
 /// Covers `rect` with what says it is waited for: blank, with the spinner at `frame` and a word
 /// at the middle of it. It is for an element that has nothing to show yet, or whose answer is on
 /// its way, and the whole screen is the same with its own rect.
-pub(crate) fn cover(canvas: &mut Canvas<'_>, rect: Rect, frame: usize) {
+pub fn cover(canvas: &mut Canvas<'_>, rect: Rect, frame: usize) {
     let blank = Sketch {
         grapheme: Grapheme::from_char(' '),
         ..Sketch::default()
@@ -85,7 +86,7 @@ pub(crate) fn cover(canvas: &mut Canvas<'_>, rect: Rect, frame: usize) {
 /// Cuts `text` into lines of at most `cols` columns, at its line breaks and otherwise at the
 /// last space that fits, or inside a word that is too long. A grapheme wider than `cols` is
 /// left out.
-pub(crate) fn lines(text: &str, cols: usize) -> impl Iterator<Item = &str> {
+pub fn lines(text: &str, cols: usize) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
     iter::from_fn(move || {
         let (line, after) = first_line(rest?, cols);

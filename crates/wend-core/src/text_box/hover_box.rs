@@ -11,11 +11,11 @@ use wend_text::{
     text::{Paint, PaintSource, Text},
 };
 use wend_ui::{Fixed, Float, Handled, Id, Insets, Size, Source, Spec};
+use wend_widgets::outline;
 
 use crate::{
     config::{Config, Target},
     input::{action::Action, key::Key},
-    layout,
     text_box::{Result, TextBox, units},
 };
 
@@ -201,7 +201,7 @@ impl HoverBox {
             self.text_box.text_mut().mark_drawn();
             return;
         }
-        layout::draw_outline(rect, self.outline, canvas);
+        outline::draw_outline(rect, self.outline, canvas);
         let inside = Rect::new(
             rect.col.saturating_add(PADDING / 2),
             rect.row.saturating_add(1),

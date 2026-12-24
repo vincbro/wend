@@ -12,41 +12,41 @@ const INSIDE: Id = Id::new(2);
 
 /// How much of the screen a window takes on each axis, in percent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Share {
-    pub(crate) cols: u8,
-    pub(crate) rows: u8,
+pub struct Share {
+    pub cols: u8,
+    pub rows: u8,
 }
 
 /// A window as tall as what is in it, up to `rows`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Fitted {
+pub struct Fitted {
     /// How wide it is, in percent of the screen.
-    pub(crate) cols: u8,
+    pub cols: u8,
     /// The most rows it takes, the border included. It is centered as tall as this, so its top
     /// edge stays where it is as it grows and shrinks.
-    pub(crate) rows: u16,
+    pub rows: u16,
 }
 
 /// How an overlay's window is sized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Shape {
+pub enum Shape {
     Share(Share),
     Content(Fitted),
 }
 
 /// The rects of a window with a border.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Parts {
+pub struct Parts {
     /// All of it, the border included.
-    pub(super) window: Rect,
+    pub window: Rect,
     /// What is left for what the window holds.
-    pub(super) inside: Rect,
+    pub inside: Rect,
 }
 
 impl Parts {
     /// The parts of a window that takes `share` of `bounds`, at the middle of it. It is laid out
     /// in `layout`, whatever was there before, so that the memory of one is reused.
-    pub(super) fn of(layout: &mut Layout, bounds: Rect, share: Share) -> Self {
+    pub fn of(layout: &mut Layout, bounds: Rect, share: Share) -> Self {
         layout.clear();
         let screen = Spec::column().size(Size::GROW, Size::GROW);
         layout.open(None, screen.main(Align::Center).cross(Align::Center));
@@ -87,7 +87,7 @@ impl Source for Measure<'_> {
 impl Parts {
     /// The parts of a window `fitted` wide, as tall as `rows` says its inside is for the columns
     /// it has and the most it may take, at the middle of `bounds`.
-    pub(super) fn fitted(
+    pub fn fitted(
         layout: &mut Layout,
         bounds: Rect,
         fitted: Fitted,

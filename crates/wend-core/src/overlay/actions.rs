@@ -9,18 +9,18 @@ use wend_text::{
     text::{Paint, PaintSource},
 };
 use wend_ui::Handled;
-
-use super::{
-    Overlay, Result,
+use wend_widgets::{
+    divider,
     window::{Fitted, Shape},
 };
+
+use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
     input::{
         action::{Action, ActionsAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::divider,
     output::Output,
     text_box::TextBox,
 };

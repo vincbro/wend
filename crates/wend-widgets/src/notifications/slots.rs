@@ -3,8 +3,7 @@ use std::time::Duration;
 use az::SaturatingAs;
 use wend_ui::{Animator, Easing, Fixed, Id};
 
-use super::{Notice, SHOWN, size};
-use crate::config::{Animation, Motion};
+use super::{Motion, Notice, SHOWN, Settings, size};
 
 /// The boxes there are to draw with. One that slides out is still on the screen, so there have to
 /// be more of them than have a place.
@@ -75,14 +74,13 @@ pub(super) struct Placed<'a> {
 pub(super) struct Slots {
     animator: Animator,
     boxes: [Slot; SLOTS],
-    motion: Motion,
-    animation: Animation,
+    settings: Settings,
     /// The columns there are to draw in, which decide how a notice wraps and so how tall it is.
     cols: u16,
 }
 
 impl Slots {
-    pub(super) fn new(motion: Motion, animation: Animation) -> Self {
+    pub(super) fn new(settings: &Settings) -> Self {
         let mut animator = Animator::new();
         for index in 0..SLOTS {
             animator.own(slide(index), OWNER);
@@ -91,27 +89,25 @@ impl Slots {
         Self {
             animator,
             boxes: [const { Slot::Free }; SLOTS],
-            motion,
-            animation,
+            settings: *settings,
             cols: 0,
         }
     }
 
-    pub(super) fn set_motion(&mut self, motion: Motion, animation: Animation) {
-        self.motion = motion;
-        self.animation = animation;
+    pub(super) fn set_settings(&mut self, settings: &Settings) {
+        self.settings = *settings;
     }
 
     fn slide_in(&self) -> Duration {
-        self.animation.message_in.duration()
+        self.settings.slide_in
     }
 
     fn slide_out(&self) -> Duration {
-        self.animation.message_out.duration()
+        self.settings.slide_out
     }
 
     fn shift(&self) -> Duration {
-        self.animation.message_move.duration()
+        self.settings.shift
     }
 
     /// Takes the motions to `now`.
@@ -248,7 +244,7 @@ impl Slots {
 
     /// How long something waits for a motion of `length` that goes before it.
     fn turn(&self, length: Duration) -> Duration {
-        match self.motion {
+        match self.settings.motion {
             Motion::Together => Duration::ZERO,
             Motion::InTurn => length,
         }

@@ -1,0 +1,30 @@
+[package]
+name = "wend-widgets"
+description = "The components wend's interface is built from: each takes the data it shows, and knows nothing of documents, language servers or config files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["text-editor", "widgets", "terminal"]
+categories = ["text-editors"]
+
+[lib]
+# Skip libtest's bench harness, the benches use criterion.
+bench = false
+
+[dependencies]
+az.workspace = true
+serde.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+wend-term.workspace = true
+wend-ui.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+wend-term = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

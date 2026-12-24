@@ -1,6 +1,7 @@
 use std::{num::NonZeroUsize, time::Duration};
 
 use serde::Deserialize;
+use wend_widgets::notifications::Motion;
 
 use crate::diagnostics::Severity;
 
@@ -37,17 +38,6 @@ pub struct Messages {
     pub warning_seconds: u64,
     pub error_seconds: u64,
     pub motion: Motion,
-}
-
-/// When the messages on screen move for one that comes or goes.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Motion {
-    /// At the same time as it slides.
-    #[default]
-    Together,
-    /// Before it slides in, and after it has slid out.
-    InTurn,
 }
 
 /// A length of time in milliseconds, in the config.

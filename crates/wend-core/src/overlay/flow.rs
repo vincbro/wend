@@ -5,12 +5,9 @@ use wend_term::{
     theme::Tag,
 };
 use wend_ui::Handled;
+use wend_widgets::window::{Fitted, Shape};
 
-use super::{
-    Overlay, Result,
-    widgets::ListPicker,
-    window::{Fitted, Shape},
-};
+use super::{Overlay, Result, widgets::ListPicker};
 use crate::{
     config::{Config, Target},
     input::{
