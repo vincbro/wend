@@ -84,10 +84,10 @@ impl Default for TextSettings {
 /// A text knows movement, editing and drawing and nothing else, and is told only its
 /// [`TextSettings`], never the config: what is laid over it (a search and its prompt, what is
 /// said to be wrong with it and the box next to the cursor) belongs to whoever holds it, and asks
-/// of it only what is generic here, which is to read and restore its viewpoint, the bytes in view, the rows
-/// something covers and the paints to draw, which is how a search has its matches drawn and a
-/// box has what is wrong with it underlined. The words of a language are one more layer, which
-/// whatever holds the syntax of the text sets, and it knows nothing of the syntax.
+/// of it only what is generic here, which is to read and restore its viewpoint, the bytes in
+/// view, the rows something covers and the paints to draw, which is how a search has its matches
+/// drawn and a box has what is wrong with it underlined. The words of a language are one more
+/// layer, which whatever holds the syntax of the text sets, and it knows nothing of the syntax.
 #[derive(Debug, Clone)]
 pub struct Text {
     buffer: Buffer,
@@ -467,9 +467,8 @@ impl Text {
     /// Follows `settings` from the next frame on. Settings the text already has change nothing,
     /// and mark nothing to be drawn again.
     ///
-    /// A text held by a `TextBox` is given its settings by `TextBox::set_config`, which follows
-    /// the keys, the prompt and what is shown of the annotations too, which this leaves as
-    /// they are.
+    /// What holds the text and follows settings of its own, such as keys or a prompt, is told of
+    /// them apart: this changes the text's and nothing else.
     pub fn set_settings(&mut self, settings: TextSettings) {
         if self.viewport.settings() == settings {
             return;
