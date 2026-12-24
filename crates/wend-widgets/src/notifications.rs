@@ -9,7 +9,7 @@ use wend_term::{
     theme::{Look, Tag},
 };
 
-use crate::{outline::draw_outline, text};
+use crate::{outline, text};
 
 #[cfg(test)]
 mod fuzz;
@@ -48,7 +48,8 @@ pub struct Settings {
     pub warning: Duration,
     pub error: Duration,
     pub motion: Motion,
-    /// How long a message slides in for. None for any of these three turns that motion off.
+    /// How long a message slides in for. Zero for this, `slide_out` or `shift` turns that
+    /// motion off.
     pub slide_in: Duration,
     /// How long a message slides out for.
     pub slide_out: Duration,
@@ -102,10 +103,9 @@ fn room(cols: u16) -> usize {
     usize::from(cols).min(MAX_COLS) - usize::from(PADDING)
 }
 
-/// Everything the editor told, and the popup at the top right that shows the newest of it that
-/// hasn't expired, the newest on top. It is the layer that stays over all the others, and it
-/// takes no keys, so every key it is given goes on to what is under it. What was said is in the
-/// history, and the boxes that slide in and out with it are `Slots`.
+/// Everything that was said, and the popup at the top right that shows the newest of it that
+/// hasn't expired, the newest on top. It is meant to be drawn over everything else, and it takes
+/// no keys. What was said is in the history, and the boxes that slide in and out with it are `Slots`.
 ///
 /// It knows the time only from `tick`, and says when it next has to be told with `next_wake`.
 ///
@@ -129,7 +129,7 @@ impl Notifications {
     pub fn new(settings: Settings) -> Self {
         Self {
             history: VecDeque::new(),
-            slots: Slots::new(settings),
+            slots: Slots::new(&settings),
             told: 0,
             settings,
             now: Duration::ZERO,
@@ -140,7 +140,7 @@ impl Notifications {
     /// Follows `settings` from now on. The messages there are keep the time they were given.
     pub fn set_settings(&mut self, settings: Settings) {
         self.settings = settings;
-        self.slots.set_settings(settings);
+        self.slots.set_settings(&settings);
         if self.drop_oldest(self.settings.history.get()) {
             self.settle();
         }
@@ -195,11 +195,13 @@ impl Notifications {
 
     /// The time it next has to be told of with `tick`. None while nothing on screen is waiting
     /// for time.
+    #[must_use]
     pub fn next_wake(&self) -> Option<Duration> {
         self.slots.next_wake()
     }
 
     /// The newest message that is on screen.
+    #[must_use]
     pub fn newest(&self) -> Option<(MessageKind, &str)> {
         let notice = self.shown().next()?;
         Some((notice.kind, &notice.text))
@@ -247,6 +249,10 @@ impl Notifications {
     }
 
     /// Checks the rules every public function has to leave it in. Debug builds only.
+    ///
+    /// # Panics
+    ///
+    /// When a rule is broken, which is a bug.
     pub fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
@@ -299,7 +305,7 @@ fn draw(placed: &Placed<'_>, rect: Rect, canvas: &mut Canvas<'_>) {
         rect.row + placed.top,
         Area::new(cols, rows),
     );
-    draw_outline(block, content, canvas);
+    outline::draw_outline(block, content, canvas);
     let lines = text::lines(&notice.text, room(rect.area.cols));
     for (at, line) in (1..rows - 1).zip(lines) {
         text::write(canvas, block, at, 2, line, Look::from(content));
@@ -351,6 +357,10 @@ mod tests {
     }
 
     /// Notifications on a screen of 10 columns.
+    #[allow(
+        clippy::large_types_passed_by_value,
+        reason = "a test helper is given settings made for it"
+    )]
     fn fitted(settings: Settings) -> Notifications {
         let mut notifications = Notifications::new(settings);
         notifications.fit(10);

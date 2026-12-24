@@ -20,8 +20,7 @@ use wend_text::{buffer::Buffer, text::Paint};
 use wend_ui::{Handled, Layer, Press, Stack};
 use wend_widgets::{
     notifications::Notifications,
-    outline::draw_outline,
-    text,
+    outline, text,
     window::{Parts, Shape},
 };
 
@@ -1187,7 +1186,7 @@ fn render_window(
         }),
     };
     let mut canvas = canvas.lifted(parts.window);
-    draw_outline(parts.window, Tag::Border, &mut canvas);
+    outline::draw_outline(parts.window, Tag::Border, &mut canvas);
     draw_window_chrome(
         parts.window,
         overlay.title(),

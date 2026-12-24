@@ -32,6 +32,7 @@ pub use settings::{
     Animation, Completion, Diagnostics, Harness, Hover, LanguageSettings, Level, LineNumbers,
     Messages, Millis, Scroll, Search, Text,
 };
+pub use wend_widgets::notifications::Motion;
 
 /// The default config as a file, with a comment on every setting. A config file only needs to
 /// hold what it changes.

@@ -17,7 +17,7 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
-use wend_widgets::{divider, outline::draw_outline};
+use wend_widgets::{divider, outline};
 
 use crate::{
     config::{Config, Target},
@@ -85,7 +85,7 @@ impl<'a> SidePanel<'a> {
                 .saturating_add(1),
         };
         let rect = Rect::new(col, area.row, Area::new(width, area.area.rows));
-        draw_outline(rect, Tag::Border, canvas);
+        outline::draw_outline(rect, Tag::Border, canvas);
         overlay::draw_window_chrome_colored(
             rect,
             self.title,
@@ -483,7 +483,7 @@ impl PreviewPane {
                 .col
                 .saturating_add(bounds.area.cols.saturating_sub(width) / 2);
             let win = Rect::new(col, top, Area::new(width, rows));
-            draw_outline(win, Tag::Info, canvas);
+            outline::draw_outline(win, Tag::Info, canvas);
             overlay::draw_window_chrome(win, left_title, footer_hint, canvas);
             canvas.child(left, win.inset(1));
             // Clear the hidden preview's dirty flag so narrow terminals don't redraw-loop.
@@ -518,11 +518,11 @@ impl PreviewPane {
             Tag::Border
         };
 
-        draw_outline(left_win, left_border, canvas);
+        outline::draw_outline(left_win, left_border, canvas);
         overlay::draw_window_chrome(left_win, left_title, footer_hint, canvas);
         canvas.child(left, left_win.inset(1));
 
-        draw_outline(right_win, right_border, canvas);
+        outline::draw_outline(right_win, right_border, canvas);
         let preview_title = self.source_label.as_deref().unwrap_or("Preview");
         overlay::draw_window_chrome(right_win, preview_title, None, canvas);
         canvas.child(

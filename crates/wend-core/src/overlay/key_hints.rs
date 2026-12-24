@@ -8,7 +8,7 @@ use wend_term::{
     frame::{Area, CellPosition, Grapheme, Rect},
     theme::{Look, Tag},
 };
-use wend_widgets::{outline::draw_outline, text};
+use wend_widgets::{outline, text};
 
 use crate::{config::notation, input::key::Key};
 
@@ -75,7 +75,7 @@ pub(crate) fn render(
     let rect = Rect::new(col, row, Area::new(box_cols, box_rows));
 
     clear_rect(rect, canvas);
-    draw_outline(rect, Tag::Border, canvas);
+    outline::draw_outline(rect, Tag::Border, canvas);
 
     if rect.area.cols > 4 {
         let title_rect = Rect::new(

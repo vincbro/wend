@@ -80,7 +80,7 @@ pub(super) struct Slots {
 }
 
 impl Slots {
-    pub(super) fn new(settings: Settings) -> Self {
+    pub(super) fn new(settings: &Settings) -> Self {
         let mut animator = Animator::new();
         for index in 0..SLOTS {
             animator.own(slide(index), OWNER);
@@ -89,13 +89,13 @@ impl Slots {
         Self {
             animator,
             boxes: [const { Slot::Free }; SLOTS],
-            settings,
+            settings: *settings,
             cols: 0,
         }
     }
 
-    pub(super) fn set_settings(&mut self, settings: Settings) {
-        self.settings = settings;
+    pub(super) fn set_settings(&mut self, settings: &Settings) {
+        self.settings = *settings;
     }
 
     fn slide_in(&self) -> Duration {

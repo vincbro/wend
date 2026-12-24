@@ -49,6 +49,7 @@ pub fn write(
 }
 
 /// A wait that covers what it is of with the spinner of `cover` once `delay` has passed.
+#[must_use]
 pub fn loading(delay: Duration) -> Loading {
     let frames = u16::try_from(cover::FRAMES.len()).unwrap_or(u16::MAX);
     Loading::new(

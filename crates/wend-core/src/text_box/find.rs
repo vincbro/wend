@@ -5,7 +5,7 @@ use wend_term::{
 };
 use wend_text::text::Viewpoint;
 use wend_ui::{Align, Float, Id, Insets, Size, Spec};
-use wend_widgets::outline::draw_outline;
+use wend_widgets::outline;
 
 use super::TextBox;
 use crate::{
@@ -173,7 +173,7 @@ impl TextBox {
             return;
         };
         if let Some(find) = self.find.as_deref_mut() {
-            draw_outline(rect, Tag::Border, canvas);
+            outline::draw_outline(rect, Tag::Border, canvas);
             canvas.child(&mut find.search, rect.inset(FindPrompt::BORDER));
         }
     }

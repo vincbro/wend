@@ -15,6 +15,10 @@ use super::{MessageKind, Motion, Notifications, Settings};
 
 /// One public call, with its arguments.
 #[derive(Debug, Clone)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "a test's calls are built one at a time, so their size costs nothing"
+)]
 enum Call {
     Push(MessageKind, String),
     Tick(u64),
