@@ -16,7 +16,10 @@ impl Text {
         let head = self.selection.head();
         let after = self.clamped_grapheme_end(head);
         let found = self.next_of(character, self.clamped_grapheme_end(after))?;
-        Some(Selection::new(head, self.grapheme_start(found - 1)))
+        // What is found can be in the middle of a grapheme, as `\n` is in `\r\n`, so the one to
+        // stop at is the one before where that starts
+        let before = self.grapheme_start(found) - 1;
+        Some(Selection::new(head, self.grapheme_start(before)))
     }
 
     /// Where the first `character` at or after `from` is.
@@ -83,6 +86,7 @@ fn closing(bytes: impl Iterator<Item = u8>, open: u8, other: u8) -> Option<usize
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
+    use unicode_segmentation::UnicodeSegmentation;
 
     use super::*;
     use crate::text::{ColumnPolicy, Motion, testing};
@@ -91,6 +95,14 @@ mod tests {
     fn brackets() -> impl Strategy<Value = String> {
         let piece = prop::sample::select(vec!["(", ")", "[", "]", "{", "}", "a", " ", "\n"]);
         prop::collection::vec(piece, 1..60).prop_map(|pieces| pieces.concat())
+    }
+
+    /// Text with graphemes of more than one byte and of more than one character.
+    fn graphemes() -> impl Strategy<Value = String> {
+        let piece = prop::sample::select(vec![
+            "(", ")", "a", " ", "\n", "\r\n", "漢", "e", "e\u{301}",
+        ]);
+        prop::collection::vec(piece, 1..40).prop_map(|pieces| pieces.concat())
     }
 
     /// The pairs of `text`, each kind matched by a stack of its own.
@@ -137,22 +149,33 @@ mod tests {
 
         #[test]
         fn a_character_is_found_where_it_comes_next(
-            text in brackets(),
+            text in graphemes(),
             at in any::<prop::sample::Index>(),
-            character in prop::sample::select(vec!['(', ')', 'a', ' ', '\n', 'z']),
+            character in prop::sample::select(vec![
+                '(', ')', 'a', ' ', '\n', '\r', '漢', 'e', '\u{301}', 'z',
+            ]),
         ) {
-            let at = at.index(text.len());
-            let next = |from: usize| text.get(from..)?.find(character).map(|found| from + found);
+            // Where each grapheme starts: the head is on one, and so is what a motion selects
+            let starts: Vec<usize> = text.grapheme_indices(true).map(|(start, _)| start).collect();
+            let at = at.index(starts.len());
+            // The grapheme of the first `character` in or after the grapheme `from`
+            let next = |from: usize| {
+                let from = *starts.get(from)?;
+                let found = from + text[from..].find(character)?;
+                Some(starts.partition_point(|&start| start <= found) - 1)
+            };
             let mut view = testing::text(&text, 8, 5);
+            let head = Selection::point(starts[at]);
 
-            view.set_selection(Selection::point(at), ColumnPolicy::Sync);
+            view.set_selection(head, ColumnPolicy::Sync);
             view.move_selection(Motion::Find(character), false);
-            let found = next(at + 1).map_or_else(|| Selection::point(at), |to| Selection::new(at, to));
+            let found = next(at + 1).map_or(head, |to| Selection::new(starts[at], starts[to]));
             prop_assert_eq!(view.selection(), found);
 
-            view.set_selection(Selection::point(at), ColumnPolicy::Sync);
+            view.set_selection(head, ColumnPolicy::Sync);
             view.move_selection(Motion::Till(character), false);
-            let till = next(at + 2).map_or_else(|| Selection::point(at), |to| Selection::new(at, to - 1));
+            let till = next(at + 2)
+                .map_or(head, |to| Selection::new(starts[at], starts[to - 1]));
             prop_assert_eq!(view.selection(), till);
         }
     }
