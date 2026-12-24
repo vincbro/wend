@@ -29,6 +29,7 @@ wend-term.workspace = true
 wend-text.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 proptest.workspace = true
 toml_edit.workspace = true
 wend-term = { workspace = true, features = ["testing"] }
@@ -36,3 +37,9 @@ wend-text = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true
+
+# The syntax layers on their own, over documents of each kind: `just bench-syntax`.
+[[bench]]
+name = "syntax"
+harness = false
+required-features = ["testing"]

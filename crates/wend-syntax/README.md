@@ -36,8 +36,8 @@ assert!(!highlighter.reparse(&Buffer::from("fn main() {}"), &mut loader)?);
 # Ok::<(), wend_syntax::Error>(())
 ```
 
-## Tests
+## Tests and benchmarks
 
-The tests parse with real grammars, which aren't in the repository: `just grammars` builds them into the cache.
+The tests and the benchmarks parse with real grammars, which aren't in the repository: `just grammars` builds them into the cache. `just bench-syntax` times the layers on their own, on the same documents as `just bench-latency`.
 
-The `testing` feature turns on `wend_syntax::testing`: those grammars, loaders that have them, and what a test of a holder reads of a `Highlighter`. A build of wend leaves it out.
+The `testing` feature turns on `wend_syntax::testing`: those grammars, loaders that have them, the documents of the benchmarks, and what a test of a holder reads of a `Highlighter`. A build of wend leaves it out.

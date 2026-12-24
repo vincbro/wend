@@ -1,12 +1,13 @@
 //! What the tests of the syntax and of what holds a highlighter share, behind the `testing`
-//! feature: the grammars that `just grammars` builds, loaders that have them, and what a test
-//! reads of a highlighter.
+//! feature: the grammars that `just grammars` builds, loaders that have them, the documents of
+//! the benches, and what a test reads of a highlighter.
 
 use std::{cell::RefCell, sync::Arc};
 
 pub use crate::highlighter::testing::{epoch, highlights, is_current};
 use crate::{Grammar, LanguageTag, Loader, OverlaySource};
 
+pub mod documents;
 pub mod grammar;
 
 /// A loader that has the Rust grammar, and that grammar.

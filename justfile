@@ -140,6 +140,10 @@ prove *args: _kani
 bench *args: grammars
     cargo bench -p wend-core --bench session -- {{ args }}
 
+# Time the syntax layers on their own, over documents of each kind: just bench-syntax [args]
+bench-syntax *args: grammars
+    cargo bench -p wend-syntax --features testing --bench syntax -- {{ args }}
+
 # Time a key press to the written frame, and the frames per second: just bench-latency [args]
 bench-latency *args: grammars
     cargo bench -p wend --bench latency -- {{ args }}

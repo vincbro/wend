@@ -3513,6 +3513,7 @@ dependencies = [
 name = "wend-syntax"
 version = "0.0.1"
 dependencies = [
+ "criterion",
  "crop",
  "proptest",
  "thiserror",
