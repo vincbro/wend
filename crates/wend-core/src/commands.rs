@@ -31,12 +31,12 @@ pub(crate) fn command(action: &Action) -> Command {
 pub(crate) fn action(command: Command) -> Action {
     match command {
         Command::TextBox(action) => Action::TextBox(action),
-        Command::Owner(id) => owned(id),
+        Command::Owner(id) => action_of(id),
     }
 }
 
 /// The action `id` stands for.
-pub(crate) fn owned(id: CommandId) -> Action {
+pub(crate) fn action_of(id: CommandId) -> Action {
     let bound = bound();
     let index: usize = id.index().saturating_as();
     bound

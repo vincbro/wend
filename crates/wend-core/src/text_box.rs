@@ -197,7 +197,7 @@ impl TextBox {
                     self.insert_typed(key);
                 }
                 Command::TextBox(action) => self.perform(action),
-                Command::Owner(id) => requests.push(commands::owned(id)),
+                Command::Owner(id) => requests.push(commands::action_of(id)),
             }
         }
         self.keymap.give_back(pressed);
