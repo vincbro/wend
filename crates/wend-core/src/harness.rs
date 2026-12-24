@@ -283,7 +283,8 @@ impl HarnessSurface {
     }
 
     /// Renders docked `Progress` (left) and `Inbox` (right) sidebars in the spare margins of
-    /// `Scratch` when there is active work or open questions.
+    /// `Scratch`. `Progress` shows when there is active work or a task, and `Inbox` always shows,
+    /// saying so when it has no open question.
     pub(crate) fn render_scratch_sidebars(
         &mut self,
         scratch_area: Rect,
@@ -294,7 +295,7 @@ impl HarnessSurface {
         self.is_dirty = false;
         self.animator.clear_dirty();
         self.render_progress_sidebar(scratch_area, left_margin, false, canvas);
-        self.render_inbox_sidebar(scratch_area, right_margin, false, canvas);
+        self.render_inbox_sidebar(scratch_area, right_margin, true, canvas);
     }
 
     fn render_progress_sidebar(
