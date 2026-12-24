@@ -20,9 +20,9 @@ crop.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 toml_edit.workspace = true
-tree-sitter.workspace = true
 unicode-width.workspace = true
 wend-harness.workspace = true
+wend-syntax.workspace = true
 wend-term.workspace = true
 wend-text.workspace = true
 wend-ui.workspace = true
@@ -31,6 +31,7 @@ wend-widgets.workspace = true
 [dev-dependencies]
 criterion.workspace = true
 proptest.workspace = true
+wend-syntax = { workspace = true, features = ["testing"] }
 wend-term = { workspace = true, features = ["testing"] }
 wend-text = { workspace = true, features = ["testing"] }
 

@@ -11,7 +11,7 @@ use crate::{
 };
 
 mod trees;
-pub use trees::{KeyTrees, Target};
+pub use trees::Target;
 
 /// The combos of one mode and what each runs.
 pub type Bindings = BTreeMap<Chord, Actions>;

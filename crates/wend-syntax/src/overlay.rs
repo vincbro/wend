@@ -353,12 +353,12 @@ pub(super) fn ranges_without_children(node: Node<'_>, out: &mut Vec<Range>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::{Syntax, tests};
+    use crate::{Syntax, testing};
 
     /// The byte ranges of every node of `kind` in the Rust text `text`, without the named
     /// children, a list for each node.
     fn found(text: &str, kind: &str) -> Vec<Vec<(usize, usize)>> {
-        let (mut loader, grammar) = tests::rust();
+        let (mut loader, grammar) = testing::rust();
         let kinds = [grammar.language.id_for_node_kind(kind, true)];
         let mut syntax = Syntax::new(grammar);
         loader.parse(&Rope::from(text), &mut syntax).unwrap();

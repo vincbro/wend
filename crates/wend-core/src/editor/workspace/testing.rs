@@ -4,9 +4,10 @@
 use std::path::Path;
 
 use crop::Rope;
+use wend_syntax::Loader;
 
 use super::Workspace;
-use crate::{FilePath, scratch::Scratch, syntax::Loader};
+use crate::{FilePath, scratch::Scratch};
 
 /// Gives back the loader of `workspace`, so the next editor of a fuzz run starts without making
 /// one.

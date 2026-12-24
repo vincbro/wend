@@ -1,0 +1,45 @@
+[package]
+name = "wend-syntax"
+description = "The syntax of the text in wend's text boxes: tree-sitter grammars, injections and an incremental parse that follows a text's edits, handed out as the colours to paint."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["text-editor", "tree-sitter", "highlighting", "syntax"]
+categories = ["text-editors"]
+
+[lib]
+# Skip libtest's bench harness, the benches use criterion.
+bench = false
+
+# What the tests of the crates built on this one share: the grammars that `just grammars` builds,
+# a loader that has them, and what a test reads of a highlighter. A test turns it on with
+# `features = ["testing"]` in its dev-dependencies, so a build of wend leaves it out.
+[features]
+testing = ["dep:toml_edit"]
+
+[dependencies]
+crop.workspace = true
+thiserror.workspace = true
+toml_edit = { workspace = true, optional = true }
+tree-sitter.workspace = true
+wend-term.workspace = true
+wend-text.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+proptest.workspace = true
+toml_edit.workspace = true
+wend-term = { workspace = true, features = ["testing"] }
+wend-text = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true
+
+# The syntax layers on their own, over documents of each kind: `just bench-syntax`.
+[[bench]]
+name = "syntax"
+harness = false
+required-features = ["testing"]

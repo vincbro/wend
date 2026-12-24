@@ -3,14 +3,12 @@
 use std::num::NonZeroUsize;
 
 use proptest::{collection, prelude::*};
+use wend_syntax::Highlighter;
 use wend_term::{frame::Rect, testing};
 use wend_text::buffer::Buffer;
 
 use super::Scratch;
-use crate::{
-    config::Config, input::action::TextBoxAction, syntax::Highlighter,
-    text_box::fuzz::text_box_action,
-};
+use crate::{config::Config, input::action::TextBoxAction, text_box::fuzz::text_box_action};
 
 /// One public call on a scratch, with its arguments.
 #[derive(Debug, Clone)]

@@ -1,6 +1,7 @@
 use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 
 use crop::Rope;
+use wend_syntax::{Grammar, Highlighter, LanguageTag, Loader};
 use wend_term::{
     canvas::{Canvas, Element},
     frame::{CellPosition, Rect},
@@ -20,8 +21,6 @@ use crate::{
         action::{Action, TextBoxAction},
         key::Key,
     },
-    syntax,
-    syntax::{Grammar, Highlighter, LanguageTag, Loader},
     text_box::{TextBox, annotations::AnnotationList, hover_box::HoverBox},
 };
 
@@ -330,7 +329,7 @@ impl Scratch {
     }
 
     /// Brings the syntax of the shown text up to date with it, see `Highlighter::reparse`.
-    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> syntax::Result<()> {
+    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> wend_syntax::Result<()> {
         self.highlighted().reparse(loader)
     }
 
@@ -502,6 +501,7 @@ impl Scratch {
 
 #[cfg(test)]
 mod tests {
+    use wend_syntax::Highlighter;
     use wend_term::{
         frame::{Area, CellPosition, Frame},
         number,
@@ -517,7 +517,6 @@ mod tests {
     use super::*;
     use crate::{
         input::key::{Key, KeyCode},
-        syntax::Highlighter,
         text_box,
     };
 

@@ -1,3 +1,6 @@
+//! The syntax of a text: tree-sitter grammars, their injections and an incremental parse that
+//! follows the edits of a text, handed out as the colours to paint on it.
+
 use std::{fmt, mem, ops::Range, sync::Arc};
 
 use crop::Rope;
@@ -13,8 +16,8 @@ mod exports;
 mod fuzz;
 mod highlight;
 use highlight::tag_of_capture;
-pub(crate) mod highlighter;
-pub(crate) use highlighter::Highlighter;
+mod highlighter;
+pub use highlighter::Highlighter;
 mod injection;
 use injection::InjectedLayers;
 mod layer;
@@ -24,6 +27,8 @@ pub use loader::{Loader, OverlaySource};
 mod overlay;
 use overlay::OverlayLayer;
 mod rope;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
 /// Names a language, like `rust`. It is what a buffer is tagged with and what the frontend is
 /// asked to provide the grammar for.
@@ -116,7 +121,7 @@ type Span = (Range<usize>, Tag);
 ///
 /// After every call there is an overlay layer for each overlay of the grammar, in the same order,
 /// and a root layer that isn't stale has a tree. `check_invariants` checks them.
-pub(crate) struct Syntax {
+struct Syntax {
     root: Layer,
     overlays: Box<[OverlayLayer]>,
     injected: InjectedLayers,
@@ -132,7 +137,7 @@ pub(crate) struct Syntax {
 
 impl Syntax {
     #[must_use]
-    pub(crate) fn new(grammar: Arc<Grammar>) -> Self {
+    fn new(grammar: Arc<Grammar>) -> Self {
         let overlays = grammar
             .overlays
             .iter()
@@ -152,21 +157,21 @@ impl Syntax {
 
     /// Returns the language of the grammar this syntax parses with.
     #[must_use]
-    pub(crate) fn tag(&self) -> &LanguageTag {
+    fn tag(&self) -> &LanguageTag {
         self.root.grammar().tag()
     }
 
     /// Returns whether this is the syntax of `grammar` itself, and not of an older load of
     /// the same language.
     #[must_use]
-    pub(crate) fn is_of(&self, grammar: &Arc<Grammar>) -> bool {
+    fn is_of(&self, grammar: &Arc<Grammar>) -> bool {
         Arc::ptr_eq(self.root.grammar(), grammar)
     }
 
     /// Whether a parse has anything to do: the text changed since the trees were made, or a
     /// language the text names was resolved.
     #[must_use]
-    pub(crate) fn is_stale(&self) -> bool {
+    fn is_stale(&self) -> bool {
         self.root.is_stale()
             || self
                 .overlays
@@ -178,7 +183,7 @@ impl Syntax {
 
     /// Moves the trees along with `edit`, which says where it was in rows and columns as well as
     /// in bytes, so one that follows a buffer can do it with the edits the buffer listed.
-    pub(crate) fn apply(&mut self, edit: &InputEdit) {
+    fn apply(&mut self, edit: &InputEdit) {
         self.root.edit(edit);
         for overlay in &mut self.overlays {
             overlay.trees_mut().edit(edit);
@@ -188,7 +193,7 @@ impl Syntax {
     }
 
     /// Throws the trees away, for text that was replaced as a whole and has no edit to follow.
-    pub(crate) fn reset(&mut self) {
+    fn reset(&mut self) {
         self.root.reset();
         for overlay in &mut self.overlays {
             overlay.trees_mut().reset();
@@ -198,7 +203,7 @@ impl Syntax {
     }
 
     /// Checks the rules every function has to leave the syntax in. Debug builds only.
-    pub(crate) fn check_invariants(&self) {
+    fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
@@ -249,13 +254,13 @@ impl Syntax {
 
     /// The names of the languages the text uses, such as the one of a fenced block, that nothing
     /// has said what they mean yet. The injections of the grammar find them when it parses.
-    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+    fn waiting_injections(&self) -> impl Iterator<Item = &str> {
         self.injected.waiting()
     }
 
     /// Says which grammar the language `name` that the text uses is written with, none when no
     /// language has that name. The text of it is parsed from the next parse on.
-    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+    fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
         self.injected.resolve(name, grammar);
         self.check_invariants();
     }
@@ -267,7 +272,7 @@ impl Syntax {
     /// comes later is the more specific. The first ones can start before `bytes`. Where an
     /// overlay and the grammar it overlays start at the same byte, the overlay comes later, so
     /// it wins.
-    pub(crate) fn highlights<'a>(
+    fn highlights<'a>(
         &'a mut self,
         rope: &'a Rope,
         bytes: Range<usize>,
@@ -401,7 +406,7 @@ fn capture_highlight(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::{cell::RefCell, sync::Arc};
+    use std::sync::Arc;
 
     use wend_text::{
         buffer,
@@ -409,7 +414,7 @@ pub(crate) mod tests {
     };
 
     use super::*;
-    use crate::test_grammar;
+    use crate::testing::{self, grammar, rust, with_rust_in_strings};
 
     /// A buffer and the highlighter of it, as a document holds them, with the calls of both that
     /// the tests make by the names they have in the code.
@@ -442,7 +447,7 @@ pub(crate) mod tests {
             &mut self,
             bytes: Range<usize>,
         ) -> impl Iterator<Item = Span> + '_ {
-            highlighter::tests::highlights(&mut self.highlighter, &self.buffer, bytes)
+            testing::highlights(&mut self.highlighter, &self.buffer, bytes)
         }
 
         pub(crate) fn edit(&mut self, range: Range<usize>, text: &str) {
@@ -456,17 +461,6 @@ pub(crate) mod tests {
         pub(crate) fn update(&mut self, bytes: &[u8]) -> buffer::Result<()> {
             self.buffer.update(bytes)
         }
-    }
-
-    /// A loader that has the Rust grammar, and that grammar.
-    pub(crate) fn rust() -> (Loader, Arc<Grammar>) {
-        let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
-        let mut loader = Loader::new().unwrap();
-        let grammar = loader
-            .load(LanguageTag::new("rust"), &wasm, &highlights, b"", &[])
-            .unwrap();
-        (loader, grammar)
     }
 
     /// Moves the trees of `syntax` along with replacing `range` of `rope` with `text`, which is
@@ -571,47 +565,6 @@ pub(crate) mod tests {
             0,
             "the tree comes from the first parse"
         );
-    }
-
-    /// A loader and the Rust grammar, overlaid by Rust itself over what is inside a string, so
-    /// that the text of a string is highlighted as code as well. Its injections say the same
-    /// text is written in the language `inner`, which a test says is Rust.
-    pub(crate) fn rust_in_strings() -> (Loader, Arc<Grammar>) {
-        let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
-        let mut loader = Loader::new().unwrap();
-        let on = [Box::from("string_content")];
-        let overlays = [OverlaySource {
-            tag: LanguageTag::new("rust_in_strings"),
-            wasm: &wasm,
-            highlights: &highlights,
-            on: &on,
-        }];
-        let injections =
-            b"((string_content) @injection.content (#set! injection.language \"inner\"))";
-        let grammar = loader
-            .load(
-                LanguageTag::new("rust"),
-                &wasm,
-                &highlights,
-                injections,
-                &overlays,
-            )
-            .unwrap();
-        (loader, grammar)
-    }
-
-    thread_local! {
-        static RUST_IN_STRINGS: (RefCell<Loader>, Arc<Grammar>) = {
-            let (loader, grammar) = rust_in_strings();
-            (RefCell::new(loader), grammar)
-        };
-    }
-
-    /// Runs `test` with the grammar of `rust_in_strings` and its loader, which each thread builds
-    /// once, as loading two grammars takes far longer than a test case.
-    pub(crate) fn with_rust_in_strings<R>(test: impl FnOnce(&mut Loader, &Arc<Grammar>) -> R) -> R {
-        RUST_IN_STRINGS.with(|(loader, grammar)| test(&mut loader.borrow_mut(), grammar))
     }
 
     /// A buffer of Rust code with the overlay of `rust_in_strings`, parsed.
@@ -783,7 +736,7 @@ pub(crate) mod tests {
     /// is written in the language `inner`.
     fn rust_with_injections() -> (Loader, Arc<Grammar>) {
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let injections =
             b"((string_content) @injection.content (#set! injection.language \"inner\"))";
         let mut loader = Loader::new().unwrap();
@@ -918,7 +871,7 @@ pub(crate) mod tests {
     /// `dup`, and an overlay of the same name over the same text.
     fn rust_overlaid_and_injected_as(name: &str) -> (Loader, Arc<Grammar>) {
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let injections =
             format!("((string_content) @injection.content (#set! injection.language \"{name}\"))");
         let on = [Box::from("string_content")];
@@ -1001,3 +954,8 @@ pub(crate) mod tests {
         syntax.check_invariants();
     }
 }
+
+/// Runs the examples in the README as doctests, so they can't go stale.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

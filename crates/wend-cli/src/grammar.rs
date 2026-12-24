@@ -18,10 +18,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use wend_core::{
-    config::{Build, Config, Files, Grammar, Mode, Part},
-    syntax::{LanguageTag, Loader},
-};
+use wend_core::config::{Build, Config, Files, Grammar, Mode, Part};
+use wend_syntax::{LanguageTag, Loader};
 
 use crate::{config, language::Languages, resolve};
 
@@ -623,13 +621,10 @@ fn git_output(directory: &Path, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// The Rust grammar of the tests, read from the cache `just grammars` fills.
-#[cfg(test)]
-#[path = "../../wend-core/tests/support/grammar.rs"]
-mod test_grammar;
-
 #[cfg(test)]
 mod tests {
+    use wend_syntax::testing::grammar;
+
     use super::*;
 
     /// An empty folder of the test's own, which is removed when it ends.
@@ -697,7 +692,7 @@ mod tests {
 
     /// A folder with the Rust grammar's wasm in it, to build from.
     fn folder_with_wasm(home: &Folder, highlights: &str) -> PathBuf {
-        let (wasm, _) = test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let (wasm, _) = grammar::rust_grammar().expect("the grammar of the tests is built");
         let folder = home.path("rust-source");
         fs::create_dir_all(&folder).unwrap();
         fs::write(folder.join("rust.wasm"), wasm).unwrap();
@@ -830,7 +825,7 @@ mod tests {
     #[test]
     fn files_that_are_built_are_copied_from_next_to_the_config() {
         let home = Folder::new("path");
-        let (wasm, _) = test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let (wasm, _) = grammar::rust_grammar().expect("the grammar of the tests is built");
         fs::create_dir_all(home.path("config")).unwrap();
         fs::write(home.path("config/mine.wasm"), wasm).unwrap();
         fs::write(home.path("config/mine.scm"), "(identifier) @variable").unwrap();
@@ -847,7 +842,7 @@ mod tests {
 
     /// A git repository with the Rust wasm and a query committed, and its commit.
     fn repository(home: &Folder) -> (PathBuf, String) {
-        let (wasm, _) = test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let (wasm, _) = grammar::rust_grammar().expect("the grammar of the tests is built");
         let repository = home.path("repository");
         fs::create_dir_all(&repository).unwrap();
         fs::write(repository.join("rust.wasm"), wasm).unwrap();
@@ -904,7 +899,7 @@ mod tests {
 
     /// Two grammars built from folders, the second using the highlights of the first.
     fn pair(home: &Folder, base_query: &str, derived_query: &str) -> String {
-        let (wasm, _) = test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let (wasm, _) = grammar::rust_grammar().expect("the grammar of the tests is built");
         for (name, query) in [("base", base_query), ("derived", derived_query)] {
             let folder = home.path(name);
             fs::create_dir_all(&folder).unwrap();

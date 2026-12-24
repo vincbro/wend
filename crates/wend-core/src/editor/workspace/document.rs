@@ -1,15 +1,13 @@
 use std::{path::Path, sync::Arc};
 
 use crop::Rope;
+use wend_syntax::{Grammar, Highlighter, LanguageTag};
 use wend_text::{
     buffer,
     buffer::{Buffer, Change},
 };
 
-use crate::{
-    FilePath,
-    syntax::{Grammar, Highlighter, LanguageTag},
-};
+use crate::FilePath;
 
 /// The file a document is of: the path it is known by, and the name it was asked for by, which
 /// is the one the user is shown.

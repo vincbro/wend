@@ -20,8 +20,8 @@ use serde::{Deserialize, de::IntoDeserializer};
 use wend_core::{
     config::{self, Grammar, Grammars, LanguageSettings, Resolvable, Server, Servers},
     input::{Failure, GrammarFiles, Input, Message, OverlayFiles},
-    syntax::LanguageTag,
 };
+use wend_syntax::LanguageTag;
 
 use crate::{
     config as cli_config, grammar,

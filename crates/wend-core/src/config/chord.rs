@@ -1,10 +1,11 @@
 use std::{fmt, result, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use wend_widgets::keys::KeyPattern;
 
 use crate::{
     config::{Error, Result, notation},
-    input::key::{Key, KeyCode, KeyPattern},
+    input::key::{Key, KeyCode},
 };
 
 /// One step of a chord.
@@ -25,7 +26,7 @@ pub struct Chord(Box<[Stroke]>);
 impl Chord {
     /// The steps of the chord, with `leader` where it says `<leader>`.
     #[must_use]
-    pub fn patterns(&self, leader: Key) -> Box<[KeyPattern]> {
+    pub(crate) fn patterns(&self, leader: Key) -> Box<[KeyPattern]> {
         self.0
             .iter()
             .map(|stroke| match *stroke {
