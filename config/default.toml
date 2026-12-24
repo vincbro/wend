@@ -13,7 +13,8 @@ border = "rounded"
 # `<esc>` `<enter>` `<tab>` `<backspace>` `<space>` for the named keys, `<lt>` for `<`
 # and `<leader>` for the leader key. An action is a name, or a list of names that run
 # in order. Bind a combo to `[]` to remove it. A combo can't also be the start of a
-# longer one, so unbind `gs` and `ge` before binding `g`.
+# longer one, so before binding `g` or `f` alone, unbind every combo that starts with it,
+# such as `gs` or `f<char>`.
 [keys]
 # The key `<leader>` stands for in a combo.
 leader = "<space>"
