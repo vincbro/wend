@@ -3,15 +3,17 @@ use wend_term::{
     frame::{Area, Rect},
     theme::Tag,
 };
-use wend_text::buffer::Buffer;
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
 use wend_widgets::{
+    keys::Keymap,
     outline,
     window::{Shape, Share},
 };
 
-use super::{Overlay, Result, keymap::Keymap};
+use super::{Overlay, Result};
 use crate::{
+    commands,
     config::{Config, Target},
     input::{
         action::{Action, OverlayAction, OverlayKind},
@@ -50,7 +52,7 @@ impl TestOverlay {
         Ok(Self {
             left: view(LEFT, config)?,
             right: view(RIGHT, config)?,
-            keymap: Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?),
+            keymap: keymap(config)?,
         })
     }
 }
@@ -63,11 +65,11 @@ impl Overlay for TestOverlay {
     /// added to `requests`, which this clears first.
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         requests.clear();
-        let was_pending = self.keymap.is_pending();
-        for action in self.keymap.press(key) {
-            match action {
-                Action::Editor(_) => requests.push(action.clone()),
-                Action::Overlay(OverlayAction::Test(action)) => match *action {},
+        let was_pending = self.keymap.is_pending(Mode::Normal);
+        for &command in self.keymap.press(Mode::Normal, key) {
+            match commands::action(command) {
+                action @ Action::Editor(_) => requests.push(action),
+                Action::Overlay(OverlayAction::Test(action)) => match action {},
                 // The overlay's table can't bind the groups of the scratch, of a text box or of other overlays
                 Action::Overlay(
                     OverlayAction::Command(_)
@@ -89,7 +91,7 @@ impl Overlay for TestOverlay {
                 | Action::TextBox(_) => {}
             }
         }
-        if was_pending || self.keymap.is_pending() || !requests.is_empty() {
+        if was_pending || self.keymap.is_pending(Mode::Normal) || !requests.is_empty() {
             Ok(Handled::Consumed)
         } else {
             Ok(Handled::Ignored)
@@ -102,7 +104,7 @@ impl Overlay for TestOverlay {
 
     /// Follows `config` from now on: the keys of the overlay and of both windows.
     fn set_config(&mut self, config: &Config) -> Result<()> {
-        self.keymap = Keymap::new(config.keys.overlay_tree(OverlayKind::Test)?);
+        self.keymap = keymap(config)?;
         self.left.set_config(config)?;
         Ok(self.right.set_config(config)?)
     }
@@ -135,6 +137,12 @@ impl Element for TestOverlay {
             canvas.child(text_box, pane.inset(1));
         }
     }
+}
+
+/// The keys of the overlay, which has no modes and reads the normal one.
+fn keymap(config: &Config) -> Result<Keymap> {
+    let trees = config.keys.trees(Target::Overlay(OverlayKind::Test))?;
+    Ok(Keymap::new(trees))
 }
 
 /// A view that shows `text`, as big as the rect it is drawn in.
