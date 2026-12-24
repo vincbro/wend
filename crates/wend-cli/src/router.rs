@@ -191,8 +191,9 @@ mod tests {
 
     use wend_core::{
         FilePath, Rope, config::Config, input::action::SearchKind, output::SaveTarget,
-        server::ServerState, syntax::LanguageTag,
+        server::ServerState,
     };
+    use wend_syntax::LanguageTag;
     use wend_term::frame::Area;
 
     use super::*;

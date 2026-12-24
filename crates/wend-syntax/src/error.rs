@@ -2,7 +2,7 @@ use std::{result, str};
 
 use tree_sitter::wasmtime;
 
-use crate::syntax::LanguageTag;
+use crate::LanguageTag;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

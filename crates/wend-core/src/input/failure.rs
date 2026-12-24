@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::syntax::LanguageTag;
+use wend_syntax::LanguageTag;
 
 /// What the frontend failed to do, which the editor shows to the user and recovers from.
 ///

@@ -57,7 +57,7 @@ struct Followed {
 /// gives it another buffer gives it another highlighter, or the trees of one text are moved along
 /// with the edits of another. `check_invariants` and `check_follows` check it.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Highlighter {
+pub struct Highlighter {
     language: Option<LanguageTag>,
     syntax: Option<Syntax>,
     epoch: u64,
@@ -76,19 +76,19 @@ pub(crate) struct Highlighter {
 impl Highlighter {
     /// A highlighter of text in no language.
     #[must_use]
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self::default()
     }
 
     /// The language the text is written in, whether or not its grammar is loaded yet.
     #[must_use]
-    pub(crate) fn language(&self) -> Option<&LanguageTag> {
+    pub fn language(&self) -> Option<&LanguageTag> {
         self.language.as_ref()
     }
 
     /// Sets the language the text is written in. A different language drops the syntax, which
     /// came from the old grammar, until the grammar of the new one is attached.
-    pub(crate) fn set_language(&mut self, language: Option<LanguageTag>) {
+    pub fn set_language(&mut self, language: Option<LanguageTag>) {
         if language != self.language && self.syntax.take().is_some() {
             self.epoch += 1;
         }
@@ -98,7 +98,7 @@ impl Highlighter {
 
     /// Gives it `grammar` to parse and highlight with, if it is the grammar of its language.
     /// Anything else, and the grammar it already has, changes nothing.
-    pub(crate) fn attach(&mut self, grammar: &Arc<Grammar>) {
+    pub fn attach(&mut self, grammar: &Arc<Grammar>) {
         if self.language.as_ref() != Some(grammar.tag()) {
             return;
         }
@@ -117,13 +117,13 @@ impl Highlighter {
 
     /// The names of the languages the text uses that nothing has said what they mean yet, such
     /// as the `rust` of a fenced block of Markdown. See `Syntax::waiting_injections`.
-    pub(crate) fn waiting_injections(&self) -> impl Iterator<Item = &str> {
+    pub fn waiting_injections(&self) -> impl Iterator<Item = &str> {
         self.syntax.iter().flat_map(Syntax::waiting_injections)
     }
 
     /// Says which grammar the language `name` that the text uses is written with, none when no
     /// language has that name. See `Syntax::resolve_injection`.
-    pub(crate) fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
+    pub fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
         if let Some(syntax) = &mut self.syntax {
             syntax.resolve_injection(name, grammar);
             self.epoch += 1;
@@ -169,7 +169,7 @@ impl Highlighter {
     /// Brings the trees up to date with `buffer`, the text this is of. Does nothing for plain
     /// text, or when the trees already are. Returns whether the highlights may differ now, which
     /// is when a parse had something to do, for whoever draws them to draw them again.
-    pub(crate) fn reparse(&mut self, buffer: &Buffer, loader: &mut Loader) -> Result<bool> {
+    pub fn reparse(&mut self, buffer: &Buffer, loader: &mut Loader) -> Result<bool> {
         self.follow(buffer);
         let epoch = self.epoch;
         let result = match &mut self.syntax {
@@ -192,7 +192,7 @@ impl Highlighter {
     /// what it was made from, so a frame with nothing changed (a cursor that moves, a mode that
     /// changes) asks the syntax for nothing. It is the only one that sets the layer, and `forget`
     /// says it is not the one that was made.
-    pub(crate) fn push(&mut self, text: &mut Text) {
+    pub fn push(&mut self, text: &mut Text) {
         let made = self.made_for(text);
         if self.made.as_ref() == Some(&made) {
             return;
@@ -232,13 +232,17 @@ impl Highlighter {
     /// Says the layer of words is not the one that was made, since the text it is in was
     /// replaced or is another. The next `push` makes one. A holder that moves the buffer and its
     /// highlighter into another text calls it, since that clears the layers of the text.
-    pub(crate) fn forget(&mut self) {
+    pub fn forget(&mut self) {
         self.made = None;
     }
 
     /// Checks the rules every public call has to leave the highlighter in that don't need the
     /// buffer. Debug builds only.
-    pub(crate) fn check_invariants(&self) {
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, if one of the rules of the type doesn't hold.
+    pub fn check_invariants(&self) {
         if !cfg!(debug_assertions) {
             return;
         }
@@ -261,7 +265,12 @@ impl Highlighter {
     /// Checks `check_invariants` and the rules that tie it to `buffer`, the text it is of: the
     /// trees and the layer of words are only made from that buffer, and never from a version it
     /// has not got to. Debug builds only.
-    pub(crate) fn check_follows(&self, buffer: &Buffer) {
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, if one of the rules doesn't hold, such as a highlighter that was given
+    /// another buffer than the one it followed.
+    pub fn check_follows(&self, buffer: &Buffer) {
         if !cfg!(debug_assertions) {
             return;
         }
@@ -274,7 +283,7 @@ impl Highlighter {
                     .as_ref()
                     .is_none_or(|made| made.buffer == buffer.id()),
             "a highlighter is of one buffer, and a holder that gives it another buffer gives it \
-             another highlighter too (`Highlighted::open`)"
+             another highlighter too"
         );
         assert!(
             self.followed
@@ -289,14 +298,54 @@ impl Highlighter {
     }
 }
 
-#[cfg(test)]
-mod fuzz;
+/// What the tests of a holder of a highlighter read of it, which `crate::testing` hands out. It is
+/// a child of this module, as what it reads is private.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) mod testing {
+    use std::ops::Range;
+
+    use wend_term::theme::Tag;
+    use wend_text::{buffer::Buffer, text::Text};
+
+    use super::Highlighter;
+
+    /// The epoch of `highlighter`, which says when its highlights changed in a way the version
+    /// of its buffer doesn't.
+    #[must_use]
+    pub fn epoch(highlighter: &Highlighter) -> u64 {
+        highlighter.epoch
+    }
+
+    /// Whether the layer of words is the one `text`, as it is laid out, needs, which is when a
+    /// push keeps it.
+    #[must_use]
+    pub fn is_current(highlighter: &Highlighter, text: &Text) -> bool {
+        highlighter.made.as_ref() == Some(&highlighter.made_for(text))
+    }
+
+    /// The highlights of the text of `buffer` that touch `bytes`, in the order they start, with
+    /// the nested ones as they are. There are none for plain text, or before the first parse.
+    pub fn highlights<'a>(
+        highlighter: &'a mut Highlighter,
+        buffer: &'a Buffer,
+        bytes: Range<usize>,
+    ) -> impl Iterator<Item = (Range<usize>, Tag)> + 'a {
+        highlighter.follow(buffer);
+        highlighter
+            .syntax
+            .as_mut()
+            .map(|syntax| syntax.highlights(buffer.rope(), bytes))
+            .into_iter()
+            .flatten()
+    }
+}
 
 #[cfg(test)]
 pub(crate) mod tests {
     use wend_term::{
         canvas::Canvas,
         frame::{CellPosition, Frame},
+        testing::probe,
     };
     use wend_text::{
         Mode, TextAction,
@@ -306,36 +355,14 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::{
-        probe,
-        syntax::{Span, tests as syntax_tests, tests::Pair},
-        test_grammar,
+        Span,
+        testing::{grammar, is_current, rust, with_rust_in_strings},
+        tests::{Pair, rust_buffer},
     };
 
-    /// The highlights of the text of `buffer` that touch `bytes`, see `Syntax::highlights`. There
-    /// are none for plain text, or before the first parse.
-    pub(in crate::syntax) fn highlights<'a>(
-        highlighter: &'a mut Highlighter,
-        buffer: &'a Buffer,
-        bytes: Range<usize>,
-    ) -> impl Iterator<Item = Span> + 'a {
-        highlighter.follow(buffer);
-        highlighter
-            .syntax
-            .as_mut()
-            .map(|syntax| syntax.highlights(buffer.rope(), bytes))
-            .into_iter()
-            .flatten()
-    }
-
     /// The syntax of `highlighter`, none for plain text and until the grammar is attached.
-    pub(in crate::syntax) fn syntax_of(highlighter: &Highlighter) -> Option<&Syntax> {
+    pub(crate) fn syntax_of(highlighter: &Highlighter) -> Option<&Syntax> {
         highlighter.syntax.as_ref()
-    }
-
-    /// The epoch of `highlighter`, which says when its highlights changed in a way the version of
-    /// its buffer doesn't.
-    pub(crate) fn epoch(highlighter: &Highlighter) -> u64 {
-        highlighter.epoch
     }
 
     /// A text of Rust code, the highlighter of its buffer and the loader that parses it, drawn
@@ -352,7 +379,7 @@ pub(crate) mod tests {
     impl Shown {
         /// A text of Rust code `cols` wide and `rows` tall with its syntax attached and parsed.
         fn rust(source: &str, cols: u16, rows: u16) -> Self {
-            let (loader, grammar) = syntax_tests::rust();
+            let (loader, grammar) = rust();
             let mut shown = Self {
                 text: testing::text(source, cols, rows),
                 highlighter: Highlighter::new(),
@@ -391,7 +418,7 @@ pub(crate) mod tests {
             let theme = probe::theme();
             let mut canvas = Canvas::root(&mut frame, &theme);
             let cursor = self.text.lay_out(rect);
-            self.remade += usize::from(!self.is_current());
+            self.remade += usize::from(!is_current(&self.highlighter, &self.text));
             self.highlighter.push(&mut self.text);
             self.text.draw(rect, cursor, &mut canvas);
             frame
@@ -402,12 +429,6 @@ pub(crate) mod tests {
                 .iter()
                 .map(|paint| (paint.range.start, paint.range.end, paint.tag))
                 .collect()
-        }
-
-        /// Whether the layer of words is the one the text, as it is laid out, needs, which is
-        /// when a push keeps it.
-        fn is_current(&self) -> bool {
-            self.highlighter.made.as_ref() == Some(&self.highlighter.made_for(&self.text))
         }
 
         fn made(&self) -> usize {
@@ -757,7 +778,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_grammar_that_comes_after_the_text_colors_it() {
-        let (loader, grammar) = syntax_tests::rust();
+        let (loader, grammar) = rust();
         let mut shown = Shown::plain("fn a() {}", 20, 2);
         shown.loader = loader;
         shown
@@ -856,7 +877,7 @@ pub(crate) mod tests {
     #[test]
     #[should_panic(expected = "a highlighter is of one buffer")]
     fn parsing_another_buffer_is_refused_though_its_version_is_the_same() {
-        let (mut loader, pair) = syntax_tests::rust_buffer("fn a() {}");
+        let (mut loader, pair) = rust_buffer("fn a() {}");
         let mut highlighter = pair.highlighter;
         let other = Buffer::from("fn a() {}");
         assert_eq!(other.version(), pair.buffer.version());
@@ -876,12 +897,12 @@ pub(crate) mod tests {
 
     /// A pair of Rust code with the Rust grammar attached, and its loader.
     fn pair(text: &str) -> (Loader, Pair) {
-        syntax_tests::rust_buffer(text)
+        rust_buffer(text)
     }
 
     #[test]
     fn attach_takes_only_the_grammar_of_the_language() {
-        let (_, grammar) = syntax_tests::rust();
+        let (_, grammar) = rust();
         let mut highlighter = Highlighter::new();
 
         highlighter.attach(&grammar);
@@ -925,7 +946,7 @@ pub(crate) mod tests {
         let text = "fn a() {}";
         let (mut loader, mut pair) = pair(text);
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let newer = loader
             .load(LanguageTag::new("rust"), &wasm, &highlights, b"", &[])
             .unwrap();
@@ -1025,7 +1046,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_epoch_goes_up_when_the_highlights_change_and_the_text_does_not() {
-        let (mut loader, grammar) = syntax_tests::rust();
+        let (mut loader, grammar) = rust();
         let buffer = Buffer::from("fn a() {}");
         let mut highlighter = Highlighter::new();
         let mut last = highlighter.epoch;
@@ -1052,7 +1073,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_epoch_stays_when_the_highlights_do() {
-        let (mut loader, grammar) = syntax_tests::rust();
+        let (mut loader, grammar) = rust();
         let buffer = Buffer::from("fn a() {}");
         let mut highlighter = Highlighter::new();
         highlighter.set_language(Some(LanguageTag::new("rust")));
@@ -1123,7 +1144,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_language_the_text_names_waits_until_it_is_told_what_it_is() {
-        syntax_tests::with_rust_in_strings(|loader, grammar| {
+        with_rust_in_strings(|loader, grammar| {
             let text = "let s = \"fn a() {}\";";
             let mut pair = Pair::new(text, Some("rust"));
             pair.attach(grammar);

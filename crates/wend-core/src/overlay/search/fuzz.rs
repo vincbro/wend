@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use proptest::{collection, prelude::*};
+use wend_syntax::Highlighter;
 use wend_term::{
     canvas::Canvas,
     frame::{Area, Frame, Rect},
@@ -20,7 +21,6 @@ use crate::{
         key::{Key, KeyCode},
     },
     overlay::Overlay,
-    syntax::Highlighter,
 };
 
 #[derive(Debug, Clone)]

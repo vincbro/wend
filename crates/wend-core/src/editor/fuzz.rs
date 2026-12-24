@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path, ti
 
 use crop::Rope;
 use proptest::{collection, prelude::*};
+use wend_syntax::{LanguageTag, Loader};
 use wend_term::{
     frame::{Area, Frame},
     testing,
@@ -26,7 +27,6 @@ use crate::{
     output::Output,
     places::Places,
     server::{ServerKey, ServerState},
-    syntax::{LanguageTag, Loader},
     text_box,
 };
 

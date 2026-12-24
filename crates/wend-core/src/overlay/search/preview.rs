@@ -1,5 +1,6 @@
 use std::{path::Path, time::Duration};
 
+use wend_syntax::Highlighter;
 use wend_term::{
     canvas::{Canvas, Element},
     frame::{Area, Rect},
@@ -16,7 +17,6 @@ use crate::{
         key::Key,
     },
     overlay::Result,
-    syntax::Highlighter,
     text_box::TextBox,
 };
 

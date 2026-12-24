@@ -30,16 +30,12 @@ use wend_core::{
         key::{Key, KeyCode},
     },
     output::Output,
-    syntax::LanguageTag,
 };
+use wend_syntax::{LanguageTag, testing::grammar};
 use wend_term::{
     frame::{Area, Frame},
     screen::Screen,
 };
-
-// The Rust grammar of the benches, read from the cache `just grammars` fills
-#[path = "../../wend-core/tests/support/grammar.rs"]
-mod grammar;
 
 // The frontend's own modules, so the bench times the code that ships
 // These files carry unit tests that the bench, with no test harness, never runs
