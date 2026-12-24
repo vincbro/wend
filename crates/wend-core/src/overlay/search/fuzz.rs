@@ -4,21 +4,23 @@
 use std::time::Duration;
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::Theme,
+};
+use wend_text::buffer::Buffer;
 
 use super::SearchOverlay;
 use crate::{
-    buffer::Buffer,
     config::Config,
-    frame::{Area, Frame, Rect},
     input::{
         action::SearchKind,
         key::{Key, KeyCode},
     },
-    layout::Canvas,
     overlay::Overlay,
     syntax::Highlighter,
-    text::fuzz as text_fuzz,
-    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -39,15 +41,15 @@ fn call() -> impl Strategy<Value = Call> {
     let id = 0..=4u64;
     prop_oneof![
         2 => kind.prop_map(Call::Open),
-        3 => (id.clone(), text_fuzz::text()).prop_map(|(id, text)| Call::Found(id, text)),
+        3 => (id.clone(), testing::text()).prop_map(|(id, text)| Call::Found(id, text)),
         1 => id.prop_map(Call::Failed),
         6 => key.prop_map(Call::Key),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
         // Wide enough for a preview, which the areas of a text box mostly aren't
         2 => (118..200u16, 0..40u16).prop_map(|(cols, rows)| Call::Render(Area::new(cols, rows))),
         2 => (0..400u64).prop_map(Call::Tick),
         1 => Just(Call::TakePreviewRequest),
-        2 => (0..=6u64, text_fuzz::text()).prop_map(|(id, text)| Call::ShowPreview(id, text)),
+        2 => (0..=6u64, testing::text()).prop_map(|(id, text)| Call::ShowPreview(id, text)),
     ]
 }
 

@@ -5,6 +5,7 @@
 
 use serde::Deserialize;
 use toml_edit::{DocumentMut, Item, Table, de};
+use wend_term::canvas::Border;
 
 mod actions;
 mod chord;
@@ -28,8 +29,8 @@ pub use resolvable::Resolvable;
 pub use runners::{Runner, Runners};
 pub use servers::{Server, Servers, Value};
 pub use settings::{
-    Animation, Border, Completion, Diagnostics, Harness, Hover, LanguageSettings, Level,
-    LineNumbers, Messages, Millis, Motion, Scroll, Search, Text,
+    Animation, Completion, Diagnostics, Harness, Hover, LanguageSettings, Level, LineNumbers,
+    Messages, Millis, Motion, Scroll, Search, Text,
 };
 
 /// The default config as a file, with a comment on every setting. A config file only needs to

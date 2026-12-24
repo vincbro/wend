@@ -11,7 +11,7 @@ use std::{
 use anyhow::{Context, Result};
 use wend_core::{
     FilePath,
-    actions::{ActionsAnswer, Change, CodeAction, TextEdit},
+    actions::{ActionsAnswer, Change, CodeAction},
     config::Config,
     diagnostics::{Diagnostic, Position, Severity, Unit},
     editor::Editor,
@@ -23,7 +23,6 @@ use wend_core::{
     output::{HarnessOutput, Output},
     places::Places,
     server::{ServerKey, ServerState},
-    theme::Theme,
 };
 use wend_harness::{
     Event as HarnessEvent, InboxItem, InboxStatus, InputKind, InputOption, InputRequest,
@@ -35,7 +34,9 @@ use wend_term::{
     frame::{Area, Cell, CellPosition, Frame, Grapheme, Layer},
     screen::{self, Screen, TerminalGuard},
     style::{Color, Modifiers, Style},
+    theme::Theme,
 };
+use wend_text::text::TextEdit;
 
 use crate::{config, input};
 

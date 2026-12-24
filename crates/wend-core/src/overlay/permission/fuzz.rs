@@ -4,14 +4,14 @@ use std::path::Path;
 
 use proptest::prelude::*;
 use wend_harness::{InputKind, InputOption, OptionKind, Orchestra, Task};
-
-use super::*;
-use crate::{
+use wend_term::{
+    canvas::Canvas,
     frame::{Area, Frame},
-    layout::Canvas,
-    overlay::Overlay,
     theme::Theme,
 };
+
+use super::*;
+use crate::overlay::Overlay;
 
 #[derive(Debug, Clone)]
 enum Call {

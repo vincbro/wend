@@ -4,17 +4,19 @@
 use std::path::Path;
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::Theme,
+};
 
 use super::ServerLogOverlay;
 use crate::{
     config::Config,
-    frame::{Area, Frame, Rect},
     input::key::{Key, KeyCode},
-    layout::Canvas,
     overlay::Overlay,
     server::ServerKey,
-    text::fuzz as text_fuzz,
-    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -28,10 +30,10 @@ enum Call {
 fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     prop_oneof![
-        1 => text_fuzz::text().prop_map(Call::Fill),
-        2 => text_fuzz::text().prop_map(Call::Append),
+        1 => testing::text().prop_map(Call::Fill),
+        2 => testing::text().prop_map(Call::Append),
         4 => key.prop_map(Call::Key),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
     ]
 }
 

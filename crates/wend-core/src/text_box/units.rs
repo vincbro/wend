@@ -2,9 +2,8 @@
 //! is a unit on both axes.
 
 use az::SaturatingAs;
+use wend_term::frame::{Area, Rect};
 use wend_ui::Fixed;
-
-use crate::frame::{Area, Rect};
 
 pub(super) fn from_cells(cells: u16) -> Fixed {
     Fixed::from_units(i32::from(cells))

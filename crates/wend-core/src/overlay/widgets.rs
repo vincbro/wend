@@ -10,23 +10,27 @@
 
 use az::SaturatingAs;
 use wend_harness::{TaskRecord, TaskStatus};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
 
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     highlighted::Highlighted,
     input::{
-        Mode,
         action::Action,
         key::{Key, KeyCode},
     },
-    layout::{self, Canvas, Element, divider},
-    overlay::{self, Result},
+    layout,
+    layout::divider,
+    overlay,
+    overlay::Result,
     syntax::Highlighter,
     text_box::{StyledText, TextBox},
-    theme::Tag,
 };
 
 /// Minimum spare margin columns required to dock a [`SidePanel`].

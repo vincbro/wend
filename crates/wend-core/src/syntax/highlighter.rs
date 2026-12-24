@@ -4,12 +4,14 @@
 
 use std::{ops::Range, sync::Arc};
 
-use super::{Grammar, LanguageTag, Loader, Result, Syntax, rope};
-use crate::{
+use wend_term::theme::Tag;
+use wend_text::{
     buffer::Buffer,
-    text::{self, Paint, PaintSource, Text},
-    theme::Tag,
+    text,
+    text::{Paint, PaintSource, Text},
 };
+
+use super::{Grammar, LanguageTag, Loader, Result, Syntax, rope};
 
 /// What the layer of words was made from. The highlights of a range of a buffer are the same for
 /// as long as its version and the epoch of its syntax are, so a layer made from the same buffer,
@@ -292,22 +294,21 @@ mod fuzz;
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use wend_term::{
+        canvas::Canvas,
+        frame::{CellPosition, Frame},
+    };
+    use wend_text::{
+        Mode, TextAction,
+        buffer::Buffer,
+        text::{Direction, Motion, testing},
+    };
+
     use super::*;
     use crate::{
-        buffer::Buffer,
-        frame::{CellPosition, Frame},
-        input::{Mode, action::TextAction},
-        layout::Canvas,
         probe,
-        syntax::{
-            Span,
-            tests::{self as syntax_tests, Pair},
-        },
+        syntax::{Span, tests as syntax_tests, tests::Pair},
         test_grammar,
-        text::{
-            Direction, Motion,
-            tests::{paints_of, text},
-        },
     };
 
     /// The highlights of the text of `buffer` that touch `bytes`, see `Syntax::highlights`. There
@@ -353,7 +354,7 @@ pub(crate) mod tests {
         fn rust(source: &str, cols: u16, rows: u16) -> Self {
             let (loader, grammar) = syntax_tests::rust();
             let mut shown = Self {
-                text: text(source, cols, rows),
+                text: testing::text(source, cols, rows),
                 highlighter: Highlighter::new(),
                 loader,
                 remade: 0,
@@ -369,7 +370,7 @@ pub(crate) mod tests {
         /// A text in no language, which nothing is attached to.
         fn plain(source: &str, cols: u16, rows: u16) -> Self {
             Self {
-                text: text(source, cols, rows),
+                text: testing::text(source, cols, rows),
                 highlighter: Highlighter::new(),
                 loader: Loader::new().unwrap(),
                 remade: 0,
@@ -397,7 +398,7 @@ pub(crate) mod tests {
         }
 
         fn words(&self) -> Vec<(usize, usize, Tag)> {
-            paints_of(&self.text, PaintSource::Words)
+            testing::paints_of(&self.text, PaintSource::Words)
                 .iter()
                 .map(|paint| (paint.range.start, paint.range.end, paint.tag))
                 .collect()
@@ -868,7 +869,7 @@ pub(crate) mod tests {
     fn a_layer_made_from_another_buffer_is_refused() {
         let mut shown = Shown::rust("fn a() {}", 20, 2);
         shown.rendered();
-        let mut other = text("fn a() {}", 20, 2);
+        let mut other = testing::text("fn a() {}", 20, 2);
 
         shown.highlighter.push(&mut other);
     }

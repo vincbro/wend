@@ -156,11 +156,12 @@ fn one_line(text: &str) -> &str {
 mod tests {
     use std::path::Path;
 
+    use wend_term::frame::Area;
+
     use super::*;
     use crate::{
         config::Config,
         diagnostics::{Diagnostic, Position, Severity, Unit},
-        frame::Area,
         input::{
             Input,
             action::{Action, EditorAction},

@@ -7,6 +7,12 @@ use std::{
     result,
 };
 
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::Mode;
 use wend_ui::Handled;
 
 use super::{
@@ -16,17 +22,14 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Rect},
     highlighted::Highlighted,
     input::{
-        DirEntry, Mode, PreviewFile,
+        DirEntry, PreviewFile,
         action::{Action, EditorAction, ExplorerAction, OverlayAction, OverlayKind},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element},
     output::Output,
     text_box::{StyledText, TextBox},
-    theme::Tag,
 };
 
 /// Preview request IDs used by `ExplorerOverlay` sit in a disjoint high range so they never

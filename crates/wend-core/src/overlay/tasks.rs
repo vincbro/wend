@@ -1,6 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
 use wend_harness::{TaskRecord, TaskStatus};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::Mode;
 use wend_ui::Handled;
 
 use super::{
@@ -12,17 +18,14 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::{Action, OverlayAction, OverlayKind, TasksAction},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, divider},
+    layout::divider,
     markdown,
     output::{HarnessOutput, Output},
     text_box::{StyledText, TextBox},
-    theme::Tag,
 };
 
 /// Live counts shown in the Progress overview header.
@@ -476,8 +479,9 @@ mod fuzz;
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, theme::Theme};
 
     #[test]
     fn dependency_cycle_still_renders_every_task() {

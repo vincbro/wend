@@ -13,18 +13,23 @@ use std::{
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput};
 use wend_core::{
     FilePath,
-    buffer::Buffer,
     config::Config,
     editor::Editor,
-    frame::{Area, Frame, Rect},
     input::{
         Input,
-        action::{Action, TextAction, TextBoxAction},
+        action::{Action, TextBoxAction},
     },
-    layout::{Canvas, Element},
     output::Output,
-    text::{Direction, Motion, Paint, PaintSource, Text, TextSettings},
+};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Frame, Rect},
     theme::{Tag, Theme},
+};
+use wend_text::{
+    TextAction,
+    buffer::Buffer,
+    text::{Direction, Motion, Paint, PaintSource, Text, TextSettings},
 };
 
 /// The path of `name` in the root of the file system.

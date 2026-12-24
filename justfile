@@ -4,6 +4,11 @@ set shell := ["bash", "-uc"]
 # runs on this pinned nightly. Bump it like the toolchain: in its own change.
 fmt_toolchain := "nightly-2026-10-13"
 
+# The kani-verifier that `just prove` runs. It ships its own compiler and solver, which
+# `cargo kani setup` downloads, so this version also decides which Rust the proofs build with.
+# Bump it in its own change.
+kani_version := "0.68.0"
+
 # List available recipes
 default:
     @just --list
@@ -50,6 +55,11 @@ fmt:
 fix:
     cargo clippy --fix --allow-dirty --allow-staged --workspace --all-targets
     cargo +{{ fmt_toolchain }} fmt --all
+
+# The loop while something is being built: unit and property tests only, 16 cases each. No lints,
+# docs, doctests, integration tests or deps, which wait for `just check`.
+quick: grammars
+    PROPTEST_CASES=16 cargo test --workspace --lib --bins --locked
 
 # The everyday gate: run it before you call a change done
 check: standards fmt-check clippy doc test deps
@@ -116,6 +126,10 @@ test: grammars
 test-full: grammars
     PROPTEST_CASES=40000 cargo test --workspace --locked
 
+# Prove every Kani harness in the workspace, for every input up to its bounds: just prove [cargo kani args]
+prove *args: _kani
+    cargo kani {{ args }}
+
 # Criterion compares with the last run.
 
 # Time an editing session over growing files: just bench [args]
@@ -154,11 +168,11 @@ bump version:
 # That is rust-toolchain.toml's toolchain and the nightly rustfmt `just fmt` uses. CI installs
 # the cargo tools prebuilt.
 
-# Install the pinned toolchains, and off CI the cargo tools and git hooks
+# Install the pinned toolchains, and off CI the cargo tools, Kani and git hooks
 toolchain:
     rustup toolchain install
     rustup toolchain install {{ fmt_toolchain }} --profile minimal --component rustfmt
-    @[ -n "${CI:-}" ] || just _tools hooks
+    @[ -n "${CI:-}" ] || just _tools _kani hooks
 
 # Use the hooks in .githooks: commit-msg checks the message, pre-push runs `just pre-push`
 hooks:
@@ -192,6 +206,15 @@ commits base="origin/main":
         just commit-msg "${TMPDIR:-/tmp}/wend-commit-msg" || { echo "  in $(git log -1 --format=%h "$commit")" >&2; status=1; }
     done
     exit $status
+
+# kani-verifier at kani_version and the compiler and solver it runs on, replacing any other version
+_kani:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    have=$(cargo kani --version 2>/dev/null | sed -n 's/^Kani Rust Verifier \([^ ]*\).*/\1/p' || true)
+    [ "$have" = {{ quote(kani_version) }} ] && exit 0
+    cargo install --locked kani-verifier --version {{ quote(kani_version) }}
+    cargo kani setup
 
 # Each tool only if it's missing: command:crate@version
 _tools:

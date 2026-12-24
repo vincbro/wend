@@ -2,16 +2,18 @@
 //! (S-INVARIANTS).
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::Theme,
+};
 
 use super::ShellOverlay;
 use crate::{
     config::Config,
-    frame::{Area, Frame, Rect},
     input::key::{Key, KeyCode},
-    layout::Canvas,
     overlay::Overlay,
-    text::fuzz as text_fuzz,
-    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -29,14 +31,14 @@ fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     let id = 0..=4u64;
     prop_oneof![
-        2 => text_fuzz::text().prop_map(Call::Start),
-        4 => (id.clone(), text_fuzz::text()).prop_map(|(id, text)| Call::Print(id, text)),
+        2 => testing::text().prop_map(Call::Start),
+        4 => (id.clone(), testing::text()).prop_map(|(id, text)| Call::Print(id, text)),
         2 => (id.clone(), prop::option::of(0..3i32))
             .prop_map(|(id, status)| Call::Exited(id, status)),
         1 => id.prop_map(Call::Failed),
         1 => Just(Call::Stop),
         4 => key.prop_map(Call::Key),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
     ]
 }
 

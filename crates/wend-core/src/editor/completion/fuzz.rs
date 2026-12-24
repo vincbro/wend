@@ -1,12 +1,12 @@
 use std::path::Path;
 
 use proptest::prelude::*;
+use wend_term::frame::Area;
 
 use super::*;
 use crate::{
     completion::ItemKind,
     config::Config,
-    frame::Area,
     input::{
         Input,
         key::{Key, KeyCode},

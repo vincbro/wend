@@ -1,3 +1,9 @@
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::buffer::Buffer;
 use wend_ui::Handled;
 
 use super::{
@@ -6,17 +12,14 @@ use super::{
     window::{Shape, Share},
 };
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
         action::{Action, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{self, Canvas, Element},
+    layout,
     output::Output,
     text_box::TextBox,
-    theme::Tag,
 };
 
 /// How much of the window, in percent, the left pane takes.
@@ -145,8 +148,9 @@ fn view(text: &str, config: &Config) -> Result<TextBox> {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, theme::Theme};
 
     fn drawn(cols: u16, rows: u16) -> Frame {
         let mut frame = Frame::new(Area::new(cols, rows), None);

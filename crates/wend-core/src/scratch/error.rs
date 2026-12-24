@@ -1,6 +1,8 @@
 use std::result;
 
-use crate::{text, text_box};
+use wend_text::text;
+
+use crate::text_box;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

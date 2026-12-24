@@ -3,15 +3,12 @@
 use std::num::NonZeroUsize;
 
 use proptest::{collection, prelude::*};
+use wend_term::{frame::Rect, testing};
+use wend_text::buffer::Buffer;
 
 use super::Scratch;
 use crate::{
-    buffer::Buffer,
-    config::Config,
-    frame::Rect,
-    input::action::TextBoxAction,
-    syntax::Highlighter,
-    text::fuzz::{rect, text},
+    config::Config, input::action::TextBoxAction, syntax::Highlighter,
     text_box::fuzz::text_box_action,
 };
 
@@ -67,10 +64,10 @@ fn call() -> impl Strategy<Value = Call> {
     );
     prop_oneof![
         8 => text_box_action().prop_map(Call::Perform),
-        2 => rect().prop_map(Call::Resize),
+        2 => testing::rect().prop_map(Call::Resize),
         1 => Just(Call::CursorPosition),
-        1 => text().prop_map(Call::Update),
-        1 => text().prop_map(Call::OpenBuffer),
+        1 => testing::text().prop_map(Call::Update),
+        1 => testing::text().prop_map(Call::OpenBuffer),
         1 => min_digits.prop_map(Call::SetMinDigits),
         1 => (max_width, tab_width).prop_map(|(max_width, tab_width)| Call::SetLayout {
             max_width,
@@ -82,8 +79,8 @@ fn call() -> impl Strategy<Value = Call> {
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
-        start in rect(),
-        initial in text(),
+        start in testing::rect(),
+        initial in testing::text(),
         calls in collection::vec(call(), 0..40),
     ) {
         let mut scratch = Scratch::new(start, &Config::default()).unwrap();

@@ -1,8 +1,7 @@
-use crate::{
-    config::Border,
-    frame::{Area, Cell, CellPosition, Grapheme, Look, Rect},
-    layout::Canvas,
-    theme::Tag,
+use wend_term::{
+    canvas::{Border, Canvas, Sketch},
+    frame::{Area, CellPosition, Grapheme, Rect},
+    theme::{Look, Tag},
 };
 
 /// The characters a border is drawn with.
@@ -77,27 +76,28 @@ fn border_glyph(lines: &Lines, col: u16, row: u16, area: Area) -> Option<char> {
     }
 }
 
-fn cell(glyph: Option<char>, content: Tag) -> Cell {
+fn cell(glyph: Option<char>, content: Tag) -> Sketch {
     let Some(glyph) = glyph else {
-        return Cell {
+        return Sketch {
             grapheme: Grapheme::blank(),
-            ..Cell::default()
+            ..Sketch::default()
         };
     };
-    Cell {
+    Sketch {
         grapheme: Grapheme::from_char(glyph),
         look: Look {
             content,
             ..Look::default()
         },
-        ..Cell::default()
+        ..Sketch::default()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, theme::Theme};
 
     fn text(frame: &Frame, row: u16) -> String {
         frame
@@ -111,9 +111,9 @@ mod tests {
     fn an_outline_is_drawn_on_the_edge_and_blanks_what_is_inside() {
         let mut frame = Frame::new(Area::new(6, 4), None);
         let mut canvas = Canvas::root(&mut frame, &Theme::PLAIN);
-        let letter = Cell {
+        let letter = Sketch {
             grapheme: Grapheme::from_char('x'),
-            ..Cell::default()
+            ..Sketch::default()
         };
         canvas.write(CellPosition::new(2, 1), letter);
 

@@ -54,9 +54,9 @@ mod tests {
 
     use wend_core::{
         config::Config,
-        frame::{Area, Frame},
         input::{Failure, Message},
     };
+    use wend_term::frame::{Area, Frame};
 
     use super::*;
 

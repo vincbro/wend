@@ -1,17 +1,17 @@
 //! What the language server can do about the selection: asking, listing it with a preview of what
 //! each would change, and doing the one picked.
 
+use wend_term::theme::Tag;
+use wend_text::{Mode, text::Paint};
+
 use super::{
     Editor, MessageKind,
     docs::{Request, Wants},
 };
 use crate::{
-    FilePath,
-    actions::{self, ActionsAnswer, Change, CodeAction},
-    input::Mode,
+    FilePath, actions,
+    actions::{ActionsAnswer, Change, CodeAction},
     output::Output,
-    text::Paint,
-    theme::Tag,
 };
 
 /// What a preview says of an action that can't be done here, after why.
@@ -191,12 +191,14 @@ impl Editor {
 mod tests {
     use std::{ops::Range, path::Path};
 
+    use wend_term::frame::Area;
+    use wend_text::text::TextEdit;
+
     use super::*;
     use crate::{
         FilePath,
-        actions::{ActionsAnswer, TextEdit},
+        actions::ActionsAnswer,
         config::Config,
-        frame::Area,
         input::{
             Input,
             key::{Key, KeyCode},

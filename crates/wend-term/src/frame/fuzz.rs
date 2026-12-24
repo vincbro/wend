@@ -3,7 +3,7 @@
 use proptest::{collection, prelude::*};
 
 use super::{Cell, CellPosition, Frame, Grapheme, Layer};
-use crate::{frame::Area, style::Style};
+use crate::{frame::Area, style::Style, testing};
 
 /// One public call on a frame, with its arguments. Positions are taken modulo the area, since a
 /// position outside it is a panic the docs promise.
@@ -33,11 +33,6 @@ enum Call {
     Resize(Area),
 }
 
-/// Any size a terminal reports, from no cells at all to a big one.
-fn area() -> impl Strategy<Value = Area> {
-    (0..=150u16, 0..=40u16).prop_map(|(cols, rows)| Area::new(cols, rows))
-}
-
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         6 => (any::<u16>(), any::<u16>(), prop_oneof![Just('a'), Just('漢'), Just(' '), any::<char>()], 0..3u8, any::<bool>())
@@ -48,14 +43,14 @@ fn call() -> impl Strategy<Value = Call> {
         1 => any::<bool>().prop_map(Call::SetCursorShown),
         2 => Just(Call::FinishCursor),
         1 => Just(Call::Clear),
-        2 => area().prop_map(Call::Resize),
+        2 => testing::area().prop_map(Call::Resize),
     ]
 }
 
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
-        start in area(),
+        start in testing::area(),
         calls in collection::vec(call(), 0..60),
     ) {
         let mut frame = Frame::new(start, None);

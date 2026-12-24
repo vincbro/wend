@@ -1,4 +1,4 @@
-use crate::frame::{Area, Frame};
+use wend_term::frame::{Area, Frame};
 
 /// The frames the editor can draw into. A frame goes out with `Output::Frame` and comes
 /// back with `Input::Drawn`, so only `count` frames ever exist and none is allocated

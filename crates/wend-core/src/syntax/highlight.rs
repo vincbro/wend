@@ -1,4 +1,4 @@
-use crate::theme::Tag;
+use wend_term::theme::Tag;
 
 /// The tag for a query capture name like `function.macro`. Only the part before the first dot
 /// counts for most names, so `function.macro` is a `Function`. The names of text and markup are

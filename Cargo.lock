@@ -3473,6 +3473,7 @@ dependencies = [
  "wend-core",
  "wend-harness",
  "wend-term",
+ "wend-text",
 ]
 
 [[package]]
@@ -3491,6 +3492,7 @@ dependencies = [
  "unicode-width",
  "wend-harness",
  "wend-term",
+ "wend-text",
  "wend-ui",
 ]
 
@@ -3517,6 +3519,17 @@ dependencies = [
  "unicode-width",
  "vt100",
  "wend-ui",
+]
+
+[[package]]
+name = "wend-text"
+version = "0.0.1"
+dependencies = [
+ "crop",
+ "proptest",
+ "thiserror",
+ "unicode-segmentation",
+ "wend-term",
 ]
 
 [[package]]

@@ -1,15 +1,14 @@
 //! Drives `FlowOverlay` with random keys, opens, closes, and draws (S-INVARIANTS).
 
 use proptest::prelude::*;
-
-use super::*;
-use crate::{
+use wend_term::{
+    canvas::Canvas,
     frame::{Area, Frame},
-    input::key::KeyCode,
-    layout::Canvas,
-    overlay::Overlay,
     theme::Theme,
 };
+
+use super::*;
+use crate::{input::key::KeyCode, overlay::Overlay};
 
 #[derive(Debug, Clone)]
 enum Call {

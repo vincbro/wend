@@ -1,22 +1,27 @@
 use std::{num::NonZeroUsize, ops::Range, sync::Arc};
 
 use crop::Rope;
-use wend_term::units;
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{CellPosition, Rect},
+    units,
+};
+use wend_text::{
+    Mode,
+    buffer::{Buffer, Change, Changes},
+    text::TextEdit,
+};
 use wend_ui::{Align, Id, Layout, Size, Spec};
 
 use crate::{
-    actions::TextEdit,
-    buffer::{Buffer, Change, Changes},
     config::{Config, LineNumbers, Target},
-    frame::{CellPosition, Rect},
     highlighted::Highlighted,
     input::{
-        Mode,
         action::{Action, TextBoxAction},
         key::Key,
     },
-    layout::{Canvas, Element},
-    syntax::{self, Grammar, Highlighter, LanguageTag, Loader},
+    syntax,
+    syntax::{Grammar, Highlighter, LanguageTag, Loader},
     text_box::{TextBox, annotations::AnnotationList, hover_box::HoverBox},
 };
 
@@ -495,20 +500,23 @@ impl Scratch {
 
 #[cfg(test)]
 mod tests {
-    use wend_term::number;
+    use wend_term::{
+        frame::{Area, CellPosition, Frame},
+        number,
+        theme::Theme,
+    };
+    use wend_text::{
+        TextAction, buffer,
+        buffer::Buffer,
+        text,
+        text::{Direction, Motion},
+    };
 
     use super::*;
     use crate::{
-        buffer::{self, Buffer},
-        frame::{Area, CellPosition, Frame},
-        input::{
-            action::TextAction,
-            key::{Key, KeyCode},
-        },
+        input::key::{Key, KeyCode},
         syntax::Highlighter,
-        text::{self, Direction, Motion},
         text_box,
-        theme::Theme,
     };
 
     #[test]

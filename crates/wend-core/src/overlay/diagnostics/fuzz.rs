@@ -2,16 +2,18 @@
 //! (S-INVARIANTS).
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::Theme,
+};
 
 use super::{DiagnosticsOverlay, Entry};
 use crate::{
     config::Config,
-    frame::{Area, Frame, Rect},
     input::key::{Key, KeyCode},
-    layout::Canvas,
     overlay::Overlay,
-    text::fuzz as text_fuzz,
-    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -28,12 +30,12 @@ fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     prop_oneof![
         1 => Just(Call::Open),
-        2 => (text_fuzz::text(), 0..5usize)
+        2 => (testing::text(), 0..5usize)
             .prop_map(|(text, count)| Call::List(text, count)),
         1 => (0..6usize).prop_map(Call::GoTo),
         4 => key.prop_map(Call::Key),
         1 => Just(Call::Take),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
     ]
 }
 

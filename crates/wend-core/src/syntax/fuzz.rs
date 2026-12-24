@@ -15,13 +15,14 @@ use std::{cell::RefCell, ops::Range, sync::Arc};
 use crop::Rope;
 use proptest::{collection, prelude::*};
 use tree_sitter::Tree;
+use wend_text::buffer::Buffer;
 
 use super::{
     Grammar, LanguageTag, Loader, OverlaySource, Syntax,
     highlighter::tests::{highlights, syntax_of},
     tests::ranges_of_trees,
 };
-use crate::{buffer::Buffer, syntax::Highlighter, test_grammar};
+use crate::{syntax::Highlighter, test_grammar};
 
 /// The grammars of the fuzz test, which each thread loads once, as loading takes far longer than
 /// a case.

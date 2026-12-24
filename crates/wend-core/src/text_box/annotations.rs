@@ -4,17 +4,22 @@
 use std::{fmt::Write, mem, ops::Range};
 
 use crop::Rope;
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, CellPosition},
+    theme::Tag,
+};
+use wend_text::{
+    Mode, text,
+    text::{Paint, PaintSource},
+};
 
 use super::TextBox;
 use crate::{
     config::{Level, Target},
     diagnostics::Severity,
-    frame::{Area, CellPosition},
-    input::{Mode, action::OverlayKind},
-    layout::Canvas,
-    text::{self, Paint, PaintSource},
+    input::action::OverlayKind,
     text_box::hover_box::HoverBox,
-    theme::Tag,
 };
 
 /// One thing to say of a stretch of the text.
@@ -444,20 +449,23 @@ fn hover_content(severity: Severity) -> Tag {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{canvas::Element, frame::Frame, theme::Theme};
+    use wend_text::{
+        TextAction, buffer,
+        buffer::Buffer,
+        text,
+        text::{Direction, Motion, testing},
+    };
+
     use super::*;
     use crate::{
-        buffer::{self, Buffer},
         config::Config,
-        frame::Frame,
         input::{
-            action::{TextAction, TextBoxAction},
+            action::TextBoxAction,
             key::{Key, KeyCode},
         },
-        layout::Element,
-        probe,
-        text::{self, Direction, Motion, tests::paints_of},
-        text_box::{self, TextBox, tests},
-        theme::Theme,
+        probe, text_box,
+        text_box::{TextBox, tests},
     };
 
     #[test]
@@ -511,7 +519,7 @@ mod tests {
         text_box.set_annotations(&mut list);
 
         assert_eq!(
-            paints_of(text_box.text(), PaintSource::Problems),
+            testing::paints_of(text_box.text(), PaintSource::Problems),
             [
                 Paint {
                     range: 1..2,
@@ -662,18 +670,21 @@ mod tests {
     #[test]
     fn an_update_with_the_text_the_box_has_keeps_the_underlines_the_text_follows() {
         let mut text_box = box_that_has_typed_text_in_its_underline();
-        let before = paints_of(text_box.text(), PaintSource::Problems).to_vec();
+        let before = testing::paints_of(text_box.text(), PaintSource::Problems).to_vec();
         assert_eq!(before[0].range, 2..5, "the text follows its edits");
 
         text_box.update(b"abcdef").unwrap();
 
-        assert_eq!(paints_of(text_box.text(), PaintSource::Problems), before);
+        assert_eq!(
+            testing::paints_of(text_box.text(), PaintSource::Problems),
+            before
+        );
     }
 
     #[test]
     fn an_update_of_a_box_with_unsaved_edits_keeps_the_underlines_the_text_follows() {
         let mut text_box = box_that_has_typed_text_in_its_underline();
-        let before = paints_of(text_box.text(), PaintSource::Problems).to_vec();
+        let before = testing::paints_of(text_box.text(), PaintSource::Problems).to_vec();
 
         text_box.update(b"another file").unwrap();
 
@@ -682,13 +693,16 @@ mod tests {
             "abcdxef",
             "the text is the one that was typed"
         );
-        assert_eq!(paints_of(text_box.text(), PaintSource::Problems), before);
+        assert_eq!(
+            testing::paints_of(text_box.text(), PaintSource::Problems),
+            before
+        );
     }
 
     #[test]
     fn an_update_that_fails_keeps_the_underlines_the_text_follows() {
         let mut text_box = box_that_has_typed_text_in_its_underline();
-        let before = paints_of(text_box.text(), PaintSource::Problems).to_vec();
+        let before = testing::paints_of(text_box.text(), PaintSource::Problems).to_vec();
 
         let result = text_box.update(b"caf\xe9");
 
@@ -701,7 +715,10 @@ mod tests {
             ),
             "the bytes are not UTF-8, got {result:?}"
         );
-        assert_eq!(paints_of(text_box.text(), PaintSource::Problems), before);
+        assert_eq!(
+            testing::paints_of(text_box.text(), PaintSource::Problems),
+            before
+        );
     }
 
     #[test]
@@ -717,12 +734,15 @@ mod tests {
         }
         assert_eq!(text_box.text().buffer().rope().to_string(), "abcdef");
         assert!(text_box.text().buffer().is_dirty());
-        let before = paints_of(text_box.text(), PaintSource::Problems).to_vec();
+        let before = testing::paints_of(text_box.text(), PaintSource::Problems).to_vec();
         assert_eq!(before, [], "the text forgets what was deleted with it");
 
         text_box.perform(TextBoxAction::Text(TextAction::Revert));
 
-        assert_eq!(paints_of(text_box.text(), PaintSource::Problems), before);
+        assert_eq!(
+            testing::paints_of(text_box.text(), PaintSource::Problems),
+            before
+        );
     }
 
     #[test]

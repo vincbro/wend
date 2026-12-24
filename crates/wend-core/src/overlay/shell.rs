@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+};
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Handled, Loading};
 
 use super::{
@@ -7,15 +12,12 @@ use super::{
     window::{Shape, Share},
 };
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, text},
+    layout::text,
     output::{Output, SHELL_OUTPUT_LIMIT},
     text_box::TextBox,
 };
@@ -263,8 +265,9 @@ impl Element for ShellOverlay {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, theme::Theme};
 
     fn overlay() -> ShellOverlay {
         ShellOverlay::new(&Config::default()).unwrap()

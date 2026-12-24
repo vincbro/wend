@@ -1,6 +1,12 @@
 use std::collections::VecDeque;
 
 use wend_harness::{Choice, InputRequest, OptionKind, Reply, RunId};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::Rect,
+    theme::Tag,
+};
+use wend_text::Mode;
 use wend_ui::Handled;
 
 use super::{
@@ -10,16 +16,12 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::Rect,
     input::{
-        Mode,
         action::{Action, OverlayAction, OverlayKind, PermissionAction},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element},
     output::{HarnessOutput, Output},
     text_box::StyledText,
-    theme::Tag,
 };
 
 const WIDTH: u8 = 75;
@@ -242,9 +244,10 @@ mod tests {
     use std::path::Path;
 
     use wend_harness::{InputKind, InputOption, OptionKind, Orchestra, Task};
+    use wend_term::frame::Area;
 
     use super::*;
-    use crate::{frame::Area, input::key::KeyCode, probe};
+    use crate::{input::key::KeyCode, probe};
 
     fn sample_run_id() -> RunId {
         let mut orchestra = Orchestra::new();

@@ -1,5 +1,9 @@
 use std::path::Path;
 
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::Rect,
+};
 use wend_ui::Handled;
 
 use super::{
@@ -9,12 +13,10 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::Rect,
     input::{
         action::{Action, OverlayAction, OverlayKind, TrustAction},
         key::Key,
     },
-    layout::{Canvas, Element},
     output::Output,
 };
 

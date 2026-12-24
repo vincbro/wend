@@ -1,4 +1,9 @@
 use wend_harness::OrchestraFlow;
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::Rect,
+    theme::Tag,
+};
 use wend_ui::Handled;
 
 use super::{
@@ -8,15 +13,12 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::Rect,
     input::{
         action::{Action, FlowAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element},
     output::Output,
     text_box::StyledText,
-    theme::Tag,
 };
 
 const WIDTH: u8 = 70;
@@ -166,8 +168,10 @@ mod fuzz;
 
 #[cfg(test)]
 mod tests {
+    use wend_term::frame::Area;
+
     use super::*;
-    use crate::{frame::Area, input::key::KeyCode, probe};
+    use crate::{input::key::KeyCode, probe};
 
     #[test]
     fn picking_second_entry_selects_ask_flow() {

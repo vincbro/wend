@@ -16,8 +16,6 @@ pub use overlay::{
 };
 mod scratch;
 pub use scratch::ScratchAction;
-mod text;
-pub use text::TextAction;
 mod text_box;
 pub use text_box::TextBoxAction;
 
@@ -219,11 +217,12 @@ impl<'de> Deserialize<'de> for Action {
 mod tests {
     use std::path::Path;
 
-    use super::*;
-    use crate::{
-        input::Mode,
+    use wend_text::{
+        Mode, TextAction,
         text::{Direction, Motion},
     };
+
+    use super::*;
 
     /// Every action there is, so `from_name` can be held to `name`.
     fn all() -> Vec<Action> {

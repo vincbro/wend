@@ -1,21 +1,23 @@
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::text::Paint;
 use wend_ui::{Fixed, Handled, Spec};
 
 use super::{Overlay, Result};
 use crate::{
     config::{Config, Target},
-    frame::{Area, Rect},
     highlighted::Highlighted,
     input::{
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element},
     output::Output,
     scratch::Scratch,
     syntax::{Highlighter, LanguageTag},
-    text::Paint,
     text_box::hover_box::HoverBox,
-    theme::Tag,
 };
 
 /// A box next to the cursor while it has the keys, to read, search and select from what is said
@@ -173,11 +175,12 @@ impl Element for HoverOverlay {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
+    use wend_term::{
         frame::Frame,
         theme::{Tag, Theme},
     };
+
+    use super::*;
 
     #[test]
     fn a_text_is_set_with_the_highlighter_that_goes_with_its_language() {

@@ -173,8 +173,9 @@ The code is split into crates, each with a README that shows how it is used:
 | Crate | What it is |
 | --- | --- |
 | [`wend-core`](crates/wend-core/README.md) | the editor, with no terminal attached |
+| [`wend-text`](crates/wend-text/README.md) | the text of a text box: rope, selection, motions, edits and drawing, with no keys or language |
 | [`wend-cli`](crates/wend-cli/README.md) | the terminal frontend, the `wend` binary |
-| [`wend-term`](crates/wend-term/README.md) | a frame of cells, and drawing the ones that changed |
+| [`wend-term`](crates/wend-term/README.md) | a frame of cells, the theme and canvas that draw into it, and writing the cells that changed |
 | [`wend-ui`](crates/wend-ui/README.md) | layout, layers and animation, with no idea of a terminal |
 | [`wend-harness`](crates/wend-harness/README.md) | sans-IO agent harness: ACP driver (`agy`, `opencode`), orchestra, runs, and task state |
 

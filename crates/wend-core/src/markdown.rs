@@ -5,7 +5,9 @@
 //! the style tags of the theme (`Tag`) as paints, keeping all text inside a normal `TextBox` so
 //! motions, `/`, selection, and `<leader>q` work identically everywhere.
 
-use crate::{text_box::StyledText, theme::Tag};
+use wend_term::theme::Tag;
+
+use crate::text_box::StyledText;
 
 /// Renders `source` Markdown into `out`, appending styled text and the paints of its tags.
 pub(crate) fn render(source: &str, out: &mut StyledText) {
@@ -206,11 +208,10 @@ fn render_inline(text: &str, base: Tag, out: &mut StyledText) {
 
 #[cfg(test)]
 mod tests {
+    use wend_text::text::{Paint, PaintSource, testing};
+
     use super::*;
-    use crate::{
-        text::{Paint, PaintSource, tests::paints_of},
-        text_box::tests::text_box,
-    };
+    use crate::text_box::tests::text_box;
 
     /// What `styled` says once it is applied to a box: its text, and the paints that go with it.
     fn applied(styled: &mut StyledText) -> (String, Vec<Paint>) {
@@ -219,7 +220,7 @@ mod tests {
         let text = shown.text();
         (
             text.buffer().rope().to_string(),
-            paints_of(text, PaintSource::Tint).to_vec(),
+            testing::paints_of(text, PaintSource::Tint).to_vec(),
         )
     }
 

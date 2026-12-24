@@ -1,17 +1,21 @@
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use unicode_width::UnicodeWidthStr;
-use wend_term::number;
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    number,
+    theme::{Look, Tag},
+};
 use wend_ui::Handled;
 
 use super::{Overlay, Result};
 use crate::{
     config::{Animation, Config, Messages},
-    frame::{Area, Look, Rect},
     input::{action::Action, key::Key},
-    layout::{self, Canvas, Element, text},
+    layout,
+    layout::text,
     output::Output,
-    theme::Tag,
 };
 
 #[cfg(test)]
@@ -306,8 +310,10 @@ fn draw(placed: &Placed<'_>, rect: Rect, canvas: &mut Canvas<'_>) {
 mod tests {
     use std::num::NonZeroUsize;
 
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{config::Motion, frame::Frame, theme::Theme};
+    use crate::config::Motion;
 
     fn config(history: usize) -> Messages {
         Messages {

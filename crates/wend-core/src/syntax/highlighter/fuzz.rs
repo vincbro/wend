@@ -11,24 +11,25 @@
 //! text that the box has cleared since.
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Frame, Rect},
+    testing,
+    theme::Tag,
+};
+use wend_text::{
+    TextAction,
+    buffer::Buffer,
+    text::{Paint, PaintSource, flatten_latest, testing as text_testing},
+};
 
 use super::{Highlighter, tests::highlights};
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Frame, Rect},
     highlighted::Highlighted,
-    input::action::TextAction,
-    layout::Canvas,
     probe,
     syntax::{LanguageTag, tests as syntax_tests},
-    text::{
-        Paint, PaintSource, flatten_latest,
-        fuzz::{code, layer_of, rect, tag, text, text_action},
-        tests::{glyph_cells, paints_of},
-    },
     text_box::TextBox,
-    theme::Tag,
 };
 
 /// How many pairs are put away at most, so one comes back often.
@@ -119,13 +120,17 @@ impl Pair {
             Call::Draw => {
                 let frame = self.draw();
                 self.check_drawn(&frame);
-                let words = paints_of(self.text_box.text(), PaintSource::Words).to_vec();
+                let words =
+                    text_testing::paints_of(self.text_box.text(), PaintSource::Words).to_vec();
                 let again = self.draw();
                 assert!(
                     !self.remade,
                     "a frame with nothing changed asks the syntax for nothing"
                 );
-                assert_eq!(paints_of(self.text_box.text(), PaintSource::Words), words);
+                assert_eq!(
+                    text_testing::paints_of(self.text_box.text(), PaintSource::Words),
+                    words
+                );
                 let tags = |frame: &Frame| -> Vec<Tag> {
                     frame.iter().map(|(_, cell)| probe::content(cell)).collect()
                 };
@@ -188,7 +193,7 @@ impl Pair {
                     .unwrap();
             }),
             Call::Tint(paints) => {
-                let mut layer = layer_of(&paints);
+                let mut layer = text_testing::layer_of(&paints);
                 self.text_box
                     .text_mut()
                     .set_paints(PaintSource::Tint, &mut layer);
@@ -212,12 +217,12 @@ impl Pair {
         });
         flatten_latest(paints, &mut expected, &mut vec![]);
         assert_eq!(
-            paints_of(text, PaintSource::Words),
+            text_testing::paints_of(text, PaintSource::Words),
             expected,
             "the layer of words is the highlights made from scratch, with the nested ones apart"
         );
-        let tints = paints_of(text, PaintSource::Tint);
-        for (at, start) in glyph_cells(text) {
+        let tints = text_testing::paints_of(text, PaintSource::Tint);
+        for (at, start) in text_testing::glyph_cells(text) {
             if at.col >= frame.area().cols || at.row >= frame.area().rows {
                 continue;
             }
@@ -251,28 +256,28 @@ impl Pair {
 
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
-        8 => text_action().prop_map(Call::Perform),
-        2 => rect().prop_map(Call::Resize),
+        8 => text_testing::text_action().prop_map(Call::Perform),
+        2 => testing::rect().prop_map(Call::Resize),
         4 => Just(Call::Draw),
-        1 => prop_oneof![text(), code()].prop_map(Call::Update),
-        2 => (prop_oneof![text(), code()], any::<bool>())
+        1 => prop_oneof![testing::text(), text_testing::code()].prop_map(Call::Update),
+        2 => (prop_oneof![testing::text(), text_testing::code()], any::<bool>())
             .prop_map(|(text, with_syntax)| Call::OpenBuffer(text, with_syntax)),
         3 => any::<usize>().prop_map(Call::Reopen),
-        2 => (any::<usize>(), any::<usize>(), any::<usize>(), prop_oneof![text(), code()])
+        2 => (any::<usize>(), any::<usize>(), any::<usize>(), prop_oneof![testing::text(), text_testing::code()])
             .prop_map(|(which, at, len, text)| Call::EditAway { which, at, len, text }),
         1 => any::<usize>().prop_map(Call::ReparseAway),
         1 => prop::sample::select(vec![None, Some("rust"), Some("other")]).prop_map(Call::Language),
         2 => Just(Call::Attach),
         3 => Just(Call::Reparse),
-        1 => collection::vec((0..80usize, 0..8usize, tag()), 0..4).prop_map(Call::Tint),
+        1 => collection::vec((0..80usize, 0..8usize, text_testing::tag()), 0..4).prop_map(Call::Tint),
     ]
 }
 
 proptest! {
     #[test]
     fn no_sequence_of_calls_draws_other_words_than_a_parse_of_the_text_has(
-        start in rect(),
-        initial in prop_oneof![text(), code()],
+        start in testing::rect(),
+        initial in prop_oneof![testing::text(), text_testing::code()],
         with_syntax in any::<bool>(),
         calls in collection::vec(call(), 0..40),
     ) {

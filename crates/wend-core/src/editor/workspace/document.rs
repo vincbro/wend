@@ -1,10 +1,13 @@
 use std::{path::Path, sync::Arc};
 
 use crop::Rope;
+use wend_text::{
+    buffer,
+    buffer::{Buffer, Change},
+};
 
 use crate::{
     FilePath,
-    buffer::{self, Buffer, Change},
     syntax::{Grammar, Highlighter, LanguageTag},
 };
 

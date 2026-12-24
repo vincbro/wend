@@ -4,24 +4,29 @@
 use std::{mem, num::NonZeroUsize};
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Frame, Rect},
+    testing,
+};
+use wend_text::{
+    TextAction,
+    buffer::{Buffer, Change, Changes},
+    text::{
+        Paint, PaintSource, Selection, TextSettings, testing as text_testing,
+        testing::{PaintModel, TextModel},
+    },
+};
 
 use super::{TextBox, annotations::AnnotationList, hover_box::HoverBox};
 use crate::{
-    buffer::{Buffer, Change, Changes},
     config::{Config, Level, Target},
     diagnostics::Severity,
-    frame::{Area, Frame, Rect},
     input::{
-        action::{TextAction, TextBoxAction},
+        action::TextBoxAction,
         key::{Key, KeyCode, Modifiers},
     },
-    layout::{Canvas, Element},
     probe,
-    text::{
-        PaintSource, Selection, TextSettings,
-        fuzz::{PaintModel, TextModel, direction, problems_of, rect, severity, text, text_action},
-        tests::paints_of,
-    },
 };
 
 /// One public call on a text box, with its arguments.
@@ -193,8 +198,8 @@ pub(crate) fn key() -> impl Strategy<Value = Key> {
 /// Any action a text box performs, with its arguments.
 pub(crate) fn text_box_action() -> impl Strategy<Value = TextBoxAction> {
     prop_oneof![
-        12 => text_action().prop_map(TextBoxAction::Text),
-        1 => direction().prop_map(TextBoxAction::Match),
+        12 => text_testing::text_action().prop_map(TextBoxAction::Text),
+        1 => text_testing::direction().prop_map(TextBoxAction::Match),
         1 => Just(TextBoxAction::Find),
     ]
 }
@@ -212,7 +217,7 @@ fn level() -> impl Strategy<Value = Level> {
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         8 => text_box_action().prop_map(Call::Perform),
-        2 => rect().prop_map(Call::Resize),
+        2 => testing::rect().prop_map(Call::Resize),
         1 => Just(Call::CursorPosition),
         2 => Just(Call::Draw),
         3 => key().prop_map(Call::PromptKey),
@@ -220,14 +225,14 @@ fn call() -> impl Strategy<Value = Call> {
         1 => (1..9usize, 0..12usize).prop_map(|(tab_width, margin)| Call::Settings(tab_width, margin)),
         1 => any::<bool>().prop_map(Call::Freeze),
         1 => (0..12_u16).prop_map(Call::Grow),
-        1 => text().prop_map(Call::Update),
+        1 => testing::text().prop_map(Call::Update),
         2 => collection::vec((0..80usize, 0..8usize, severity()), 0..4).prop_map(Call::Mark),
         2 => Just(Call::Annotate),
         1 => Just(Call::LendHover),
         1 => Just(Call::EndHover),
         1 => any::<bool>().prop_map(Call::HoverOff),
         1 => level().prop_map(Call::Diagnostics),
-        1 => text().prop_map(Call::OpenBuffer),
+        1 => testing::text().prop_map(Call::OpenBuffer),
         2 => (prop::sample::select(vec!["a", "b", "é", "ab", "漢", "A", " ", "word", ""]), 0..80usize)
             .prop_map(|(query, from)| Call::Query(query.to_owned(), from)),
     ]
@@ -392,8 +397,8 @@ fn follow_range(
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
-        start in rect(),
-        initial in text(),
+        start in testing::rect(),
+        initial in testing::text(),
         line_limit in prop::option::of(1..4usize),
         read_only in any::<bool>(),
         searchable in any::<bool>(),
@@ -424,7 +429,7 @@ proptest! {
             model.follow(&changes);
             prop_assert_eq!(
                 &PaintModel::of(
-                    paints_of(view.text(), PaintSource::Problems),
+                    text_testing::paints_of(view.text(), PaintSource::Problems),
                     model.text.text().len()
                 ),
                 &model.underlined,
@@ -432,4 +437,23 @@ proptest! {
             );
         }
     }
+}
+
+fn severity() -> impl Strategy<Value = Severity> {
+    prop_oneof![
+        Just(Severity::Error),
+        Just(Severity::Warning),
+        Just(Severity::Information),
+        Just(Severity::Hint),
+    ]
+}
+
+/// The problems `problems` say as paints in the order they start, each at least a byte wide, that
+/// may overlap.
+fn problems_of(problems: &[(usize, usize, Severity)]) -> Vec<Paint> {
+    let tagged: Vec<_> = problems
+        .iter()
+        .map(|&(start, len, severity)| (start, len, severity.tag()))
+        .collect();
+    text_testing::problems_of(&tagged)
 }

@@ -10,10 +10,11 @@ use lsp_types::{
 };
 use serde_json::Value;
 use wend_core::{
-    Rope,
-    actions::{self, ActionsAnswer, Change, CodeAction, TextEdit},
+    Rope, actions,
+    actions::{ActionsAnswer, Change, CodeAction},
     diagnostics::{Severity, Unit},
 };
+use wend_text::text::TextEdit;
 
 use super::position;
 use crate::lsp::location;

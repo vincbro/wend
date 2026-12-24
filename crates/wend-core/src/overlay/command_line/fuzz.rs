@@ -2,16 +2,18 @@
 //! (S-INVARIANTS).
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::Theme,
+};
 
 use super::CommandLine;
 use crate::{
     config::Config,
-    frame::{Area, Frame, Rect},
     input::key::{Key, KeyCode},
-    layout::Canvas,
     overlay::Overlay,
-    text::fuzz as text_fuzz,
-    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -26,7 +28,7 @@ fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
         2 => Just(Call::Open),
         8 => key.prop_map(Call::Key),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
     ]
 }
 

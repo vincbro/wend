@@ -1,16 +1,22 @@
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, CellPosition, Rect},
+    theme::Tag,
+};
+use wend_text::{
+    Mode,
+    buffer::Buffer,
+    text::{Paint, PaintSource, Text},
+};
 use wend_ui::{Fixed, Float, Handled, Id, Insets, Size, Source, Spec};
 
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, CellPosition, Rect},
-    input::{Mode, action::Action, key::Key},
-    layout::{self, Canvas, Element},
-    text::{Paint, PaintSource, Text},
+    input::{action::Action, key::Key},
+    layout,
     text_box::{Result, TextBox, units},
-    theme::Tag,
 };
 
 #[cfg(test)]
@@ -235,11 +241,12 @@ impl Source for Measured<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
+    use wend_term::{
         frame::{Frame, Rect},
         theme::Theme,
     };
+
+    use super::*;
 
     #[test]
     fn drawing_in_no_room_leaves_nothing_dirty_and_draws_nothing() {

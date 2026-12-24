@@ -2,10 +2,10 @@ use std::{ops::Range, path::Path, time::Duration};
 
 use crop::Rope;
 use wend_harness::{ModelTier, OrchestraFlow, Reply, RunId};
+use wend_term::frame::Frame;
 
 use crate::{
-    FilePath, actions::Problem, completion::Trigger, frame::Frame, input::action::SearchKind,
-    syntax::LanguageTag,
+    FilePath, actions::Problem, completion::Trigger, input::action::SearchKind, syntax::LanguageTag,
 };
 
 /// What the editor asks of the frontend.

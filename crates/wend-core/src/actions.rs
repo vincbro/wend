@@ -7,15 +7,9 @@
 use std::{fmt::Write, ops::Range};
 
 use crop::Rope;
+use wend_text::text::TextEdit;
 
 use crate::diagnostics::Severity;
-
-/// Replaces the bytes of `range` with `text`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TextEdit {
-    pub range: Range<usize>,
-    pub text: Box<str>,
-}
 
 /// A diagnostic a code action is asked about, which tells the server what the user is looking at.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2,11 +2,13 @@
 //! docs and the menu of completions, all solved in one layout so every rect is known before
 //! anything is drawn.
 
-use wend_term::units;
+use wend_term::{
+    frame::{Area, CellPosition, Rect},
+    units,
+};
 use wend_ui::{Fixed, Float, Id, Layout, Size, Source, Spec};
 
 use super::hover::HoverOverlay;
-use crate::frame::{Area, CellPosition, Rect};
 
 /// The text the cursor is in, which the boxes are kept inside.
 const TEXT: Id = Id::new(0);
@@ -112,8 +114,10 @@ pub(super) fn place(
 
 #[cfg(test)]
 mod tests {
+    use wend_term::theme::Tag;
+
     use super::*;
-    use crate::{config::Config, theme::Tag};
+    use crate::config::Config;
 
     fn hover(text: &str, config: &Config) -> HoverOverlay {
         let mut overlay = HoverOverlay::new(config).unwrap();

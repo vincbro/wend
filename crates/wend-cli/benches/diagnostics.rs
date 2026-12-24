@@ -23,7 +23,6 @@ use wend_core::{
     config::Config,
     diagnostics::{Diagnostic, Position, Severity, Unit},
     editor::Editor,
-    frame::Area,
     input::{
         Input,
         action::{Action, EditorAction},
@@ -33,7 +32,7 @@ use wend_core::{
     places::Places,
     server::{ServerKey, ServerState},
 };
-use wend_term::screen::Screen;
+use wend_term::{frame::Area, screen::Screen};
 
 /// How many files the burst is about.
 const FILES: [usize; 4] = [0, 100, 1000, 4000];

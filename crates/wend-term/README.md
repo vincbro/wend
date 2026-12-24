@@ -66,6 +66,41 @@ cut.lay_over(&window, 1..3);
 assert_eq!(cut.cursor(), None);
 ```
 
+## What an element says
+
+An element doesn't pick colors. It says what a cell is, with a `Look` of `Tag`s, one for each layer a cell can have (the content, what is wrong with it, the current line, the selection, the cursor), and the `Canvas` it draws through asks the `Theme` how each tag is drawn. A theme change repaints nothing, and a cell stays small.
+
+```rust
+use wend_term::{
+    canvas::{Canvas, Sketch},
+    frame::{Area, CellPosition, Frame, Grapheme},
+    style::{Color, Style},
+    theme::{Look, Tag, Theme},
+};
+
+let red = Color::rgb(255, 0, 0);
+let theme = Theme {
+    keyword: Style {
+        foreground: Some(red),
+        ..Style::NONE
+    },
+    ..Theme::PLAIN
+};
+
+let mut frame = Frame::new(Area::new(4, 1), None);
+let mut canvas = Canvas::root(&mut frame, &theme);
+canvas.write(
+    CellPosition::new(0, 0),
+    Sketch {
+        grapheme: Grapheme::from_char('f'),
+        look: Look::from(Tag::Keyword),
+        ..Sketch::default()
+    },
+);
+
+assert_eq!(frame.get(CellPosition::new(0, 0)).style.foreground, Some(red));
+```
+
 ## What covers a wait
 
 Something that is waited for is covered with a spinner and a word. `cover` says what to write and where in the rect, and the consumer blanks the rect and writes it its own way, so every surface and overlay looks the same.

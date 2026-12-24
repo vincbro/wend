@@ -3,15 +3,15 @@
 use std::time::Duration;
 
 use proptest::{collection, prelude::*};
-
-use super::{Shown, Slides};
-use crate::{
-    config::{Animation, Config, Millis},
-    frame::{Area, Cell, CellPosition, Frame, Grapheme, Rect},
-    layout::{Canvas, Element},
-    text::fuzz as text_fuzz,
+use wend_term::{
+    canvas::{Canvas, Element, Sketch},
+    frame::{Area, CellPosition, Frame, Grapheme, Rect},
+    testing,
     theme::Theme,
 };
+
+use super::{Shown, Slides};
+use crate::config::{Animation, Config, Millis};
 
 /// A box that floats over the middle of the screen, with the cursor in it.
 struct Window;
@@ -22,9 +22,9 @@ impl Element for Window {
     }
 
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
-        let cell = Cell {
+        let cell = Sketch {
             grapheme: Grapheme::from_char('w'),
-            ..Cell::default()
+            ..Sketch::default()
         };
         let spots = (rect.row..rect.row.saturating_add(rect.area.rows)).flat_map(|row| {
             (rect.col..rect.col.saturating_add(rect.area.cols))
@@ -52,7 +52,7 @@ fn shown() -> impl Strategy<Value = Shown> {
 
 fn call() -> impl Strategy<Value = Call> {
     prop_oneof![
-        4 => (shown(), text_fuzz::area()).prop_map(|(shown, area)| Call::Draw(shown, area)),
+        4 => (shown(), testing::area()).prop_map(|(shown, area)| Call::Draw(shown, area)),
         3 => (shown(), 0..4usize).prop_map(|(shown, depth)| Call::Close(shown, depth)),
         3 => prop_oneof![0..200u64, 0..5_000u64].prop_map(Call::Tick),
         1 => (prop_oneof![Just(0u64), 1..300u64], prop_oneof![Just(0u64), 1..300u64])

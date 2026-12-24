@@ -2,14 +2,12 @@
 //! (S-INVARIANTS). A combo that the keymap hands back is compared with the leaf of the tree.
 
 use proptest::{collection, prelude::*};
+use wend_text::Mode;
 
 use super::Keymap;
 use crate::{
     config::{Config, Target},
-    input::{
-        Mode,
-        key::{Key, KeyTree},
-    },
+    input::key::{Key, KeyTree},
     text_box::fuzz::key,
 };
 

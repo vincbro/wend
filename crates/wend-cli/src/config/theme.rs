@@ -6,7 +6,8 @@ use std::{
 };
 
 use anyhow::{Context, Result, anyhow, bail};
-use wend_core::theme::Theme;
+use wend_core::theme as theme_file;
+use wend_term::theme::Theme;
 
 use crate::theme;
 
@@ -49,9 +50,9 @@ fn load_from(directory: &Path, name: &str) -> Result<Theme> {
     valid_name(name)?;
     let path = directory.join(format!("{name}.toml"));
     match super::read(&path)? {
-        Some(text) => text
-            .parse()
-            .with_context(|| format!("invalid theme in {}", path.display())),
+        Some(text) => {
+            theme_file::parse(&text).with_context(|| format!("invalid theme in {}", path.display()))
+        }
         None => theme::built_in(name).ok_or_else(|| no_theme(name)),
     }
 }

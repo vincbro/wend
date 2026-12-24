@@ -1,9 +1,11 @@
 use std::{mem, path::Path};
 
+use wend_text::TextAction;
+
 use super::{Editor, Error, Result, Surface};
 use crate::{
     input::{
-        action::{Action, EditorAction, ScratchAction, TextAction, TextBoxAction},
+        action::{Action, EditorAction, ScratchAction, TextBoxAction},
         key::Key,
     },
     output::{HarnessOutput, Output, SaveTarget},
@@ -335,15 +337,16 @@ mod tests {
     use std::{path::Path, time::Duration};
 
     use toml_edit::de;
+    use wend_term::frame::Area;
+    use wend_text::Mode;
 
     use super::{super::workspace::testing::hidden_paths, *};
     use crate::{
         FilePath,
         config::Config,
         editor::MessageKind,
-        frame::Area,
         input::{
-            Failure, Input, Message, Mode, ShellEvent,
+            Failure, Input, Message, ShellEvent,
             action::{Scope, SearchKind, TextBoxAction},
             key::KeyCode,
         },

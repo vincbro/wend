@@ -9,18 +9,20 @@ use wend_core::{
     FilePath,
     config::{Config, LanguageSettings},
     editor::Editor,
-    frame::{Area, CellPosition, Frame},
     input::{
-        Failure, GrammarFiles, HoverAnswer, Input, Message, Mode, OverlayFiles, PreviewFile,
-        ShellEvent,
+        Failure, GrammarFiles, HoverAnswer, Input, Message, OverlayFiles, PreviewFile, ShellEvent,
         action::{Action, EditorAction, SearchKind},
         key::{Key, KeyCode},
     },
     output::Output,
     places::Places,
     syntax::LanguageTag,
+};
+use wend_term::{
+    frame::{Area, CellPosition, Frame},
     theme::{CursorDrawnBy, Tag, Theme},
 };
+use wend_text::Mode;
 
 /// The path of `name` in the root of the file system.
 fn file_path(name: &str) -> FilePath {
@@ -2653,7 +2655,6 @@ mod documents {
 
     use wend_core::{
         editor::Editor,
-        frame::Area,
         input::{
             Failure, Input, Message,
             action::{Action, Scope},
@@ -2661,6 +2662,7 @@ mod documents {
         },
         output::Output,
     };
+    use wend_term::frame::Area;
 
     use super::{editor, exchange, file_path, still};
 

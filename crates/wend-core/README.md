@@ -12,12 +12,13 @@ Typing into the editor and reading the text back:
 use wend_core::{
     config::Config,
     editor::Editor,
-    frame::Area,
     input::{
-        Input, Mode,
+        Input,
         key::{Key, KeyCode},
     },
 };
+use wend_term::frame::Area;
+use wend_text::Mode;
 
 let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
 let press = |editor: &mut Editor, code| editor.apply(Input::Key(Key::new(code)));
@@ -39,7 +40,8 @@ assert_eq!(editor.scratch().buffer().rope().to_string(), "hello");
 The loop of a frontend is: apply what happened, do what the editor asks, draw.
 
 ```rust
-use wend_core::{config::Config, editor::Editor, frame::Area, input::Input, output::Output};
+use wend_core::{config::Config, editor::Editor, input::Input, output::Output};
+use wend_term::frame::Area;
 
 let mut editor = Editor::new(Area::new(80, 24), &Config::default()).unwrap();
 editor.apply(Input::Resize(Area::new(120, 40)));

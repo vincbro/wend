@@ -6,22 +6,24 @@
 use std::num::NonZeroUsize;
 
 use wend_harness::InboxItem;
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
 
 use super::Result;
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::Action,
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, divider},
+    layout::divider,
     markdown,
     text_box::{StyledText, TextBox},
-    theme::Tag,
 };
 
 const MAX_HEADER_ROWS: u16 = 6;

@@ -8,15 +8,15 @@
 use std::{ops::Range, time::Duration};
 
 use az::SaturatingAs;
-use wend_term::units;
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Layer},
+    units,
+};
 use wend_ui::{Animator, Easing, Fixed, Id};
 
 use super::Shown;
-use crate::{
-    config::Animation,
-    frame::{Area, Frame, Layer},
-    layout::Canvas,
-};
+use crate::config::Animation;
 
 /// What the values that make a window unfold are part of, so that the screen is out of date when
 /// one changes.
@@ -306,13 +306,14 @@ mod fuzz;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        config::{Config, Millis},
-        frame::{Cell, CellPosition, Grapheme, Rect},
-        layout::Element,
+    use wend_term::{
+        canvas::{Element, Sketch},
+        frame::{CellPosition, Grapheme, Rect},
         theme::Theme,
     };
+
+    use super::*;
+    use crate::config::{Config, Millis};
 
     fn screen() -> Area {
         Area::new(10, 8)
@@ -327,9 +328,9 @@ mod tests {
         }
 
         fn render(&mut self, _: Rect, canvas: &mut Canvas<'_>) {
-            let cell = Cell {
+            let cell = Sketch {
                 grapheme: Grapheme::from_char('w'),
-                ..Cell::default()
+                ..Sketch::default()
             };
             let spots = (2..5).flat_map(|row| (0..4).map(move |col| CellPosition::new(col, row)));
             for spot in spots {

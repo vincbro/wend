@@ -1,21 +1,25 @@
 use std::{collections::BTreeMap, path::Path, time::Duration, vec::Drain};
 
 use wend_harness::Event as HarnessEvent;
-use wend_term::units;
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    theme::Theme,
+    units,
+};
+use wend_text::{Mode, buffer::Reload};
 use wend_ui::{Id, Size, Spec};
 
 use crate::{
     FilePath,
-    buffer::Reload,
     config::Config,
-    diagnostics::{self, Diagnostic, Unit},
-    frame::{Area, Frame, Rect},
+    diagnostics,
+    diagnostics::{Diagnostic, Unit},
     harness::HarnessSurface,
     input::{
-        Failure, HarnessInput, Input, Message, Mode, PreviewFile, ShellEvent, action::Action,
-        key::Key,
+        Failure, HarnessInput, Input, Message, PreviewFile, ShellEvent, action::Action, key::Key,
     },
-    layout::{Canvas, text},
+    layout::text,
     output::Output,
     overlay::{Overlays, key_hints},
     places::Places,
@@ -23,7 +27,6 @@ use crate::{
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
     text_box::annotations::AnnotationList,
-    theme::Theme,
 };
 
 mod frame_pool;
@@ -1109,13 +1112,15 @@ fn was_of(servers: &BTreeMap<ServerKey, ServerState>, key: &ServerKey, path: &Fi
 mod tests {
     use std::{iter, path::Path};
 
+    use wend_text::TextAction;
+
     use super::{workspace::testing::hidden_paths, *};
     use crate::{
         FilePath,
         config::Actions,
         diagnostics::{Position, Ranges, Severity},
         input::{
-            action::{Action, EditorAction, TextAction, TextBoxAction},
+            action::{Action, EditorAction, TextBoxAction},
             key::{Key, KeyCode},
         },
         probe,
