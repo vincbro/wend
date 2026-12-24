@@ -31,6 +31,8 @@ mod gutter;
 use gutter::Gutter;
 #[cfg(test)]
 mod fuzz;
+#[cfg(test)]
+pub(crate) mod testing;
 
 const GUTTER: Id = Id::new(1);
 const TEXT: Id = Id::new(2);
