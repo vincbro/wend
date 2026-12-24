@@ -17,7 +17,7 @@ You need [rustup](https://rustup.rs) and [just](https://github.com/casey/just). 
 git clone --recurse-submodules https://github.com/vincbro/wend
 cd wend
 just run crates/wend-cli/src/main.rs   # runs wend from source on a file
-cargo install --path crates/wend-cli   # installs the `wend` binary
+just install                           # builds and installs the `wend` binary
 ```
 
 ```sh

@@ -9,6 +9,7 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Reload};
 use wend_ui::{Id, Size, Spec};
+use wend_widgets::text;
 
 use crate::{
     FilePath,
@@ -19,7 +20,6 @@ use crate::{
     input::{
         Failure, HarnessInput, Input, Message, PreviewFile, ShellEvent, action::Action, key::Key,
     },
-    layout::text,
     output::Output,
     overlay::{Overlays, key_hints},
     places::Places,
@@ -31,8 +31,7 @@ use crate::{
 
 mod frame_pool;
 use frame_pool::FramePool;
-
-pub use crate::overlay::MessageKind;
+pub use wend_widgets::notifications::MessageKind;
 mod status_bar;
 use status_bar::{Facts, StatusBar};
 mod actions;

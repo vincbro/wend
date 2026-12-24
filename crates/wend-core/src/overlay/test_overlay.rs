@@ -5,19 +5,18 @@ use wend_term::{
 };
 use wend_text::buffer::Buffer;
 use wend_ui::Handled;
-
-use super::{
-    Overlay, Result,
-    keymap::Keymap,
+use wend_widgets::{
+    outline::draw_outline,
     window::{Shape, Share},
 };
+
+use super::{Overlay, Result, keymap::Keymap};
 use crate::{
     config::{Config, Target},
     input::{
         action::{Action, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout,
     output::Output,
     text_box::TextBox,
 };
@@ -132,7 +131,7 @@ impl Element for TestOverlay {
     fn render(&mut self, rect: Rect, canvas: &mut Canvas<'_>) {
         let (left, right) = rect.split_left(rect.area.cols * LEFT_SHARE / 100);
         for (pane, text_box) in [(left, &mut self.left), (right, &mut self.right)] {
-            layout::draw_outline(pane, Tag::Border, canvas);
+            draw_outline(pane, Tag::Border, canvas);
             canvas.child(text_box, pane.inset(1));
         }
     }

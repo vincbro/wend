@@ -1,8 +1,8 @@
 use std::{error::Error as StdError, path::Path, result};
 
 use wend_text::{buffer, text};
+use wend_widgets::notifications::MessageKind;
 
-use super::MessageKind;
 use crate::{config, input, input::Failure, overlay, places::Places, scratch, syntax, text_box};
 
 #[derive(Debug, thiserror::Error)]

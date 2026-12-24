@@ -12,18 +12,18 @@ use wend_text::{
     text::{Direction, Motion},
 };
 use wend_ui::Handled;
-
-use super::{
-    Overlay, Result,
+use wend_widgets::{
+    divider,
     window::{Fitted, Shape},
 };
+
+use super::{Overlay, Result};
 use crate::{
     config::{Config, Runner, Target},
     input::{
         action::{Action, OverlayAction, OverlayKind, RunnersAction, TextBoxAction},
         key::{Key, KeyCode},
     },
-    layout::divider,
     output::{HarnessOutput, Output},
     text_box::{StyledText, TextBox},
 };

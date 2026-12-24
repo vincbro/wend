@@ -3494,6 +3494,7 @@ dependencies = [
  "wend-term",
  "wend-text",
  "wend-ui",
+ "wend-widgets",
 ]
 
 [[package]]
@@ -3538,6 +3539,19 @@ version = "0.0.1"
 dependencies = [
  "az",
  "proptest",
+]
+
+[[package]]
+name = "wend-widgets"
+version = "0.0.1"
+dependencies = [
+ "az",
+ "proptest",
+ "serde",
+ "unicode-segmentation",
+ "unicode-width",
+ "wend-term",
+ "wend-ui",
 ]
 
 [[package]]

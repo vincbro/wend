@@ -18,6 +18,12 @@ use wend_term::{
 };
 use wend_text::{buffer::Buffer, text::Paint};
 use wend_ui::{Handled, Layer, Press, Stack};
+use wend_widgets::{
+    notifications::Notifications,
+    outline::draw_outline,
+    text,
+    window::{Parts, Shape},
+};
 
 use crate::{
     FilePath,
@@ -29,7 +35,6 @@ use crate::{
         action::{Action, OverlayAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout,
     output::Output,
     scratch::Scratch,
     server::ServerKey,
@@ -57,8 +62,6 @@ pub(crate) use inbox::InboxOverlay;
 pub(crate) mod key_hints;
 mod keymap;
 mod notifications;
-pub use notifications::MessageKind;
-pub(crate) use notifications::Notifications;
 mod permission;
 pub(crate) use permission::PermissionOverlay;
 mod question;
@@ -83,9 +86,6 @@ pub(crate) use test_overlay::TestOverlay;
 mod trust;
 pub(crate) use trust::TrustOverlay;
 pub(crate) mod widgets;
-
-mod window;
-use window::Shape;
 
 /// What every window that floats over the editor does. What it is opened with differs, so
 /// each has a method of its own for that.
@@ -265,7 +265,7 @@ impl Windows {
             flow: Box::new(FlowOverlay::new(config)?),
             quick_note: Box::new(QuickNoteOverlay::new(config)?),
             explorer: Box::new(ExplorerOverlay::new(config)?),
-            notifications: Box::new(Notifications::new(config.messages, config.animation)),
+            notifications: Box::new(Notifications::new(notifications::settings(config))),
         })
     }
 
@@ -1181,15 +1181,13 @@ fn render_window(
         return;
     };
     let parts = match size {
-        Shape::Share(share) => window::Parts::of(layout, bounds, share),
-        Shape::Content(content) => {
-            window::Parts::fitted(layout, bounds, content, &mut |cols, most| {
-                overlay.rows(cols, most)
-            })
-        }
+        Shape::Share(share) => Parts::of(layout, bounds, share),
+        Shape::Content(content) => Parts::fitted(layout, bounds, content, &mut |cols, most| {
+            overlay.rows(cols, most)
+        }),
     };
     let mut canvas = canvas.lifted(parts.window);
-    layout::draw_outline(parts.window, Tag::Border, &mut canvas);
+    draw_outline(parts.window, Tag::Border, &mut canvas);
     draw_window_chrome(
         parts.window,
         overlay.title(),
@@ -1229,9 +1227,9 @@ pub(super) fn draw_window_chrome_colored(
             Area::new(span_cols, 1),
         );
         let look = Look::from(title_color);
-        let next = layout::text::write(canvas, title_rect, 0, 0, " ", look);
-        let next = layout::text::write(canvas, title_rect, 0, next, title, look);
-        let _ = layout::text::write(canvas, title_rect, 0, next, " ", look);
+        let next = text::write(canvas, title_rect, 0, 0, " ", look);
+        let next = text::write(canvas, title_rect, 0, next, title, look);
+        let _ = text::write(canvas, title_rect, 0, next, " ", look);
     }
     if let Some(hint) = footer_hint
         && !hint.is_empty()
@@ -1244,9 +1242,9 @@ pub(super) fn draw_window_chrome_colored(
             Area::new(span_cols, 1),
         );
         let look = Look::from(Tag::LineNumber);
-        let next = layout::text::write(canvas, hint_rect, 0, 0, " ", look);
-        let next = layout::text::write(canvas, hint_rect, 0, next, hint, look);
-        let _ = layout::text::write(canvas, hint_rect, 0, next, " ", look);
+        let next = text::write(canvas, hint_rect, 0, 0, " ", look);
+        let next = text::write(canvas, hint_rect, 0, next, hint, look);
+        let _ = text::write(canvas, hint_rect, 0, next, " ", look);
     }
 }
 

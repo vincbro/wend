@@ -14,11 +14,11 @@ use wend_term::{
 };
 use wend_text::Mode;
 use wend_ui::Handled;
+use wend_widgets::window::Shape;
 
 use super::{
     Overlay, Result,
     widgets::{PreviewContext, PreviewPane, SplitFocus, next_guide_stack, write_tree_guides},
-    window::Shape,
 };
 use crate::{
     config::{Config, Target},

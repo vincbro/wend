@@ -6,11 +6,11 @@ use wend_term::{
 };
 use wend_text::Mode;
 use wend_ui::Handled;
+use wend_widgets::window::{Fitted, Shape};
 
 use super::{
     Overlay, Result,
     question::{Question, QuestionForm, QuestionOutcome},
-    window::{Fitted, Shape},
 };
 use crate::{
     config::{Config, Target},

@@ -7,6 +7,7 @@ use wend_term::{
 };
 use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Focus, Handled, Id, Loading};
+use wend_widgets::{divider, outline::draw_outline, text};
 
 use super::{Overlay, Result};
 use crate::{
@@ -16,7 +17,6 @@ use crate::{
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{divider, draw_outline, text},
     output::Output,
     syntax::Highlighter,
     text_box::{

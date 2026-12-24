@@ -1,8 +1,7 @@
 use std::time::Duration;
 
 use wend_ui::Loading;
-
-use crate::layout::text;
+use wend_widgets::text;
 
 /// How many answers of one kind the frontend still owes, and the wait that shows while there are
 /// any: a file that is read, a text that is written.

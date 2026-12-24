@@ -8,13 +8,13 @@ use wend_term::{
 };
 use wend_text::Mode;
 use wend_ui::Handled;
+use wend_widgets::{divider, window::Shape};
 
 use super::{
     Overlay, Result,
     widgets::{
         PreviewContext, PreviewPane, SplitFocus, next_guide_stack, task_badge, write_tree_guides,
     },
-    window::Shape,
 };
 use crate::{
     config::{Config, Target},
@@ -22,7 +22,6 @@ use crate::{
         action::{Action, OverlayAction, OverlayKind, TasksAction},
         key::{Key, KeyCode},
     },
-    layout::divider,
     markdown,
     output::{HarnessOutput, Output},
     text_box::{StyledText, TextBox},

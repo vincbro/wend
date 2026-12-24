@@ -2,7 +2,9 @@
 
 use std::{fmt::Write, ops::Range};
 
-use super::{Editor, MessageKind};
+use wend_widgets::notifications::MessageKind;
+
+use super::Editor;
 use crate::{
     actions,
     diagnostics::{Item, Ranges, Severity},

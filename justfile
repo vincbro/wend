@@ -37,6 +37,10 @@ theme name:
     cp themes/default.toml themes/{{ quote(name) }}.toml
     @echo "created themes/{{ quote(name) }}.toml: change its colors and the comment at its top; the next build ships it"
 
+# Build wend from source and install the `wend` binary into cargo's bin folder (~/.cargo/bin)
+install:
+    cargo install --path crates/wend-cli --locked
+
 # Build the workspace
 build:
     cargo build --workspace

@@ -5,12 +5,9 @@ use wend_term::{
     frame::Rect,
 };
 use wend_ui::Handled;
+use wend_widgets::window::{Fitted, Shape};
 
-use super::{
-    Overlay, Result,
-    widgets::PromptChoices,
-    window::{Fitted, Shape},
-};
+use super::{Overlay, Result, widgets::PromptChoices};
 use crate::{
     config::{Config, Target},
     input::{

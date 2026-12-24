@@ -30,7 +30,7 @@ pub use runners::{Runner, Runners};
 pub use servers::{Server, Servers, Value};
 pub use settings::{
     Animation, Completion, Diagnostics, Harness, Hover, LanguageSettings, Level, LineNumbers,
-    Messages, Millis, Motion, Scroll, Search, Text,
+    Messages, Millis, Scroll, Search, Text,
 };
 
 /// The default config as a file, with a comment on every setting. A config file only needs to

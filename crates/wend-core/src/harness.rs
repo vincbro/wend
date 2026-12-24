@@ -27,6 +27,7 @@ use wend_term::{
 };
 use wend_text::{Mode, TextAction, buffer::Buffer};
 use wend_ui::{Align, Animator, Fixed, Id, Layout, Size, Spec};
+use wend_widgets::{outline::draw_outline, text};
 
 use crate::{
     config::{Config, Target},
@@ -35,8 +36,6 @@ use crate::{
         action::{Action, EditorAction, TextBoxAction},
         key::{Key, KeyCode},
     },
-    layout,
-    layout::text,
     markdown,
     output::{HarnessOutput, Output},
     overlay::{
@@ -1118,7 +1117,7 @@ impl HarnessSurface {
         } else {
             Tag::Border
         };
-        layout::draw_outline(self.output_box, border, canvas);
+        draw_outline(self.output_box, border, canvas);
 
         self.text_scratch.clear();
         let project_name = self
@@ -1163,7 +1162,7 @@ impl HarnessSurface {
         } else {
             Tag::Border
         };
-        layout::draw_outline(self.prompt_box, border, canvas);
+        draw_outline(self.prompt_box, border, canvas);
         self.text_scratch.clear();
         let _ = write!(self.text_scratch, " Prompt · {:?} ", self.flow);
         draw_header(self.prompt_box, &self.text_scratch, border, canvas);

@@ -11,8 +11,7 @@ use wend_term::{
     theme::Theme,
 };
 
-use super::{MessageKind, Notifications};
-use crate::config::{Animation, Config, Messages, Millis, Motion};
+use super::{MessageKind, Motion, Notifications, Settings};
 
 /// One public call, with its arguments.
 #[derive(Debug, Clone)]
@@ -21,31 +20,26 @@ enum Call {
     Tick(u64),
     Fit(u16),
     TakeWake,
-    SetConfig(Messages, Box<Animation>),
+    SetSettings(Settings),
     Render(Area),
 }
 
-/// Times of the messages, which may be none, and then nothing slides.
-fn animation() -> impl Strategy<Value = Animation> {
-    let millis = || prop_oneof![1 => Just(0u64), 4 => 1..400u64].prop_map(Millis::new);
-    (millis(), millis(), millis()).prop_map(|(message_in, message_out, message_move)| Animation {
-        message_in,
-        message_out,
-        message_move,
-        ..Config::default().animation
-    })
-}
-
-fn config() -> impl Strategy<Value = Messages> {
-    let seconds = || prop_oneof![4 => 0..10u64, 1 => Just(u64::MAX)];
+/// How the messages behave. Any time may be none, and a motion of none is no motion.
+fn settings() -> impl Strategy<Value = Settings> {
+    let millis = || prop_oneof![1 => Just(0u64), 4 => 1..400u64].prop_map(Duration::from_millis);
+    let stays = || prop_oneof![4 => 0..10u64, 1 => Just(u64::MAX)].prop_map(Duration::from_secs);
     let motion = prop_oneof![Just(Motion::Together), Just(Motion::InTurn)];
-    (1..6usize, seconds(), seconds(), seconds(), motion).prop_map(
-        |(history, info_seconds, warning_seconds, error_seconds, motion)| Messages {
+    let moves = (millis(), millis(), millis());
+    (1..6usize, stays(), stays(), stays(), motion, moves).prop_map(
+        |(history, info, warning, error, motion, (slide_in, slide_out, shift))| Settings {
             history: NonZeroUsize::new(history).unwrap(),
-            info_seconds,
-            warning_seconds,
-            error_seconds,
+            info,
+            warning,
+            error,
             motion,
+            slide_in,
+            slide_out,
+            shift,
         },
     )
 }
@@ -61,7 +55,7 @@ fn call() -> impl Strategy<Value = Call> {
         3 => prop_oneof![0..500u64, 0..40_000u64].prop_map(Call::Tick),
         1 => (0..100u16).prop_map(Call::Fit),
         1 => Just(Call::TakeWake),
-        1 => (config(), animation()).prop_map(|(messages, animation)| Call::SetConfig(messages, Box::new(animation))),
+        1 => settings().prop_map(Call::SetSettings),
         2 => testing::area().prop_map(Call::Render),
     ]
 }
@@ -69,11 +63,10 @@ fn call() -> impl Strategy<Value = Call> {
 proptest! {
     #[test]
     fn no_sequence_of_calls_breaks_the_invariants(
-        start in config(),
-        times in animation(),
+        start in settings(),
         calls in collection::vec(call(), 0..40),
     ) {
-        let mut notifications = Notifications::new(start, times);
+        let mut notifications = Notifications::new(start);
         let mut kept = start.history.get();
         let mut model: Vec<String> = vec![];
         for call in calls {
@@ -91,9 +84,9 @@ proptest! {
                         prop_assert!(wake > notifications.now, "it asks for a time to come");
                     }
                 }
-                Call::SetConfig(config, times) => {
-                    kept = config.history.get();
-                    notifications.set_messages_config(config, *times);
+                Call::SetSettings(settings) => {
+                    kept = settings.history.get();
+                    notifications.set_settings(settings);
                 }
                 Call::Render(area) => {
                     let mut frame = Frame::new(area, None);

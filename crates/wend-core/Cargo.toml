@@ -27,6 +27,7 @@ wend-harness.workspace = true
 wend-term.workspace = true
 wend-text.workspace = true
 wend-ui.workspace = true
+wend-widgets.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
