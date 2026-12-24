@@ -382,7 +382,9 @@ impl Overlay for RunnersOverlay {
             return Ok(handled);
         }
 
-        if key == Key::new(KeyCode::Esc) && self.list.text().mode() == Mode::Normal {
+        // A key that a combo is waiting for is the list's, whatever it does here by itself
+        let is_own_key = !self.list.is_combo_pending();
+        if is_own_key && key == Key::new(KeyCode::Esc) && self.list.text().mode() == Mode::Normal {
             match self.view {
                 View::PickReasoning { tier, .. } => {
                     self.view = View::PickModel { tier };
@@ -400,7 +402,7 @@ impl Overlay for RunnersOverlay {
             }
         }
 
-        if self.view == View::Overview && key == Key::new(KeyCode::Char('r')) {
+        if is_own_key && self.view == View::Overview && key == Key::new(KeyCode::Char('r')) {
             self.answer = Some(Output::Harness(HarnessOutput::FetchModels {
                 runner: self.active_runner.clone(),
             }));
@@ -679,5 +681,27 @@ mod tests {
                 model: Some(model),
             })) if &*model == "gemini-pro"
         ));
+    }
+
+    #[test]
+    fn the_second_key_of_a_combo_is_not_the_windows() {
+        let config = Config::default();
+        let mut overlay = RunnersOverlay::new(&config).expect("default config builds overlay");
+        let groups = [ModelGroup {
+            base: "Gemini Neon".into(),
+            variants: Box::default(),
+        }];
+        overlay.open("agy", ModelOverrides::default(), BTreeMap::new(), &groups);
+        probe::draw(&mut overlay.list, Rect::new(0, 0, Area::new(120, 10)));
+
+        press(&mut overlay, KeyCode::Char('f'));
+        press(&mut overlay, KeyCode::Char('r'));
+        assert!(overlay.take_output().is_none(), "`fr` fetched the models");
+
+        press(&mut overlay, KeyCode::Char('o'));
+        assert_eq!(overlay.title(), "Select Model");
+        press(&mut overlay, KeyCode::Char('g'));
+        press(&mut overlay, KeyCode::Esc);
+        assert_eq!(overlay.title(), "Select Model", "`g<esc>` went back");
     }
 }

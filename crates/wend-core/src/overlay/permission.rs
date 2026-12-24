@@ -117,6 +117,7 @@ impl Overlay for PermissionOverlay {
     fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Result<Handled> {
         if key == Key::new(KeyCode::Esc)
             && self.body.mode() == Mode::Normal
+            && !self.body.is_combo_pending()
             && !self.queued.is_empty()
         {
             if let Some((run, request)) = self.pending.take() {
@@ -320,5 +321,24 @@ mod tests {
                 ..
             }))
         ));
+    }
+
+    #[test]
+    fn escape_after_a_combo_start_cancels_no_request() {
+        let config = Config::default();
+        let mut overlay = PermissionOverlay::new(&config).expect("default config builds overlay");
+        overlay.open(sample_run_id(), sample_request());
+        overlay.open(sample_run_id(), sample_request());
+        let mut requests = Vec::new();
+
+        for code in [KeyCode::Char('g'), KeyCode::Esc] {
+            assert_eq!(
+                overlay
+                    .key_press(Key::new(code), &mut requests)
+                    .expect("handles key"),
+                Handled::Consumed
+            );
+        }
+        assert!(overlay.take_output().is_none());
     }
 }

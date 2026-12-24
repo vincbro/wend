@@ -314,7 +314,10 @@ impl Overlay for ExplorerOverlay {
             return Ok(handled);
         }
 
-        if key == Key::new(KeyCode::Char('l'))
+        // A key that a combo is waiting for is the tree's, whatever it does here by itself
+        let is_own_key = !self.tree.is_combo_pending();
+        if is_own_key
+            && key == Key::new(KeyCode::Char('l'))
             && self.tree.text().mode() == Mode::Normal
             && let Some(row) = self.rows.get(self.tree.text().head_line())
             && row.is_dir
@@ -323,7 +326,10 @@ impl Overlay for ExplorerOverlay {
             self.check_invariants();
             return Ok(Handled::Consumed);
         }
-        if key == Key::new(KeyCode::Char('h')) && self.tree.text().mode() == Mode::Normal {
+        if is_own_key
+            && key == Key::new(KeyCode::Char('h'))
+            && self.tree.text().mode() == Mode::Normal
+        {
             self.collapse_or_parent();
             self.check_invariants();
             return Ok(Handled::Consumed);
@@ -463,5 +469,34 @@ mod tests {
             overlay.take_output(),
             Some(Output::ListDir { path }) if path.as_ref() == Path::new("/repo/src")
         ));
+    }
+
+    #[test]
+    fn the_second_key_of_a_combo_is_not_the_explorers() {
+        let config = Config::default();
+        let mut overlay = ExplorerOverlay::new(&config).unwrap();
+        let mut outputs = Vec::new();
+        overlay.open_files(PathBuf::from("/repo"), &mut outputs);
+        outputs.clear();
+        let folder = DirEntry {
+            name: "src".into(),
+            is_dir: true,
+        };
+        overlay.take_dir_entries(Path::new("/repo"), [folder].into(), &mut outputs);
+        let mut requests = Vec::new();
+        let mut press = |overlay: &mut ExplorerOverlay, keys: &str| {
+            for character in keys.chars() {
+                drop(overlay.key_press(Key::new(KeyCode::Char(character)), &mut requests));
+            }
+        };
+
+        press(&mut overlay, "gl");
+        assert!(overlay.take_output().is_none(), "`gl` expanded the folder");
+        assert!(overlay.tree.text().selection().head() > 0, "`gl` stayed");
+        press(&mut overlay, "gh");
+        assert_eq!(overlay.tree.text().selection().head(), 0, "`gh` stayed");
+        press(&mut overlay, "fl");
+        assert!(overlay.take_output().is_none(), "`fl` expanded the folder");
+        assert!(!overlay.tree.is_combo_pending());
     }
 }
