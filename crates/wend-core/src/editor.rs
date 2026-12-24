@@ -1093,7 +1093,7 @@ impl Editor {
 #[cfg(test)]
 mod fuzz;
 #[cfg(test)]
-mod testing;
+pub(crate) mod testing;
 
 /// Whether what the server `key` said of the file at `path` is nobody else's: a file under the
 /// root of a server of the same name that runs deeper is that one's.

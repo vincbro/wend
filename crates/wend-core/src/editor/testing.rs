@@ -6,21 +6,31 @@
 //! cursor is `#[a|]#`, and `#[|]#` is a cursor at the end of the text, where no grapheme is.
 //!
 //! The keys are written as a config writes a combo, `gs`, `<C-x>`, `ihello<esc>`, and they run
-//! what the default config binds them to, the whole editor taking them.
+//! what the default config binds them to, the whole editor taking them and drawn after each, as
+//! a frontend has it.
+//!
+//! The view starts at the top of the text, unless the head is past the fourth row: the text is
+//! then scrolled to put it on the fourth row. In a view this low `scroll.margin` is clamped to
+//! two rows.
+//!
+//! A case ends with the editor as it started but for the text, the selection and the mode: keys
+//! that told a message, opened a window or a find prompt, left the scratch or are halfway
+//! through a combo fail it, as a case that expects no change would pass on any of those.
 
 use std::{ops::Range, path::Path};
 
-use wend_term::frame::Area;
+use wend_term::frame::{Area, Frame};
 use wend_text::{
     Mode,
     text::{Direction, Text},
 };
 
-use super::Editor;
+use super::{Editor, Surface};
 use crate::{
     FilePath,
     config::{Chord, Config},
     input::{Input, key::KeyPattern},
+    output::Output,
     scratch,
 };
 
@@ -43,14 +53,21 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
     let (cols, rows) = TERMINAL;
     let mut editor = Editor::new(Area::new(cols, rows), &config).expect("the wasm engine starts");
     let (text, range, direction) = parse(input);
-    editor.apply(Input::File {
+    let file = Input::File {
         path: FilePath::new(Path::new("/a.txt")).expect("the path is absolute"),
         name: Path::new("/a.txt").into(),
         bytes: text.as_bytes().into(),
         line: None,
-    });
+    };
+    apply(&mut editor, file);
     editor.set_mode(from);
     scratch::testing::select(&mut editor.scratch, &range, direction);
+    // A selection inside a grapheme is moved to its start, and an empty one covers the next
+    assert_eq!(
+        marked(editor.scratch.text_box().text()),
+        input,
+        "the case marks a selection the text can hold"
+    );
 
     if !keys.is_empty() {
         let chord: Chord = keys.parse().expect("the keys are written as a combo");
@@ -58,7 +75,7 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
             let KeyPattern::Key(key) = pattern else {
                 panic!("`<char>` is no key to type, in {keys:?}");
             };
-            editor.apply(Input::Key(key));
+            apply(&mut editor, Input::Key(key));
         }
     }
 
@@ -68,6 +85,34 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
         (to, expected),
         "{keys:?} typed in {from:?} mode on {input:?}"
     );
+    assert_eq!(editor.message(), None, "{keys:?} told a message");
+    assert!(!editor.overlays.is_open(), "{keys:?} left a window open");
+    assert!(
+        editor.surface == Surface::Scratch,
+        "{keys:?} left the scratch"
+    );
+    let text_box = editor.scratch.text_box();
+    assert!(!text_box.is_finding(), "{keys:?} left the find prompt open");
+    assert!(
+        !text_box.is_combo_pending(),
+        "{keys:?} left a combo pending"
+    );
+}
+
+/// Applies `input` and gives the frames it drew back, as a frontend does once they are on the
+/// screen, so the next key finds the editor drawn: what follows the cursor is done as it is.
+fn apply(editor: &mut Editor, input: Input) {
+    editor.apply(input);
+    let frames: Vec<Frame> = editor
+        .drain_outputs()
+        .filter_map(|output| match output {
+            Output::Frame(frame) => Some(frame),
+            _ => None,
+        })
+        .collect();
+    for frame in frames {
+        editor.apply(Input::Drawn(frame));
+    }
 }
 
 /// The text of `marked`, with the bytes its selection holds and the way it goes.
@@ -115,6 +160,12 @@ mod tests {
         check("one\nt#[wo\nth|]#ree\n", "", "one\nt#[wo\nth|]#ree\n");
         check("a#[e\u{301}漢|]#b", "", "a#[e\u{301}漢|]#b");
         check("a#[\r\n|]#b", "", "a#[\r\n|]#b");
+    }
+
+    #[test]
+    #[should_panic(expected = "the case marks a selection the text can hold")]
+    fn a_selection_the_text_cannot_hold_fails_its_case() {
+        check("a#[|]#bc", "d", "a#[c|]#");
     }
 
     #[test]
