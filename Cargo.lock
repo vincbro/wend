@@ -3550,6 +3550,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "wend-term",
+ "wend-text",
  "wend-ui",
 ]
 

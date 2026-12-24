@@ -23,7 +23,7 @@ pub use actions::Actions;
 pub use chord::{Chord, Stroke};
 pub use error::{Error, Result};
 pub use grammars::{Build, Files, Git, Grammar, Grammars, Mode, Part, Source};
-pub use keys::{Bindings, KeyTrees, Keys, Leader, Overrides, Target};
+pub use keys::{Bindings, Keys, Leader, Overrides, Target};
 pub use languages::Languages;
 pub use resolvable::Resolvable;
 pub use runners::{Runner, Runners};

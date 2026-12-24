@@ -59,7 +59,6 @@ use hover::HoverOverlay;
 mod inbox;
 pub(crate) use inbox::InboxOverlay;
 pub(crate) mod key_hints;
-mod keymap;
 mod notifications;
 mod permission;
 pub(crate) use permission::PermissionOverlay;

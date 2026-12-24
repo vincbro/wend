@@ -7,6 +7,7 @@
 extern crate self as wend_core;
 
 pub mod actions;
+mod commands;
 pub mod completion;
 pub mod config;
 pub mod diagnostics;
