@@ -3,7 +3,7 @@ use std::{error::Error as StdError, path::Path, result};
 use wend_text::{buffer, text};
 use wend_widgets::notifications::MessageKind;
 
-use crate::{config, input, input::Failure, overlay, places::Places, scratch, syntax, text_box};
+use crate::{config, input, input::Failure, overlay, places::Places, scratch, text_box};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -32,7 +32,7 @@ pub enum Error {
     #[error("language server {name}: {reason}")]
     Server { name: Box<str>, reason: Box<str> },
     #[error("syntax failed")]
-    Syntax(#[from] syntax::Error),
+    Syntax(#[from] wend_syntax::Error),
 }
 
 impl Error {

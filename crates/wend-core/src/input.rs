@@ -4,6 +4,7 @@ use crop::Rope;
 use wend_harness::{
     Event as HarnessEvent, InboxItem, ModelGroup, ProjectRecord, RunId, TaskRecord,
 };
+use wend_syntax::LanguageTag;
 use wend_term::{
     frame::{Area, Frame},
     theme::Theme,
@@ -18,7 +19,6 @@ use crate::{
     input::{action::Action, key::Key},
     places::Places,
     server::{ServerKey, ServerState},
-    syntax::LanguageTag,
 };
 
 pub mod action;

@@ -1,3 +1,4 @@
+use wend_syntax::{Highlighter, LanguageTag};
 use wend_term::{
     canvas::{Canvas, Element},
     frame::{Area, Rect},
@@ -16,7 +17,6 @@ use crate::{
     },
     output::Output,
     scratch::Scratch,
-    syntax::{Highlighter, LanguageTag},
     text_box::hover_box::HoverBox,
 };
 

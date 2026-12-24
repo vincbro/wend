@@ -1,7 +1,5 @@
 use std::{num::NonZeroUsize, path::Path, time::Duration};
 
-#[path = "support/grammar.rs"]
-mod grammar;
 #[path = "support/probe.rs"]
 mod probe;
 
@@ -16,8 +14,8 @@ use wend_core::{
     },
     output::Output,
     places::Places,
-    syntax::LanguageTag,
 };
+use wend_syntax::{LanguageTag, testing::grammar};
 use wend_term::{
     frame::{Area, CellPosition, Frame},
     theme::{CursorDrawnBy, Tag, Theme},
