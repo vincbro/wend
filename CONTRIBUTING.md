@@ -13,7 +13,7 @@ just setup       # initializes submodules, installs the pinned Rust, nightly rus
 just run FILE    # runs wend from source, opening FILE
 just install     # builds wend from source and installs it, as `cargo install` would
 just check       # the everyday gate: standards, fmt, clippy, docs, tests (1000 cases per property test), dependencies
-just check-full  # the same with 40000 cases, as CI runs it
+just check-full  # the same with 40000 cases; CI does not run it, you do, after touching a stateful type
 just prove       # proves every Kani harness, for every input up to its bounds; not part of check
 just pre-push    # check, commit messages and the rust-version build: what the pre-push hook runs
 just agent       # runs a task on an agent CLI through the orchestra, in this folder: just agent [--model M] [--access read|edit|full] PROMPT
@@ -64,7 +64,7 @@ To check a change against the rules tools can't enforce, ask your coding agent t
 
 ## Before you push
 
-`just pre-push` needs to pass before you push, and the pre-push hook (`just hooks`) runs it: `just check` (formatting, clippy and rustdoc warnings, tests, and dependencies, below), the commit messages (see [Commits](#commits)) and a build on `rust-version`. It checks the working tree, so the hook only lets you push the checked-out commit with nothing uncommitted. CI runs the same on Linux, with 40000 cases per property test instead of 1000 (`just check-full`), so it can find what the hook didn't.
+`just pre-push` needs to pass before you push, and the pre-push hook (`just hooks`) runs it: `just check` (formatting, clippy and rustdoc warnings, tests, and dependencies, below), the commit messages (see [Commits](#commits)) and a build on `rust-version`. It checks the working tree, so the hook only lets you push the checked-out commit with nothing uncommitted. CI is kept cheap and runs only `just ci` (formatting, clippy and the quick tests with 16 cases per property test) and the commit messages, so the long checks (docs, 1000 and 40000 cases, the `rust-version` build and the dependency checks) are yours to run: the hook runs most of them, `just check-full` is on you.
 
 ## Benchmarks
 

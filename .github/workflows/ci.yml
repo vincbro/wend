@@ -1,9 +1,9 @@
 name: CI
 
-# `just check-full`, one step per check so a failure names what failed, the commit
-# messages and a build on rust-version. The pre-push hook runs the same checks with fewer
-# property test cases (`just pre-push`), so a check added here goes in that recipe too.
-# Pushes to main run it, which keeps main's caches warm for the PRs that branch off it.
+# Simple and cheap on purpose: `just ci`, which is the managed-file check, formatting, clippy and the quick tests
+# (16 cases per property test), plus the commit messages. The long checks (docs, the full
+# `just check`, `just pre-push`, `just check-full`, `just prove`, the MSRV build and the
+# dependency checks) are the developer's to run: the pre-push hook runs most of them.
 on:
   pull_request:
   push:
@@ -24,7 +24,7 @@ jobs:
   check:
     name: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 20
 
     steps:
       - name: Check out repository
@@ -39,9 +39,6 @@ jobs:
           # Pinned to the minor wend links (0.27), since the grammars it builds must load.
           tool: just@1.59.0,cargo-sort@2.1.4,taplo@0.10.0,tree-sitter-cli@0.27.2
 
-      - name: Standards
-        run: just standards
-
       # The toolchain pinned in rust-toolchain.toml, plus the nightly rustfmt
       # pinned in the justfile, as on a laptop.
       - name: Set up Rust
@@ -53,39 +50,8 @@ jobs:
           # A PR's first push often fails; its fix shouldn't start cold again.
           cache-on-failure: true
 
-      - name: Format
-        run: just fmt-check
-
-      - name: Clippy
-        run: just clippy
-
-      - name: Docs
-        run: just doc
-
-      - name: Test
-        run: just test-full
-
-  # Separate from check: a new advisory can fail this without the PR touching
-  # dependencies, and that shouldn't hide whether the code itself passes.
-  deps:
-    name: deps
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Set up tools
-        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
-        with:
-          tool: just@1.59.0,cargo-machete@0.9.2,cargo-deny@0.20.2
-
-      - name: Set up Rust
-        run: just toolchain
-
-      - name: Dependencies
-        run: just deps
+      - name: Check
+        run: just ci
 
   # code-standards/COMMITS.md S-COMMITS for every commit the PR adds, the same check as the
   # commit-msg hook from `just hooks`.
@@ -109,27 +75,3 @@ jobs:
 
       - name: Commit messages
         run: just commits ${{ github.event.pull_request.base.sha }}
-
-  msrv:
-    name: msrv
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      # rust-version from the workspace manifest, overriding rust-toolchain.toml.
-      - name: Set up Rust
-        run: |
-          msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
-          rustup toolchain install "$msrv" --profile minimal
-          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          key: msrv
-
-      - name: Build
-        run: cargo build --workspace --all-targets --locked
