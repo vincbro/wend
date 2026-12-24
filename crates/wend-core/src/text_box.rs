@@ -5,7 +5,7 @@ use wend_term::{
 use wend_text::{
     TextAction,
     buffer::Buffer,
-    text::{Text, TextSettings},
+    text::{Motion, Text, TextSettings},
 };
 use wend_ui::Handled;
 
@@ -193,6 +193,12 @@ impl TextBox {
                 Action::TextBox(TextBoxAction::Text(TextAction::InsertTyped)) => {
                     self.insert_typed(key);
                 }
+                Action::TextBox(TextBoxAction::Text(TextAction::FindTyped)) => {
+                    self.move_to_typed(key, Motion::Find);
+                }
+                Action::TextBox(TextBoxAction::Text(TextAction::TillTyped)) => {
+                    self.move_to_typed(key, Motion::Till);
+                }
                 Action::TextBox(action) => self.perform(*action),
                 Action::Editor(_) | Action::Scratch(_) | Action::Overlay(_) => {
                     requests.push(action.clone());
@@ -280,6 +286,13 @@ impl TextBox {
     fn insert_typed(&mut self, key: Key) {
         if let Some(character) = key.character() {
             self.text.insert(character);
+        }
+    }
+
+    /// Does the motion that goes to a character with the one `key` types.
+    fn move_to_typed(&mut self, key: Key, motion: fn(char) -> Motion) {
+        if let Some(character) = key.character() {
+            self.perform(TextBoxAction::Text(TextAction::Motion(motion(character))));
         }
     }
 }
