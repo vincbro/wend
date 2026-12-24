@@ -5,6 +5,9 @@
 //! `|` at the end the head is on: `#[ab|]#c` has its head on the `b`, `#[|ab]#c` on the `a`. A
 //! cursor is `#[a|]#`, and `#[|]#` is a cursor at the end of the text, where no grapheme is.
 //!
+//! The text of a case can't hold `#[` or `]#` besides the marks, as a Rust attribute would, and
+//! a forward selection that starts with a literal `|` reads as a backward one.
+//!
 //! The keys are written as a config writes a combo, `gs`, `<C-x>`, `ihello<esc>`, and they run
 //! what the default config binds them to, the whole editor taking them and drawn after each, as
 //! a frontend has it.
@@ -13,13 +16,14 @@
 //! then scrolled to put it on the fourth row. In a view this low `scroll.margin` is clamped to
 //! two rows.
 //!
-//! A case ends with the editor as it started but for the text, the selection and the mode: keys
-//! that told a message, opened a window or a find prompt, left the scratch or are halfway
-//! through a combo fail it, as a case that expects no change would pass on any of those.
+//! A case says what the text, the selection and the mode end as, and fails on keys that did
+//! more, since one that expects no change would pass on them: told a message, left a window or a
+//! find prompt open, left the scratch, stopped halfway through a combo or asked the frontend for
+//! something, as a save does.
 
 use std::{ops::Range, path::Path};
 
-use wend_term::frame::{Area, Frame};
+use wend_term::frame::Area;
 use wend_text::{
     Mode,
     text::{Direction, Text},
@@ -53,6 +57,8 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
     let (cols, rows) = TERMINAL;
     let mut editor = Editor::new(Area::new(cols, rows), &config).expect("the wasm engine starts");
     let (text, range, direction) = parse(input);
+    // The keys may leave anything, but what they are held to has to be a marked text too
+    parse(expected);
     let file = Input::File {
         path: FilePath::new(Path::new("/a.txt")).expect("the path is absolute"),
         name: Path::new("/a.txt").into(),
@@ -60,6 +66,7 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
         line: None,
     };
     apply(&mut editor, file);
+    let mut asked = vec![];
     editor.set_mode(from);
     scratch::testing::select(&mut editor.scratch, &range, direction);
     // A selection inside a grapheme is moved to its start, and an empty one covers the next
@@ -75,7 +82,7 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
             let KeyPattern::Key(key) = pattern else {
                 panic!("`<char>` is no key to type, in {keys:?}");
             };
-            apply(&mut editor, Input::Key(key));
+            asked.extend(apply(&mut editor, Input::Key(key)));
         }
     }
 
@@ -97,27 +104,43 @@ pub(crate) fn check_modes((from, input): (Mode, &str), keys: &str, (to, expected
         !text_box.is_combo_pending(),
         "{keys:?} left a combo pending"
     );
+    assert!(
+        asked.is_empty(),
+        "{keys:?} asked the frontend for {asked:?}"
+    );
 }
 
 /// Applies `input` and gives the frames it drew back, as a frontend does once they are on the
 /// screen, so the next key finds the editor drawn: what follows the cursor is done as it is.
-fn apply(editor: &mut Editor, input: Input) {
+/// Returns what the editor asked the frontend to do.
+fn apply(editor: &mut Editor, input: Input) -> Vec<Output> {
     editor.apply(input);
-    let frames: Vec<Frame> = editor
-        .drain_outputs()
-        .filter_map(|output| match output {
-            Output::Frame(frame) => Some(frame),
-            _ => None,
-        })
-        .collect();
-    for frame in frames {
-        editor.apply(Input::Drawn(frame));
+    let mut asked = vec![];
+    // Until there is nothing left, as a frame given back can be answered with another
+    loop {
+        let outputs: Vec<Output> = editor.drain_outputs().collect();
+        if outputs.is_empty() {
+            return asked;
+        }
+        for output in outputs {
+            match output {
+                Output::Frame(frame) => editor.apply(Input::Drawn(frame)),
+                // Told on the way, and nothing to answer
+                Output::Document { .. } | Output::Wake(_) => {}
+                request => asked.push(request),
+            }
+        }
     }
 }
 
 /// The text of `marked`, with the bytes its selection holds and the way it goes.
 #[track_caller]
 fn parse(marked: &str) -> (String, Range<usize>, Direction) {
+    // With a mark of the text's own it is read wrong, and the case starts somewhere else
+    assert!(
+        marked.matches("#[").count() == 1 && marked.matches("]#").count() == 1,
+        "a case holds one `#[` and one `]#`, the marks of its selection: {marked:?}"
+    );
     let (before, rest) = marked.split_once("#[").expect("`#[` starts the selection");
     let (inside, after) = rest.split_once("]#").expect("`]#` ends the selection");
     let (selected, direction) = match inside.strip_prefix('|') {
@@ -166,6 +189,18 @@ mod tests {
     #[should_panic(expected = "the case marks a selection the text can hold")]
     fn a_selection_the_text_cannot_hold_fails_its_case() {
         check("a#[|]#bc", "d", "a#[c|]#");
+    }
+
+    #[test]
+    #[should_panic(expected = "a case holds one `#[` and one `]#`")]
+    fn a_text_that_holds_a_mark_of_its_own_fails_its_case() {
+        check("#[derive]\n#[a|]#", "", "#[derive]\n#[a|]#");
+    }
+
+    #[test]
+    #[should_panic(expected = "asked the frontend for [Save")]
+    fn keys_that_ask_the_frontend_for_something_fail_their_case() {
+        check("#[a|]#", ":w<enter>", "#[a|]#");
     }
 
     #[test]
