@@ -4,7 +4,6 @@
 
 #![allow(
     dead_code,
-    unused_imports,
     reason = "the unit tests and the integration tests share this file and use different parts of it"
 )]
 
@@ -12,6 +11,10 @@ use wend_core::{
     config::{Config, Millis},
     diagnostics::Severity,
 };
+#[allow(
+    unused_imports,
+    reason = "the unit tests and the integration tests read different ones of these"
+)]
 pub(crate) use wend_term::testing::probe::{
     content, draw, is_content, is_match, is_on_line, theme,
 };

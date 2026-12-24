@@ -79,12 +79,12 @@ impl Default for TextSettings {
 /// its text fits. Each layer of paints is in the order its paints start, apart, with none of
 /// them empty, and it follows every edit of the text. Every change to what is drawn marks the
 /// box dirty, which only drawing it, or `mark_drawn`, takes back. `check_invariants` checks them,
-/// but for the last, which `Editor` checks on the frames it skips.
+/// but for the last, which is for the owner that skips frames to check.
 ///
 /// A text knows movement, editing and drawing and nothing else, and is told only its
 /// [`TextSettings`], never the config: what is laid over it (a search and its prompt, what is
-/// said to be wrong with it and the box next to the cursor) is `TextBox`'s, and asks of it only
-/// what is generic here, which is to read and restore its viewpoint, the bytes in view, the rows
+/// said to be wrong with it and the box next to the cursor) belongs to whoever holds it, and asks
+/// of it only what is generic here, which is to read and restore its viewpoint, the bytes in view, the rows
 /// something covers and the paints to draw, which is how a search has its matches drawn and a
 /// box has what is wrong with it underlined. The words of a language are one more layer, which
 /// whatever holds the syntax of the text sets, and it knows nothing of the syntax.
