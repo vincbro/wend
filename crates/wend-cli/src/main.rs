@@ -16,14 +16,13 @@ use std::{
 use anyhow::{Context, Result, anyhow};
 use wend_core::{
     editor::Editor,
-    frame::Area,
     input::{
         Failure, Input, Message,
         action::{Action, EditorAction},
     },
     places::Places,
 };
-use wend_term::{event, screen};
+use wend_term::{event, frame::Area, screen};
 
 use crate::{
     files::Files,

@@ -1,19 +1,23 @@
 use std::num::NonZeroUsize;
 
-use wend_term::number;
+use wend_term::{
+    canvas::{Canvas, Element, Sketch},
+    frame::{Area, CellPosition, Grapheme, Rect},
+    number,
+};
+use wend_text::{
+    Mode, TextAction,
+    buffer::Buffer,
+    text::{Direction, Motion},
+};
 use wend_ui::Handled;
 
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Cell, CellPosition, Grapheme, Rect},
     input::{
-        Mode,
-        action::{Action, TextAction, TextBoxAction},
+        action::{Action, TextBoxAction},
         key::Key,
     },
-    layout::{Canvas, Element},
-    text::{Direction, Motion},
     text_box::{Result, TextBox},
 };
 
@@ -148,9 +152,9 @@ impl Element for InputBox {
             .chars()
             .zip(prompt.col..prompt.col + prompt.area.cols)
         {
-            let cell = Cell {
+            let cell = Sketch {
                 grapheme: Grapheme::from_char(character),
-                ..Cell::default()
+                ..Sketch::default()
             };
             canvas.write(CellPosition::new(col, prompt.row), cell);
         }

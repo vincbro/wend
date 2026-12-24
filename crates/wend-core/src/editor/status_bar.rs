@@ -2,17 +2,18 @@ use std::{fmt::Write, mem, num::NonZeroU16, time::Duration};
 
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
-use wend_term::{cover as spinner, units};
+use wend_term::{
+    canvas::Canvas,
+    cover as spinner,
+    frame::Rect,
+    theme::{Look, Tag},
+    units,
+};
+use wend_text::Mode;
 use wend_ui::{Animator, Fixed, Id, Layout, Size, Source, Spec};
 
 use super::servers;
-use crate::{
-    frame::{Look, Rect},
-    input::Mode,
-    layout::{Canvas, text},
-    server::ServerState,
-    theme::Tag,
-};
+use crate::{layout::text, server::ServerState};
 
 /// What the row says of the document shown.
 #[derive(Debug, Clone, Copy)]
@@ -597,11 +598,12 @@ mod fuzz;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
+    use wend_term::{
         frame::{Area, Frame},
         theme::Theme,
     };
+
+    use super::*;
 
     fn facts(name: &str) -> Facts<'_> {
         Facts {

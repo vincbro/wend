@@ -1,19 +1,21 @@
 //! Drives an input box with random calls and checks its invariants after each one (S-INVARIANTS).
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::Theme,
+};
+use wend_text::Mode;
 
 use super::InputBox;
 use crate::{
     config::{Config, Target},
-    frame::{Area, Frame, Rect},
     input::{
-        Mode,
         action::OverlayKind,
         key::{Key, KeyCode},
     },
-    layout::Canvas,
-    text::fuzz as text_fuzz,
-    theme::Theme,
 };
 
 #[derive(Debug, Clone)]
@@ -31,7 +33,7 @@ fn call() -> impl Strategy<Value = Call> {
         8 => key.prop_map(Call::Key),
         2 => mode.prop_map(Call::Mode),
         1 => Just(Call::Clear),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
     ]
 }
 

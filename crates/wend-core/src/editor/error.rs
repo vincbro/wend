@@ -1,13 +1,9 @@
 use std::{error::Error as StdError, path::Path, result};
 
+use wend_text::{buffer, text};
+
 use super::MessageKind;
-use crate::{
-    buffer, config,
-    input::{self, Failure},
-    overlay,
-    places::Places,
-    scratch, syntax, text, text_box,
-};
+use crate::{config, input, input::Failure, overlay, places::Places, scratch, syntax, text_box};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -121,11 +117,11 @@ impl From<overlay::Error> for Error {
 #[cfg(test)]
 mod tests {
     use toml_edit::de;
+    use wend_term::frame::{Area, Rect};
 
     use super::*;
     use crate::{
         config::{Config, Target},
-        frame::{Area, Rect},
         text_box::TextBox,
     };
 

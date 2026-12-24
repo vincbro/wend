@@ -1,15 +1,17 @@
 //! Drives a hover box with random calls and checks its invariants after each one (S-INVARIANTS).
 
 use proptest::{collection, prelude::*};
+use wend_term::{
+    canvas::Canvas,
+    frame::{Area, Frame, Rect},
+    testing,
+    theme::{Tag, Theme},
+};
 
 use super::HoverBox;
 use crate::{
     config::{Config, Target},
-    frame::{Area, Frame, Rect},
     input::key::{Key, KeyCode},
-    layout::Canvas,
-    text::fuzz as text_fuzz,
-    theme::{Tag, Theme},
 };
 
 #[derive(Debug, Clone)]
@@ -23,10 +25,10 @@ enum Call {
 fn call() -> impl Strategy<Value = Call> {
     let key = prop::sample::select("ijkhlvxd/\n\u{1b}".chars().collect::<Vec<_>>());
     prop_oneof![
-        3 => text_fuzz::text().prop_map(Call::Set),
+        3 => testing::text().prop_map(Call::Set),
         2 => any::<bool>().prop_map(Call::Focus),
         4 => key.prop_map(Call::Key),
-        3 => text_fuzz::rect().prop_map(Call::Render),
+        3 => testing::rect().prop_map(Call::Render),
     ]
 }
 

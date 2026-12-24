@@ -25,7 +25,6 @@ use wend_core::{
     FilePath,
     config::{Config, LanguageSettings},
     editor::Editor,
-    frame::{Area, Frame},
     input::{
         GrammarFiles, Input, OverlayFiles,
         key::{Key, KeyCode},
@@ -33,7 +32,10 @@ use wend_core::{
     output::Output,
     syntax::LanguageTag,
 };
-use wend_term::screen::Screen;
+use wend_term::{
+    frame::{Area, Frame},
+    screen::Screen,
+};
 
 // The Rust grammar of the benches, read from the cache `just grammars` fills
 #[path = "../../wend-core/tests/support/grammar.rs"]

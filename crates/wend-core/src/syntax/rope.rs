@@ -2,8 +2,7 @@ use std::ops::Range;
 
 use crop::{Rope, RopeSlice};
 use tree_sitter::InputEdit;
-
-use crate::buffer::{Located, Point};
+use wend_text::buffer::{Located, Point};
 
 /// Returns the slice of `rope` for `range`, clamped to the rope and aligned down to UTF-8 char
 /// boundaries so a malformed or stale tree-sitter node range can never panic.

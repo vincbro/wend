@@ -1,9 +1,11 @@
 use std::mem;
 
+use wend_text::Mode;
+
 use crate::{
-    config::{self, KeyTrees, Keys, Target},
+    config,
+    config::{KeyTrees, Keys, Target},
     input::{
-        Mode,
         action::Action,
         key::{Key, KeyCode, KeyTree},
     },
@@ -156,14 +158,18 @@ fn key_sort_order(key: Key) -> (bool, bool, bool, u8, u32) {
 
 #[cfg(test)]
 mod tests {
+    use wend_text::{
+        TextAction,
+        text::{Direction, Motion},
+    };
+
     use super::*;
     use crate::{
         config::{Config, Target},
         input::{
-            action::{TextAction, TextBoxAction},
+            action::TextBoxAction,
             key::{KeyCode, Modifiers},
         },
-        text::{Direction, Motion},
     };
 
     fn key(character: char) -> Key {

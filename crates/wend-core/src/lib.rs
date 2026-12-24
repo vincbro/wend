@@ -7,14 +7,12 @@
 extern crate self as wend_core;
 
 pub mod actions;
-pub mod buffer;
 pub mod completion;
 pub mod config;
 pub mod diagnostics;
 pub mod editor;
 mod file_path;
 pub use file_path::FilePath;
-pub mod frame;
 pub(crate) mod harness;
 mod highlighted;
 pub mod input;
@@ -26,7 +24,6 @@ pub mod places;
 pub mod scratch;
 pub mod server;
 pub mod syntax;
-pub mod text;
 pub mod text_box;
 pub mod theme;
 

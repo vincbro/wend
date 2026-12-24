@@ -1,6 +1,7 @@
 //! The themes that ship with wend, which `build.rs` lists from the repo's `themes` folder.
 
-use wend_core::theme::Theme;
+use wend_core::theme as theme_file;
+use wend_term::theme::Theme;
 
 /// The themes that ship with wend: every file in the repo's `themes` folder, listed by
 /// `build.rs` and sorted by name.
@@ -22,21 +23,17 @@ pub(crate) fn built_in_text(name: &str) -> Option<&'static str> {
 #[must_use]
 pub(crate) fn built_in(name: &str) -> Option<Theme> {
     let text = built_in_text(name)?;
-    Some(
-        text.parse()
-            .expect("every built-in theme file is a valid theme"),
-    )
+    Some(theme_file::parse(text).expect("every built-in theme file is a valid theme"))
 }
 
 #[cfg(test)]
 mod tests {
-    use wend_core::{
-        diagnostics::Severity,
-        frame::Look,
-        input::Mode,
-        theme::{CursorDrawnBy, Tag},
+    use wend_core::diagnostics::Severity;
+    use wend_term::{
+        style::Modifiers,
+        theme::{CursorDrawnBy, Look, Tag},
     };
-    use wend_term::style::Modifiers;
+    use wend_text::Mode;
 
     use super::*;
 
@@ -185,7 +182,7 @@ mod tests {
     #[test]
     fn every_built_in_theme_parses_and_is_named_once() {
         for &(name, text) in BUILT_IN {
-            assert!(text.parse::<Theme>().is_ok(), "{name} parses");
+            assert!(theme_file::parse(text).is_ok(), "{name} parses");
             let count = BUILT_IN.iter().filter(|(known, _)| *known == name).count();
             assert_eq!(count, 1, "{name} is listed once");
         }
@@ -243,9 +240,7 @@ mod tests {
     #[test]
     fn a_theme_file_must_say_every_rule() {
         assert!(
-            "[keyword]\nforeground = \"#ff0000\"\n"
-                .parse::<Theme>()
-                .is_err(),
+            theme_file::parse("[keyword]\nforeground = \"#ff0000\"\n").is_err(),
             "the other rules are missing"
         );
     }
@@ -262,7 +257,7 @@ mod tests {
                 "{}\n[{rule}]\nforeground = \"#ff0000\"\n",
                 built_in_text("default").unwrap()
             );
-            let error = text.parse::<Theme>().unwrap_err().to_string();
+            let error = theme_file::parse(&text).unwrap_err().to_string();
             assert!(
                 error.contains(rule),
                 "a theme of the old kind says what is unknown: {error}"
@@ -281,39 +276,34 @@ mod tests {
     #[test]
     fn bad_theme_files_are_errors() {
         assert!(
-            with_keyword("foreground = \"#ff0000\"\nmodifiers = [\"bold\"]")
-                .parse::<Theme>()
-                .is_ok(),
+            theme_file::parse(&with_keyword(
+                "foreground = \"#ff0000\"\nmodifiers = [\"bold\"]"
+            ))
+            .is_ok(),
             "a color and a modifier are what a rule is made of"
         );
         assert!(
-            with_keyword("foreground = \"red\"")
-                .parse::<Theme>()
-                .is_err(),
+            theme_file::parse(&with_keyword("foreground = \"red\"")).is_err(),
             "a color is hex, not a name"
         );
         assert!(
-            with_keyword("foreground = \"#ff00\"")
-                .parse::<Theme>()
-                .is_err(),
+            theme_file::parse(&with_keyword("foreground = \"#ff00\"")).is_err(),
             "a color is six digits"
         );
         assert!(
-            with_keyword("foreground = \"#+1+2+3\"")
-                .parse::<Theme>()
-                .is_err(),
+            theme_file::parse(&with_keyword("foreground = \"#+1+2+3\"")).is_err(),
             "a color is hex digits, not anything from_str_radix takes"
         );
         assert!(
-            with_keyword("modifiers = [\"loud\"]")
-                .parse::<Theme>()
-                .is_err(),
+            theme_file::parse(&with_keyword("modifiers = [\"loud\"]")).is_err(),
             "no such modifier"
         );
         assert!(
-            format!("{}\n[keywrd]\n", built_in_text("default").unwrap())
-                .parse::<Theme>()
-                .is_err(),
+            theme_file::parse(&format!(
+                "{}\n[keywrd]\n",
+                built_in_text("default").unwrap()
+            ))
+            .is_err(),
             "a typo is not ignored"
         );
     }

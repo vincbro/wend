@@ -1,0 +1,35 @@
+[package]
+name = "wend-text"
+description = "The text of wend's text boxes: a rope with its clean copy, a selection, motions, edits, the wrap and the drawing of it, with no keys, no config and no language."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["text-editor", "rope", "modal", "selection"]
+categories = ["text-editors"]
+
+[lib]
+# Skip libtest's bench harness, the benches use criterion.
+bench = false
+
+# What the tests of the crates built on this one share: the strategies for a text and the actions
+# on it, and the model that says what it should hold. A test turns it on with
+# `features = ["testing"]` in its dev-dependencies, so a build of wend leaves it out.
+[features]
+testing = ["dep:proptest", "wend-term/testing"]
+
+[dependencies]
+crop.workspace = true
+proptest = { workspace = true, optional = true }
+thiserror.workspace = true
+unicode-segmentation.workspace = true
+wend-term.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+wend-term = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

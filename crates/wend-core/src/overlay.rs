@@ -11,27 +11,29 @@ use wend_harness::{
     InboxItem, InputRequest, ModelGroup, ModelOverrides, OrchestraFlow, RunId, RunnerUsage,
     TaskRecord,
 };
+use wend_term::{
+    canvas::{Canvas, Element, Sketch},
+    frame::{Area, CellPosition, Grapheme, Rect},
+    theme::{Look, Tag},
+};
+use wend_text::{buffer::Buffer, text::Paint};
 use wend_ui::{Handled, Layer, Press, Stack};
 
 use crate::{
     FilePath,
-    buffer::Buffer,
     config::Config,
     diagnostics::Severity,
-    frame::{Area, Cell, CellPosition, Grapheme, Look, Rect},
     highlighted::Highlighted,
     input::{
         DirEntry, PreviewFile,
         action::{Action, OverlayAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{self, Canvas, Element},
+    layout,
     output::Output,
     scratch::Scratch,
     server::ServerKey,
     syntax::{Highlighter, LanguageTag},
-    text::Paint,
-    theme::Tag,
 };
 
 mod actions;
@@ -1283,10 +1285,10 @@ fn draw_suggestion(text: &str, at: CellPosition, rect: Rect, canvas: &mut Canvas
         }
         canvas.write(
             CellPosition::new(col, at.row),
-            Cell {
+            Sketch {
                 grapheme: Grapheme::from_char(glyph),
                 look,
-                ..Cell::default()
+                ..Sketch::default()
             },
         );
     }

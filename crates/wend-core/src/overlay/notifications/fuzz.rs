@@ -4,15 +4,15 @@
 use std::{num::NonZeroUsize, time::Duration};
 
 use proptest::{collection, prelude::*};
-
-use super::{MessageKind, Notifications};
-use crate::{
-    config::{Animation, Config, Messages, Millis, Motion},
+use wend_term::{
+    canvas::{Canvas, Element},
     frame::{Area, Frame, Rect},
-    layout::{Canvas, Element},
-    text::fuzz as text_fuzz,
+    testing,
     theme::Theme,
 };
+
+use super::{MessageKind, Notifications};
+use crate::config::{Animation, Config, Messages, Millis, Motion};
 
 /// One public call, with its arguments.
 #[derive(Debug, Clone)]
@@ -57,12 +57,12 @@ fn call() -> impl Strategy<Value = Call> {
         Just(MessageKind::Warning)
     ];
     prop_oneof![
-        4 => (kind, text_fuzz::text()).prop_map(|(kind, text)| Call::Push(kind, text)),
+        4 => (kind, testing::text()).prop_map(|(kind, text)| Call::Push(kind, text)),
         3 => prop_oneof![0..500u64, 0..40_000u64].prop_map(Call::Tick),
         1 => (0..100u16).prop_map(Call::Fit),
         1 => Just(Call::TakeWake),
         1 => (config(), animation()).prop_map(|(messages, animation)| Call::SetConfig(messages, Box::new(animation))),
-        2 => text_fuzz::area().prop_map(Call::Render),
+        2 => testing::area().prop_map(Call::Render),
     ]
 }
 

@@ -1,13 +1,13 @@
 use std::ops::Range;
 
 use crop::Rope;
+use wend_term::theme::Tag;
+use wend_text::{
+    Mode,
+    text::{Direction, Paint, PaintSource, Selection},
+};
 
 use super::TextBox;
-use crate::{
-    input::Mode,
-    text::{Direction, Paint, PaintSource, Selection},
-    theme::Tag,
-};
 
 /// What a box needs to be searched: whether it may be, and the query a match action looks for.
 #[derive(Debug, Clone, Default)]
@@ -305,15 +305,18 @@ fn find_backward(
 
 #[cfg(test)]
 mod tests {
+    use wend_text::{
+        Mode,
+        text::{PaintSource, testing},
+    };
+
     use super::*;
     use crate::{
         input::{
-            Mode,
             action::TextBoxAction,
             key::{Key, KeyCode},
         },
         probe,
-        text::{PaintSource, tests::paints_of},
         text_box::tests::{rendered, text_box},
     };
 
@@ -388,7 +391,7 @@ mod tests {
 
         text_box.text_mut().insert('x');
 
-        let moved: Vec<_> = paints_of(text_box.text(), PaintSource::Matches)
+        let moved: Vec<_> = testing::paints_of(text_box.text(), PaintSource::Matches)
             .iter()
             .map(|paint| paint.range.clone())
             .collect();

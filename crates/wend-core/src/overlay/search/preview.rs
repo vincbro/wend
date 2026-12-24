@@ -1,18 +1,20 @@
 use std::{path::Path, time::Duration};
 
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+};
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Handled, Loading};
 
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     highlighted::Highlighted,
     input::{
-        Mode,
         action::{Action, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, text},
+    layout::text,
     overlay::Result,
     syntax::Highlighter,
     text_box::TextBox,

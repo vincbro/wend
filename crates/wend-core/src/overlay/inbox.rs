@@ -1,4 +1,10 @@
 use wend_harness::{InboxItem, InboxStatus};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::Mode;
 use wend_ui::Handled;
 
 use super::{
@@ -8,16 +14,12 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::{Action, InboxAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element},
     output::{HarnessOutput, Output},
     text_box::{StyledText, TextBox},
-    theme::Tag,
 };
 
 const WIDTH: u8 = 85;

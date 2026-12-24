@@ -1,5 +1,10 @@
 use std::ops::Range;
 
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+};
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::Handled;
 
 use super::{
@@ -7,15 +12,11 @@ use super::{
     window::{Fitted, Shape},
 };
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::{Action, DiagnosticsAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element},
     output::Output,
     text_box::TextBox,
 };

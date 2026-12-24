@@ -1,3 +1,13 @@
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::{
+    Mode,
+    buffer::Buffer,
+    text::{Paint, PaintSource},
+};
 use wend_ui::Handled;
 
 use super::{
@@ -5,19 +15,14 @@ use super::{
     window::{Fitted, Shape},
 };
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::{Action, ActionsAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{Canvas, Element, divider},
+    layout::divider,
     output::Output,
-    text::{Paint, PaintSource},
     text_box::TextBox,
-    theme::Tag,
 };
 
 #[cfg(test)]

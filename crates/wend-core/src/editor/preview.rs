@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
+use wend_text::buffer::Buffer;
+
 use super::{Editor, PreviewFile, Result, workspace::Dressed};
-use crate::{buffer::Buffer, output::Output, syntax::Highlighter};
+use crate::{output::Output, syntax::Highlighter};
 
 impl Editor {
     /// Asks the frontend for the file the search wants to preview, when that changed.
@@ -78,11 +80,12 @@ impl Editor {
 mod tests {
     use std::path::Path;
 
+    use wend_term::frame::Area;
+
     use super::*;
     use crate::{
         FilePath,
         config::Config,
-        frame::Area,
         input::{
             Input,
             action::{Action, EditorAction, SearchKind},

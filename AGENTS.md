@@ -15,6 +15,16 @@ Use the `review` skill to review a change and the `commit` skill to commit. Run 
 - `just fix`: clippy's fixes, then formatting.
 - `just check-full`: the gate with the long property tests. It is slow, so never run it without an OK from the user. `just check` is enough to call a change done.
 - `just bench`: run it to measure a change to a hot path.
+- `just prove`: check the Kani proofs. Run it after you add or change a harness or the function it covers. It is not part of `just check`.
+
+## Tests
+
+A unit test is for an edge case. Everything else is covered by a proof or a property test, so there are few tests.
+
+- **Edge case:** a unit test, one line per case.
+- **A pure function over integers and bounded slices** (offset math, ranges, conversions): a Kani harness (`#[cfg(kani)]`, `#[kani::proof]`). It holds for every input up to its bounds, so say the bounds in a comment. Kani can't handle threads, C code or unbounded text, so it doesn't fit stateful types or the whole editor.
+- **A stateful type or a whole flow:** a proptest fuzz test that drives random inputs or actions against a model and checks that nothing crashes or breaks an invariant. It only samples, so it proves nothing. It is a blast-radius check that finds what is obviously broken.
+- Don't write a unit test for what a proof or a property test already covers.
 
 ## What to read
 

@@ -11,8 +11,10 @@ pub(crate) fn to_input(event: Event) -> Input {
 
 #[cfg(test)]
 mod tests {
-    use wend_core::frame::Area;
-    use wend_term::event::{Key, KeyCode};
+    use wend_term::{
+        event::{Key, KeyCode},
+        frame::Area,
+    };
 
     use super::*;
 

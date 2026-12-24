@@ -1,9 +1,9 @@
 //! Drives `PreviewPane` with random focus toggles, keys, text updates, and draws (S-INVARIANTS).
 
 use proptest::prelude::*;
+use wend_term::{canvas::Canvas, frame::Frame, theme::Theme};
 
 use super::*;
-use crate::{frame::Frame, layout::Canvas, theme::Theme};
 
 #[derive(Debug, Clone)]
 enum Call {

@@ -1,9 +1,10 @@
+use wend_text::{Mode, TextAction};
+
 use super::{Bindings, Keys, Overrides};
 use crate::{
     config::{Error, Result},
     input::{
-        Mode,
-        action::{Action, FindAction, OverlayAction, OverlayKind, TextAction, TextBoxAction},
+        action::{Action, FindAction, OverlayAction, OverlayKind, TextBoxAction},
         key::{Key, KeyCode, KeyTree},
     },
 };

@@ -1,10 +1,11 @@
-use crate::{
+use wend_term::theme::Tag;
+use wend_text::{
+    Mode,
     buffer::Buffer,
-    input::Mode,
     text::{Paint, PaintSource},
-    text_box::TextBox,
-    theme::Tag,
 };
+
+use crate::text_box::TextBox;
 
 /// Accumulates text alongside sorted, disjoint [`Paint`]s of [`Tag`]s for `PaintSource::Tint`.
 #[derive(Debug, Default, Clone)]

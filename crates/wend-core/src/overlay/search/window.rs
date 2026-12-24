@@ -3,13 +3,15 @@
 use std::time::Duration;
 
 use az::SaturatingAs;
-use wend_term::units;
+use wend_term::{
+    canvas::Element,
+    frame::{Area, Rect},
+    units,
+};
 use wend_ui::{Align, Animator, Easing, Fixed, Id, Insets, Layout, Size, Source, Spec};
 
 use crate::{
     config::Animation,
-    frame::{Area, Rect},
-    layout::Element,
     text_box::{TextBox, search_box::SearchBox},
 };
 

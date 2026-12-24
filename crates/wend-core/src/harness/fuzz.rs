@@ -5,9 +5,9 @@ use std::{path::Path, time::Duration};
 
 use proptest::prelude::*;
 use wend_harness::{Event as HarnessEvent, Orchestra, OrchestraFlow, RunId, Task};
+use wend_term::{canvas::Canvas, frame::Frame, theme::Theme};
 
 use super::*;
-use crate::{frame::Frame, layout::Canvas, theme::Theme};
 
 #[derive(Debug, Clone)]
 enum Call {

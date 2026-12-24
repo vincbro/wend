@@ -4,8 +4,8 @@
 //! Places are bytes of the document the request was made for, as in `actions`.
 
 use crop::Rope;
-
-use crate::{actions::TextEdit, theme::Tag};
+use wend_term::theme::Tag;
+use wend_text::text::TextEdit;
 
 /// Why a completion is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

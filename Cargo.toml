@@ -36,6 +36,7 @@ vt100 = { version = "0.18.1" }
 wend-core = { path = "crates/wend-core", version = "=0.0.1" }
 wend-harness = { path = "crates/wend-harness", version = "=0.0.1" }
 wend-term = { path = "crates/wend-term", version = "=0.0.1" }
+wend-text = { path = "crates/wend-text", version = "=0.0.1" }
 wend-ui = { path = "crates/wend-ui", version = "=0.0.1" }
 
 # Lint policy: CONTRIBUTING.md#lints, and code-standards/rust/STYLE.md for the rules each lint

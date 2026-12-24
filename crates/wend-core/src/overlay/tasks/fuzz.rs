@@ -1,9 +1,10 @@
 //! Drives `TasksOverlay` with random task lists, keys, previews, and draws (S-INVARIANTS).
 
 use proptest::prelude::*;
+use wend_term::{canvas::Canvas, frame::Frame, theme::Theme};
 
 use super::*;
-use crate::{frame::Frame, layout::Canvas, overlay::Overlay, theme::Theme};
+use crate::overlay::Overlay;
 
 #[derive(Debug, Clone)]
 enum Call {

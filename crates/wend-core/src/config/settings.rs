@@ -97,17 +97,6 @@ pub struct Animation {
     pub saving_delay: Millis,
 }
 
-/// How the lines around a floating box are drawn, and the lines inside one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Border {
-    #[default]
-    Rounded,
-    Square,
-    Double,
-    Thick,
-}
-
 /// How what the language servers find wrong is shown in the text.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]

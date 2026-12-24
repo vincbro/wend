@@ -2,10 +2,10 @@ use std::{fs, path::Path, sync::mpsc, thread};
 
 use anyhow::Result;
 use wend_core::{
-    frame::Frame,
     input::{DirEntry, Input},
     output::Output,
 };
+use wend_term::frame::Frame;
 
 use crate::{
     files::Files,
@@ -190,9 +190,10 @@ mod tests {
     };
 
     use wend_core::{
-        FilePath, Rope, config::Config, frame::Area, input::action::SearchKind, output::SaveTarget,
+        FilePath, Rope, config::Config, input::action::SearchKind, output::SaveTarget,
         server::ServerState, syntax::LanguageTag,
     };
+    use wend_term::frame::Area;
 
     use super::*;
     use crate::{

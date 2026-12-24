@@ -5,6 +5,10 @@ use std::{cell::RefCell, collections::HashMap, num::NonZeroUsize, path::Path, ti
 
 use crop::Rope;
 use proptest::{collection, prelude::*};
+use wend_term::{
+    frame::{Area, Frame},
+    testing,
+};
 
 use super::{
     Editor, FRAME_COUNT,
@@ -14,7 +18,6 @@ use crate::{
     FilePath,
     config::{Config, LanguageSettings},
     diagnostics::{Diagnostic, Position, Ranges, Severity, Unit},
-    frame::{Area, Frame},
     input::{
         Failure, GrammarFiles, HoverAnswer, Input, Message, ShellEvent,
         action::{Action, EditorAction, ScratchAction, SearchKind},
@@ -24,7 +27,6 @@ use crate::{
     places::Places,
     server::{ServerKey, ServerState},
     syntax::{LanguageTag, Loader},
-    text::fuzz as text_fuzz,
     text_box,
 };
 
@@ -147,9 +149,9 @@ fn call() -> impl Strategy<Value = Call> {
         1 => Just(Action::Editor(EditorAction::Shell("ls".into()))),
         1 => Just(Action::Scratch(ScratchAction::Save(None))),
     ];
-    let area = text_fuzz::area();
+    let area = testing::area();
     let bytes = prop_oneof![
-        4 => text_fuzz::text().prop_map(String::into_bytes),
+        4 => testing::text().prop_map(String::into_bytes),
         1 => collection::vec(any::<u8>(), 0..16),
     ];
     let wide_area = (260..=320u16, 1..=4u16).prop_map(|(cols, rows)| Area::new(cols, rows));
@@ -167,7 +169,7 @@ fn call() -> impl Strategy<Value = Call> {
         2 => resize_area.prop_map(Call::Resize),
         2 => (0..PATHS.len(), bytes).prop_map(|(path, bytes)| Call::File { path, bytes }),
         1 => (0..PATHS.len()).prop_map(|path| Call::Missing { path }),
-        1 => (0..PATHS.len(), prop::option::of(0..PATHS.len()), text_fuzz::text())
+        1 => (0..PATHS.len(), prop::option::of(0..PATHS.len()), testing::text())
             .prop_map(|(path, from, text)| Call::Saved { path, from, text }),
         1 => (0..PATHS.len(), 0..PATHS.len())
             .prop_map(|(from, to)| Call::Renamed { from, to }),
@@ -178,7 +180,7 @@ fn call() -> impl Strategy<Value = Call> {
         )
             .prop_map(|(path, version, found)| Call::Diagnostics { path, version, found }),
         1 => (0..2usize, 0..5usize).prop_map(|(root, state)| Call::Server { root, state }),
-        1 => (0..2usize, text_fuzz::text())
+        1 => (0..2usize, testing::text())
             .prop_map(|(root, text)| Call::ServerLog { root, text }),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenServers))),
         1 => Just(Call::Action(Action::Editor(EditorAction::OpenFileDiagnostics))),
@@ -198,11 +200,11 @@ fn call() -> impl Strategy<Value = Call> {
         )
             .prop_map(|(tag, bytes)| Call::Grammar { tag, bytes }),
         1 => any::<bool>().prop_map(|is_trusted| Call::Start { is_trusted }),
-        2 => (0..5usize, 0..PATHS.len(), text_fuzz::text())
+        2 => (0..5usize, 0..PATHS.len(), testing::text())
             .prop_map(|(kind, path, reason)| Call::Failed { kind, path, reason }),
-        2 => (1..=4u64, text_fuzz::text())
+        2 => (1..=4u64, testing::text())
             .prop_map(|(id, text)| Call::SearchResults { id, text }),
-        2 => (1..=4u64, text_fuzz::text())
+        2 => (1..=4u64, testing::text())
             .prop_map(|(id, text)| Call::ShellOutput { id, text }),
         1 => (1..=4u64, prop::option::of(0..3i32))
             .prop_map(|(id, status)| Call::ShellExit { id, status }),
@@ -571,7 +573,7 @@ proptest! {
 
     #[test]
     fn no_sequence_of_inputs_breaks_the_invariants(
-        area in text_fuzz::area(),
+        area in testing::area(),
         batches in collection::vec(collection::vec(call(), 1..5), 0..16),
     ) {
         let loader = LOADER.take().unwrap_or_else(|| Loader::new().unwrap());

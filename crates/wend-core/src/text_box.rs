@@ -1,15 +1,20 @@
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::Rect,
+};
+use wend_text::{
+    TextAction,
+    buffer::Buffer,
+    text::{Text, TextSettings},
+};
 use wend_ui::Handled;
 
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::Rect,
     input::{
-        action::{Action, OverlayKind, TextAction, TextBoxAction},
+        action::{Action, OverlayKind, TextBoxAction},
         key::Key,
     },
-    layout::{Canvas, Element},
-    text::{Text, TextSettings},
 };
 
 pub(crate) mod annotations;
@@ -350,14 +355,14 @@ pub(crate) mod tests {
     use std::error::Error as _;
 
     use toml_edit::de;
+    use wend_term::frame::{Area, Frame};
+    use wend_text::{
+        Mode,
+        text::{Direction, Motion, Selection, testing},
+    };
 
     use super::*;
-    use crate::{
-        frame::{Area, Frame},
-        input::Mode,
-        probe,
-        text::{self, Direction, Motion, Selection},
-    };
+    use crate::probe;
 
     /// A text box `cols` columns wide and `rows` tall that shows `text`.
     pub(crate) fn text_box(text: &str, cols: u16, rows: u16) -> TextBox {
@@ -382,7 +387,7 @@ pub(crate) mod tests {
 
     /// Every action a user can reach in a text box, to run on a box and its read-only twin.
     fn every_action() -> Vec<TextBoxAction> {
-        let mut actions: Vec<_> = text::tests::every_action()
+        let mut actions: Vec<_> = testing::every_action()
             .into_iter()
             .map(TextBoxAction::Text)
             .collect();

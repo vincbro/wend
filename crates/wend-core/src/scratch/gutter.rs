@@ -1,12 +1,12 @@
 use az::SaturatingAs;
-use wend_term::number;
-
-use crate::{
-    config::LineNumbers,
-    frame::{Cell, CellPosition, Grapheme, Look, Rect},
-    layout::Canvas,
-    theme::Tag,
+use wend_term::{
+    canvas::{Canvas, Sketch},
+    frame::{CellPosition, Grapheme, Rect},
+    number,
+    theme::{Look, Tag},
 };
+
+use crate::config::LineNumbers;
 
 /// Where the cursor is, which every other row's number is counted from.
 #[derive(Debug, Clone, Copy)]
@@ -83,9 +83,9 @@ fn number(row: usize, head: Head) -> usize {
 }
 
 fn blank_row(canvas: &mut Canvas<'_>, rect: Rect, row: usize) {
-    let blank = Cell {
+    let blank = Sketch {
         grapheme: Grapheme::blank(),
-        ..Cell::default()
+        ..Sketch::default()
     };
     let row = rect.row + number::exact::<usize, u16>(row);
     for col in 0..rect.area.cols {
@@ -109,13 +109,13 @@ fn write_number(canvas: &mut Canvas<'_>, rect: Rect, row: usize, number: usize, 
     let right_edge = rect.col + rect.area.cols;
     for (offset, digit) in digits.rev().enumerate() {
         let col = right_edge - number::exact::<usize, u16>(offset) - 1;
-        let cell = Cell {
+        let cell = Sketch {
             grapheme: Grapheme::from_char(digit),
             look: Look {
                 content,
                 ..Look::default()
             },
-            ..Cell::default()
+            ..Sketch::default()
         };
         canvas.write(CellPosition::new(col, row), cell);
     }
@@ -182,13 +182,13 @@ impl ExactSizeIterator for Digits {}
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        config::Config,
+    use wend_term::{
         frame::{Area, Frame},
-        probe,
         theme::Theme,
     };
+
+    use super::*;
+    use crate::{config::Config, probe};
 
     fn line_numbers() -> LineNumbers {
         Config::default().line_numbers

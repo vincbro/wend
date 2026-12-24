@@ -3,14 +3,13 @@
 
 use az::SaturatingAs;
 use unicode_width::UnicodeWidthStr;
-
-use crate::{
-    config::notation,
-    frame::{Area, Cell, CellPosition, Grapheme, Look, Rect},
-    input::key::Key,
-    layout::{self, Canvas, text},
-    theme::Tag,
+use wend_term::{
+    canvas::{Canvas, Sketch},
+    frame::{Area, CellPosition, Grapheme, Rect},
+    theme::{Look, Tag},
 };
+
+use crate::{config::notation, input::key::Key, layout, layout::text};
 
 const MAX_ROWS: usize = 16;
 const MAX_COLS: u16 = 56;
@@ -130,10 +129,10 @@ fn write_hint_key(key: Key, leader: Key, out: &mut String) {
 }
 
 fn clear_rect(rect: Rect, canvas: &mut Canvas<'_>) {
-    let blank = Cell {
+    let blank = Sketch {
         grapheme: Grapheme::from_char(' '),
         look: Look::from(Tag::Plain),
-        ..Cell::default()
+        ..Sketch::default()
     };
     for row in rect.row..rect.row.saturating_add(rect.area.rows) {
         for col in rect.col..rect.col.saturating_add(rect.area.cols) {
@@ -144,8 +143,10 @@ fn clear_rect(rect: Rect, canvas: &mut Canvas<'_>) {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, input::key::KeyCode, theme::Theme};
+    use crate::input::key::KeyCode;
 
     #[test]
     fn renders_pending_leader_hints_in_bottom_right() {

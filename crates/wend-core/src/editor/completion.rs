@@ -5,17 +5,19 @@ use std::{fmt::Write as _, iter, ops::Range, time::Duration};
 
 use crop::Rope;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use wend_term::theme::Tag;
+use wend_text::{
+    Mode,
+    text::{Paint, TextEdit},
+};
 
 use super::{Editor, MessageKind};
 use crate::{
-    FilePath,
-    actions::{self, TextEdit},
-    completion::{self, CompletionAnswer, CompletionItem, Resolved, Trigger},
-    input::Mode,
+    FilePath, actions, completion,
+    completion::{CompletionAnswer, CompletionItem, Resolved, Trigger},
     output::Output,
-    overlay::{self, Place},
-    text::Paint,
-    theme::Tag,
+    overlay,
+    overlay::Place,
 };
 
 #[cfg(test)]
@@ -789,11 +791,12 @@ fn suggestion_for<'a>(item: &'a CompletionItem, rope: &Rope, head: usize) -> Opt
 mod tests {
     use std::{path::Path, time::Duration};
 
+    use wend_term::frame::Area;
+
     use super::*;
     use crate::{
         completion::ItemKind,
         config::Config,
-        frame::Area,
         input::{
             Input,
             key::{Key, KeyCode},

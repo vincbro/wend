@@ -4,6 +4,10 @@ use crop::Rope;
 use wend_harness::{
     Event as HarnessEvent, InboxItem, ModelGroup, ProjectRecord, RunId, TaskRecord,
 };
+use wend_term::{
+    frame::{Area, Frame},
+    theme::Theme,
+};
 
 use crate::{
     FilePath,
@@ -11,12 +15,10 @@ use crate::{
     completion::{CompletionAnswer, Resolved},
     config::{Config, LanguageSettings},
     diagnostics::{Diagnostic, Unit},
-    frame::{Area, Frame},
     input::{action::Action, key::Key},
     places::Places,
     server::{ServerKey, ServerState},
     syntax::LanguageTag,
-    theme::Theme,
 };
 
 pub mod action;
@@ -27,8 +29,6 @@ pub use failure::Failure;
 mod message;
 pub use message::Message;
 pub mod key;
-mod mode;
-pub use mode::Mode;
 
 /// The files of a tree-sitter grammar: the compiled grammar and the source of its highlights
 /// query, and of its injections query, which is empty for a grammar with none, and the grammars

@@ -4,32 +4,32 @@
 use std::time::Duration;
 
 use proptest::{collection, prelude::*};
-
-use super::{Facts, StatusBar};
-use crate::{
+use wend_term::{
+    canvas::Canvas,
     frame::{Area, Frame, Rect},
-    input::Mode,
-    layout::Canvas,
-    server::ServerState,
-    text::fuzz as text_fuzz,
+    testing,
     theme::Theme,
 };
+use wend_text::Mode;
+
+use super::{Facts, StatusBar};
+use crate::server::ServerState;
 
 proptest! {
     #[test]
     fn no_sequence_of_facts_breaks_the_invariants(
         calls in collection::vec(
             (
-                (text_fuzz::area(), 0..2000u64),
-                text_fuzz::text(),
+                (testing::area(), 0..2000u64),
+                testing::text(),
                 any::<bool>(),
-                prop::option::of(text_fuzz::text()),
+                prop::option::of(testing::text()),
                 (1..200usize, 1..200usize, 1..200usize),
                 (
-                    prop::option::of((text_fuzz::text(), any::<bool>())),
+                    prop::option::of((testing::text(), any::<bool>())),
                     0..3usize,
                     0..3usize,
-                    prop::option::of(text_fuzz::text()),
+                    prop::option::of(testing::text()),
                 ),
             ),
             0..12,

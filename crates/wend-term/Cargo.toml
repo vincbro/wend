@@ -14,9 +14,16 @@ categories = ["command-line-interface"]
 # Skip libtest's bench harness, the benches use criterion.
 bench = false
 
+# What the tests of the crates that draw share: a theme that tells the layers of a cell apart and
+# the strategies for what they draw into. A test turns it on with `features = ["testing"]` in its
+# dev-dependencies, so a build of wend leaves it out.
+[features]
+testing = ["dep:proptest"]
+
 [dependencies]
 az.workspace = true
 crossterm.workspace = true
+proptest = { workspace = true, optional = true }
 serde.workspace = true
 unicode-width.workspace = true
 wend-ui.workspace = true

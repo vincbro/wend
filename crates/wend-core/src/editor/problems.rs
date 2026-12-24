@@ -245,12 +245,13 @@ fn word(severity: Severity) -> &'static str {
 mod tests {
     use std::path::Path;
 
+    use wend_term::frame::Area;
+
     use super::*;
     use crate::{
         FilePath,
         config::Config,
         diagnostics::{Diagnostic, Position, Unit},
-        frame::Area,
         input::{
             Input,
             action::{Action, EditorAction},

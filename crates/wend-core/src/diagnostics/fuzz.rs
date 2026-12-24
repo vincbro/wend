@@ -5,13 +5,11 @@ use std::{collections::BTreeMap, path::Path};
 
 use crop::Rope;
 use proptest::{collection, prelude::*};
+use wend_term::testing;
+use wend_text::buffer::{Buffer, Changes};
 
 use super::{Counts, Diagnostic, Position, Ranges, Severity, Store, Unit};
-use crate::{
-    FilePath,
-    buffer::{Buffer, Changes},
-    text::fuzz as text_fuzz,
-};
+use crate::FilePath;
 
 /// Has `store` follow `changes`, which took the open document of `path` to `rope`.
 fn follow(store: &mut Store, path: &FilePath, rope: &Rope, changes: &Changes) {
@@ -61,7 +59,7 @@ fn call() -> impl Strategy<Value = Call> {
         1 => (0..FILES.len()).prop_map(|file| Call::Forget { file }),
         1 => (0..SERVERS.len(), 0..FILES.len())
             .prop_map(|(server, file)| Call::DropServer { server, file }),
-        4 => (0..FILES.len(), any::<usize>(), 0..6usize, text_fuzz::text())
+        4 => (0..FILES.len(), any::<usize>(), 0..6usize, testing::text())
             .prop_map(|(file, at, len, text)| Call::Edit { file, at, len, text }),
     ]
 }

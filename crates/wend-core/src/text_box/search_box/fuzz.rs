@@ -2,12 +2,12 @@
 //! (S-INVARIANTS), against a plain string for what the query says.
 
 use proptest::{collection, prelude::*};
+use wend_text::Mode;
 
 use super::{Event, SearchBox};
 use crate::{
     config::{Config, Target},
     input::{
-        Mode,
         action::{Action, FindAction, OverlayAction, OverlayKind},
         key::{Key, KeyCode},
     },

@@ -7,9 +7,11 @@
 
 use std::{mem, num::NonZeroUsize, sync::Arc};
 
+use wend_text::buffer::Buffer;
+
 use crate::{
-    buffer::Buffer,
-    syntax::{self, Grammar, Highlighter, LanguageTag, Loader},
+    syntax,
+    syntax::{Grammar, Highlighter, LanguageTag, Loader},
     text_box::TextBox,
 };
 
@@ -105,14 +107,17 @@ impl<'a> Highlighted<'a> {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{
+        canvas::{Canvas, Element},
+        frame::{CellPosition, Frame},
+        theme::Tag,
+    };
+
     use super::*;
     use crate::{
-        frame::{CellPosition, Frame},
-        layout::{Canvas, Element},
         probe,
         syntax::{highlighter::tests::epoch, tests as syntax_tests},
         text_box::tests::text_box,
-        theme::Tag,
     };
 
     /// Draws the box with its words pushed, as the owners of the two draw them.

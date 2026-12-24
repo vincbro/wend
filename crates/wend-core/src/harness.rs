@@ -18,27 +18,33 @@ use wend_harness::{
     Event as HarnessEvent, InboxItem, InboxStatus, ModelGroup, ModelOverrides, OrchestraFlow,
     ProjectRecord, RunId, RunnerUsage, TaskRecord, TaskStatus, Usage,
 };
-use wend_term::{cover as spinner, units};
+use wend_term::{
+    canvas::{Canvas, Element},
+    cover as spinner,
+    frame::{Area, Rect},
+    theme::{Look, Tag},
+    units,
+};
+use wend_text::{Mode, TextAction, buffer::Buffer};
 use wend_ui::{Align, Animator, Fixed, Id, Layout, Size, Spec};
 
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Look, Rect},
     input::{
-        HarnessInput, Mode,
-        action::{Action, EditorAction, TextAction, TextBoxAction},
+        HarnessInput,
+        action::{Action, EditorAction, TextBoxAction},
         key::{Key, KeyCode},
     },
-    layout::{self, Canvas, Element, text},
+    layout,
+    layout::text,
     markdown,
     output::{HarnessOutput, Output},
     overlay::{
         FlowChoice, ProgressStats,
         widgets::{Side, SidePanel},
     },
-    text_box::{self, StyledText, TextBox},
-    theme::Tag,
+    text_box,
+    text_box::{StyledText, TextBox},
 };
 
 const ROOT: Id = Id::new(100);
@@ -1305,8 +1311,10 @@ mod fuzz;
 mod tests {
     use std::path::Path;
 
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, input::HarnessState, theme::Theme};
+    use crate::input::HarnessState;
 
     #[test]
     fn prompt_enter_in_normal_mode_submits_and_tab_switches_focus() {

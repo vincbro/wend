@@ -1,7 +1,8 @@
 use proptest::prelude::*;
+use wend_term::{canvas::Canvas, frame::Frame, theme::Theme};
 
 use super::*;
-use crate::{frame::Frame, input::key::KeyCode, layout::Canvas, overlay::Overlay, theme::Theme};
+use crate::{input::key::KeyCode, overlay::Overlay};
 
 /// Titles and what they preview, with the awkward ones: wide glyphs, a combining mark, a long one.
 const ENTRIES: [(&str, &str); 4] = [

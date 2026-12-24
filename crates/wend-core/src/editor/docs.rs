@@ -3,15 +3,15 @@
 
 use std::{path::Path, time::Duration};
 
-use wend_term::cover;
+use wend_term::{cover, frame::Area};
+use wend_text::Mode;
 use wend_ui::Loading;
 
 use super::{Editor, MessageKind, Result};
 use crate::{
     config::Config,
-    frame::Area,
     input::{
-        HoverAnswer, Mode,
+        HoverAnswer,
         key::{Key, KeyCode},
     },
     layout::text,
@@ -287,11 +287,12 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::frame::Area;
+
     use super::*;
     use crate::{
         FilePath,
         config::Config,
-        frame::Area,
         input::{
             Input,
             action::{Action, EditorAction},

@@ -1,22 +1,25 @@
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::Rect,
+    theme::Tag,
+};
+use wend_text::text::Viewpoint;
 use wend_ui::{Align, Float, Id, Insets, Size, Spec};
 
 use super::TextBox;
 use crate::{
     config::{Config, Target},
-    frame::Rect,
     input::{
         action::{Action, FindAction, OverlayAction, OverlayKind},
         key::Key,
     },
-    layout::{self, Canvas, Element},
-    text::Viewpoint,
+    layout,
     text_box::{
         Result,
         input_box::InputBox,
         search_box::{Event, SearchBox},
         units,
     },
-    theme::Tag,
 };
 
 const PROMPT_BOX: Id = Id::new(0);
@@ -187,10 +190,11 @@ impl FindPrompt {
 mod tests {
     use std::fmt::Write;
 
+    use wend_term::frame::{Area, Frame};
+    use wend_text::buffer::Buffer;
+
     use super::*;
     use crate::{
-        buffer::Buffer,
-        frame::{Area, Frame},
         input::{action::TextBoxAction, key::KeyCode},
         probe,
         text_box::tests,

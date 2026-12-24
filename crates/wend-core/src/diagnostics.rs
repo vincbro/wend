@@ -4,8 +4,10 @@
 use std::{collections::BTreeMap, ops::Range};
 
 use crop::Rope;
+use wend_term::theme::Tag;
+use wend_text::buffer::Change;
 
-use crate::{FilePath, buffer::Change, theme::Tag};
+use crate::FilePath;
 
 #[cfg(test)]
 mod fuzz;

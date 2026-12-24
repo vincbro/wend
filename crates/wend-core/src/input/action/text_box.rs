@@ -1,5 +1,4 @@
-use super::TextAction;
-use crate::text::Direction;
+use wend_text::{TextAction, text::Direction};
 
 /// What a text box does: what its text does, and searching, which needs the prompt and the
 /// matches that a text knows nothing of.

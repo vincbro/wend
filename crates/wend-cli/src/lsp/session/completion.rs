@@ -8,11 +8,11 @@ use lsp_types::{
 };
 use serde_json::Value;
 use wend_core::{
-    Rope,
-    actions::TextEdit,
-    completion::{self, CompletionAnswer, CompletionItem, ItemKind, Resolved, Trigger},
+    Rope, completion,
+    completion::{CompletionAnswer, CompletionItem, ItemKind, Resolved, Trigger},
     diagnostics::Unit,
 };
+use wend_text::text::TextEdit;
 
 use super::position;
 

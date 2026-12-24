@@ -7,11 +7,11 @@ use std::{
 };
 
 use crop::Rope;
+use wend_text::buffer::{Buffer, Change, Reload};
 
 use super::{Error, Result};
 use crate::{
     FilePath,
-    buffer::{Buffer, Change, Reload},
     config::{LanguageSettings, Languages},
     diagnostics::Store,
     highlighted::Highlighted,
@@ -654,14 +654,14 @@ pub(super) mod testing;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::{
-        config::Config,
+    use wend_term::{
+        canvas::Canvas,
         frame::{Area, CellPosition, Frame, Rect},
-        layout::Canvas,
-        probe, test_grammar,
         theme::Tag,
     };
+
+    use super::*;
+    use crate::{config::Config, probe, test_grammar};
 
     #[test]
     fn a_loaded_grammar_reaches_the_buffers_that_are_not_shown() {

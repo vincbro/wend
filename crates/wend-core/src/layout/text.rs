@@ -4,14 +4,14 @@ use std::{iter, num::NonZeroU16, time::Duration};
 
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
-use wend_term::{cover, number};
-use wend_ui::Loading;
-
-use super::Canvas;
-use crate::{
-    frame::{Cell, CellPosition, Grapheme, Look, Rect},
-    theme::Tag,
+use wend_term::{
+    canvas::{Canvas, Sketch},
+    cover,
+    frame::{CellPosition, Grapheme, Rect},
+    number,
+    theme::{Look, Tag},
 };
+use wend_ui::Loading;
 
 /// Writes `text` on the row `row` of `rect` from its column `col`, up to the last grapheme that
 /// fits whole. Returns the column after it.
@@ -31,7 +31,7 @@ pub(crate) fn write(
         }
         for offset in 0..width {
             // The cells a wide glyph reaches into are blanks it covers
-            let cell = Cell {
+            let cell = Sketch {
                 grapheme: if offset == 0 {
                     grapheme
                 } else {
@@ -62,9 +62,9 @@ pub(crate) fn loading(delay: Duration) -> Loading {
 /// at the middle of it. It is for an element that has nothing to show yet, or whose answer is on
 /// its way, and the whole screen is the same with its own rect.
 pub(crate) fn cover(canvas: &mut Canvas<'_>, rect: Rect, frame: usize) {
-    let blank = Cell {
+    let blank = Sketch {
         grapheme: Grapheme::from_char(' '),
-        ..Cell::default()
+        ..Sketch::default()
     };
     for row in rect.row..rect.row.saturating_add(rect.area.rows) {
         for col in rect.col..rect.col.saturating_add(rect.area.cols) {

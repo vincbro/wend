@@ -1,6 +1,16 @@
 use std::{collections::BTreeMap, fmt::Write as _, num::NonZeroUsize};
 
 use wend_harness::{ModelGroup, ModelOverrides, ModelTier, ReasoningVariant, RunnerUsage};
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::{
+    Mode, TextAction,
+    buffer::Buffer,
+    text::{Direction, Motion},
+};
 use wend_ui::Handled;
 
 use super::{
@@ -8,19 +18,14 @@ use super::{
     window::{Fitted, Shape},
 };
 use crate::{
-    buffer::Buffer,
     config::{Config, Runner, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
-        action::{Action, OverlayAction, OverlayKind, RunnersAction, TextAction, TextBoxAction},
+        action::{Action, OverlayAction, OverlayKind, RunnersAction, TextBoxAction},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, divider},
+    layout::divider,
     output::{HarnessOutput, Output},
-    text::{Direction, Motion},
     text_box::{StyledText, TextBox},
-    theme::Tag,
 };
 
 const WIDTH: u8 = 80;

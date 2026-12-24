@@ -4,9 +4,7 @@ use crop::Rope;
 use tree_sitter::{
     InputEdit, Language, Node, Parser, Query, QueryCursor, QueryMatch, StreamingIterator, Tree,
 };
-use wend_term::number;
-
-use crate::theme::Tag;
+use wend_term::{number, theme::Tag};
 
 mod error;
 pub use error::{Error, Result};
@@ -405,11 +403,13 @@ fn capture_highlight(
 pub(crate) mod tests {
     use std::{cell::RefCell, sync::Arc};
 
-    use super::*;
-    use crate::{
-        buffer::{self, Buffer, Located},
-        test_grammar,
+    use wend_text::{
+        buffer,
+        buffer::{Buffer, Located},
     };
+
+    use super::*;
+    use crate::test_grammar;
 
     /// A buffer and the highlighter of it, as a document holds them, with the calls of both that
     /// the tests make by the names they have in the code.

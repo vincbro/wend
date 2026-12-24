@@ -1,10 +1,11 @@
 //! Where a window is, whether it takes a share of the screen or is as tall as what is in it.
 
 use az::SaturatingAs;
-use wend_term::units;
+use wend_term::{
+    frame::{Area, Rect},
+    units,
+};
 use wend_ui::{Align, Fixed, Id, Insets, Layout, Size, Source, Spec};
-
-use crate::frame::{Area, Rect};
 
 const WINDOW: Id = Id::new(1);
 const INSIDE: Id = Id::new(2);

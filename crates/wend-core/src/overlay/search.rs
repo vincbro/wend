@@ -1,26 +1,28 @@
 use std::{path::Path, time::Duration};
 
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::{Mode, buffer::Buffer};
 use wend_ui::{Focus, Handled, Id, Loading};
 
 use super::{Overlay, Result};
 use crate::{
-    buffer::Buffer,
     config::{Config, Target},
-    frame::{Area, Rect},
     highlighted::Highlighted,
     input::{
-        Mode,
         action::{Action, EditorAction, OverlayAction, OverlayKind, SearchAction, SearchKind},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, divider, draw_outline, text},
+    layout::{divider, draw_outline, text},
     output::Output,
     syntax::Highlighter,
     text_box::{
         TextBox,
         search_box::{Event, SearchBox},
     },
-    theme::Tag,
 };
 
 #[cfg(test)]

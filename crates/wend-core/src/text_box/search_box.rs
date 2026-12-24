@@ -1,11 +1,14 @@
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::Rect,
+};
+use wend_text::Mode;
 use wend_ui::Handled;
 
 use super::{Result, input_box::InputBox};
 use crate::{
     config::{Config, Target},
-    frame::Rect,
-    input::{Mode, action::Action, key::Key},
-    layout::{Canvas, Element},
+    input::{action::Action, key::Key},
 };
 
 #[cfg(test)]

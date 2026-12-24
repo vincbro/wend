@@ -1,4 +1,10 @@
 use az::SaturatingAs;
+use wend_term::{
+    canvas::{Canvas, Element},
+    frame::{Area, Rect},
+    theme::Tag,
+};
+use wend_text::{Mode, text::Direction};
 use wend_ui::Handled;
 
 use super::{
@@ -7,17 +13,13 @@ use super::{
 };
 use crate::{
     config::{Config, Target},
-    frame::{Area, Rect},
     input::{
-        Mode,
         action::{Action, CommandAction, OverlayAction, OverlayKind, Scope},
         key::{Key, KeyCode},
     },
-    layout::{Canvas, Element, divider},
+    layout::divider,
     output::Output,
-    text::Direction,
     text_box::{StyledText, TextBox, input_box::InputBox},
-    theme::Tag,
 };
 
 #[cfg(test)]
@@ -249,8 +251,9 @@ impl Element for CommandLine {
 
 #[cfg(test)]
 mod tests {
+    use wend_term::{frame::Frame, theme::Theme};
+
     use super::*;
-    use crate::{frame::Frame, theme::Theme};
 
     /// A command line opened, with `typed` typed in it.
     fn line_with(typed: &str) -> CommandLine {
