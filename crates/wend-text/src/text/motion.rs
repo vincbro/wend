@@ -14,14 +14,28 @@ pub enum Motion {
     Vertical(Direction),
     /// Selects the next or previous word.
     Word(Direction),
+    /// Selects through the next end of a word, what separates it from the head included.
+    WordEnd,
+    /// Selects through the paragraph and the blank lines after it, or back to the start of one.
+    Paragraph(Direction),
     /// Moves to the start or end of the line.
     Line(Direction),
     /// Moves a screen up or down.
     Page(Direction),
+    /// Moves half a screen up or down, the view going along.
+    HalfPage(Direction),
     /// Moves to the start or end of the file.
     File(Direction),
+    /// Selects from the head through the next of this character.
+    Find(char),
+    /// Selects from the head up to the next of this character, which is left out.
+    Till(char),
+    /// Moves to the bracket that pairs with the one the head is on.
+    MatchingBracket,
 }
 
+mod paragraph;
+mod seek;
 mod word;
 pub(super) use word::WordClass;
 
@@ -31,12 +45,19 @@ impl Text {
         // Motions read the wrap around the head, make sure both are current
         self.ensure_cursor_visible();
         let moved = match motion {
+            // Both scroll, so where they go can't be worked out without moving
             Motion::Page(direction) => self.page(direction).map(Selection::point),
+            Motion::HalfPage(direction) => self.half_page(direction).map(Selection::point),
             Motion::Horizontal(_)
             | Motion::Vertical(_)
             | Motion::Word(_)
+            | Motion::WordEnd
+            | Motion::Paragraph(_)
             | Motion::Line(_)
-            | Motion::File(_) => self.motion(motion),
+            | Motion::File(_)
+            | Motion::Find(_)
+            | Motion::Till(_)
+            | Motion::MatchingBracket => self.motion(motion),
         };
         let Some(moved) = moved else {
             return;
@@ -44,10 +65,16 @@ impl Text {
 
         let selection = self.selection_after_move(moved, extend);
         let policy = match motion {
-            Motion::Vertical(_) | Motion::Page(_) => ColumnPolicy::Keep,
-            Motion::Horizontal(_) | Motion::Word(_) | Motion::Line(_) | Motion::File(_) => {
-                ColumnPolicy::Sync
-            }
+            Motion::Vertical(_) | Motion::Page(_) | Motion::HalfPage(_) => ColumnPolicy::Keep,
+            Motion::Horizontal(_)
+            | Motion::Word(_)
+            | Motion::WordEnd
+            | Motion::Paragraph(_)
+            | Motion::Line(_)
+            | Motion::File(_)
+            | Motion::Find(_)
+            | Motion::Till(_)
+            | Motion::MatchingBracket => ColumnPolicy::Sync,
         };
         self.set_selection(selection, policy);
         self.check_invariants();
@@ -64,7 +91,7 @@ impl Text {
         }
     }
 
-    /// Where a motion would put the selection, without moving it.
+    /// Where a motion would put the selection, without moving it. None for one that scrolls.
     fn motion(&mut self, motion: Motion) -> Option<Selection> {
         Some(match motion {
             Motion::Horizontal(direction) => Selection::point(self.horizontal(direction)?),
@@ -73,9 +100,40 @@ impl Text {
             Motion::File(direction) => Selection::point(self.file_edge(direction)),
             Motion::Word(Direction::Forward) => self.word_forward()?,
             Motion::Word(Direction::Backward) => self.word_backward()?,
-            // Scrolls the text box, so it can't be worked out without moving
-            Motion::Page(_) => return None,
+            Motion::WordEnd => self.word_end()?,
+            Motion::Paragraph(Direction::Forward) => self.paragraph_forward()?,
+            Motion::Paragraph(Direction::Backward) => self.paragraph_backward()?,
+            Motion::Find(character) => self.find_character(character)?,
+            Motion::Till(character) => self.till_character(character)?,
+            Motion::MatchingBracket => Selection::point(self.matching_bracket()?),
+            Motion::Page(_) | Motion::HalfPage(_) => return None,
         })
+    }
+
+    /// Scrolls half a screen and returns where the head goes, none if it can't move.
+    ///
+    /// The head goes half a screen of rows with the view, so it stays on its row of the screen.
+    /// Where the view can't go on, at either end of the text, the head moves on alone.
+    fn half_page(&mut self, direction: Direction) -> Option<usize> {
+        let from = self.head_position()?.row;
+        let half = (self.rect.area.height() / 2).max(1);
+        let row = match direction {
+            Direction::Forward => {
+                let scrolled = self.scroll(Direction::Forward, half);
+                // The view stops once the last row of the text is on its bottom row
+                let past_end = self
+                    .bottom_row()
+                    .saturating_sub(self.viewport.wrap().last_row()?);
+                let back = self.scroll(Direction::Backward, past_end.min(scrolled));
+                (from + half - (scrolled - back)).min(self.viewport.wrap().last_row()?)
+            }
+            Direction::Backward => {
+                let scrolled = self.scroll(Direction::Backward, half);
+                from.saturating_sub(half - scrolled)
+            }
+        };
+        let head = self.closest_glyph_start(row)?;
+        (head != self.selection.head()).then_some(head)
     }
 
     /// Scrolls a page and returns where the head goes, none if it can't move.
@@ -190,8 +248,38 @@ fn neighbor_row(row: usize, direction: Direction) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
-    use crate::text::testing;
+    use crate::text::{TextSettings, testing};
+
+    proptest! {
+        /// Half a screen is that many lines, as far as there are any, wherever the view was.
+        /// A view of one row doesn't move, as with a page.
+        #[test]
+        fn half_a_page_moves_the_head_by_half_the_rows(
+            lines in 1..30_usize,
+            rows in 2..9_u16,
+            margin in 0..4_usize,
+            from in any::<prop::sample::Index>(),
+            direction in testing::direction(),
+        ) {
+            let text = vec!["x"; lines].join("\n");
+            let mut view = testing::text(&text, 8, rows);
+            view.set_settings(TextSettings { scroll_margin: margin, ..TextSettings::default() });
+            let from = from.index(lines);
+            view.set_selection(Selection::point(2 * from), ColumnPolicy::Sync);
+            let half = usize::from(rows / 2);
+
+            view.move_selection(Motion::HalfPage(direction), false);
+
+            let to = match direction {
+                Direction::Forward => (from + half).min(lines - 1),
+                Direction::Backward => from.saturating_sub(half),
+            };
+            prop_assert_eq!(view.selection, Selection::point(2 * to));
+        }
+    }
 
     #[test]
     fn page_lands_on_the_edge_row_of_the_screen() {

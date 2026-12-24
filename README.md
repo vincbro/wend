@@ -53,24 +53,32 @@ Not yet: waypoints, more LSP requests (go to definition, rename), merging a chan
 
 Normal and select mode share a keymap, select only makes motions extend the selection. `<leader>` is the space bar.
 
-| Key       | Does                                    |
-| --------- | --------------------------------------- |
-| `h` `l`   | one grapheme left, right                |
-| `j` `k`   | one row down, up                        |
-| `w` `b`   | select the next, previous word          |
-| `H` `L`   | start, end of the line                  |
-| `J` `K`   | to the last, first row on screen        |
-| `gs` `ge` | start, end of the file                  |
-| `i` `a`   | insert at the start, append after the selection, `Esc` to leave |
-| `I` `A`   | insert at the start, append at the end of the line |
-| `o` `O`   | open a line below, above and insert     |
-| `c`       | change: delete the selection and insert |
-| `Esc`     | drop the selection, back to normal mode |
-| `d`       | delete the selection                    |
-| `x`       | select the screen row                   |
-| `u`       | revert to the last save                 |
-| `v`       | toggle select mode                      |
-| `:`       | type a command, `Enter` runs it         |
+| Key             | Does                                    |
+| --------------- | --------------------------------------- |
+| `h` `l`         | one grapheme left, right                |
+| `j` `k`         | one row down, up                        |
+| `w` `b`         | select the next, previous word          |
+| `e`             | select to the end of the word           |
+| `f` `t`         | then a character: select to the next one, up to it |
+| `{` `}`         | select back to the paragraph start, the paragraph |
+| `m`             | to the matching bracket                 |
+| `H` `L`         | start, end of the line                  |
+| `gh` `gl`       | the same, start and end of the line     |
+| `J` `K`         | to the last, first row on screen        |
+| `<C-d>` `<C-u>` | half a screen down, up                  |
+| `gs` `ge`       | start, end of the file                  |
+| `i` `a`         | insert at the start, append after the selection, `Esc` to leave |
+| `I` `A`         | insert at the start, append at the end of the line |
+| `o` `O`         | open a line below, above and insert     |
+| `c`             | change: delete the selection and insert |
+| `Esc`           | drop the selection, back to normal mode |
+| `d`             | delete the selection                    |
+| `x`             | select the screen row                   |
+| `%`             | select all                              |
+| `;`             | drop the selection down to the cursor   |
+| `u`             | revert to the last save                 |
+| `v`             | toggle select mode                      |
+| `:`             | type a command, `Enter` runs it         |
 
 Saving and quitting are commands and have no key by default: `:save` or `:w` (`:write`, and `:w path` to write to another file), `:quit` or `:q`.
 

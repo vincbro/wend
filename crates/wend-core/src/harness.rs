@@ -789,7 +789,9 @@ impl HarnessSurface {
                 self.sync_prompt_height();
             }
             FocusPane::Output => {
-                if key == Key::new(KeyCode::Char('i')) && self.output.text().mode() == Mode::Normal
+                if key == Key::new(KeyCode::Char('i'))
+                    && self.output.text().mode() == Mode::Normal
+                    && !self.output.is_combo_pending()
                 {
                     self.focus = FocusPane::Prompt;
                     self.prompt.text_mut().set_mode(Mode::Insert);
@@ -1559,5 +1561,19 @@ mod tests {
         // Repeating the same state does not re-queue
         harness.apply_input(make_state(vec![q1, q2]));
         assert_eq!(harness.take_pending_question(), None);
+    }
+
+    #[test]
+    fn the_second_key_of_a_combo_is_not_the_surfaces() {
+        let config = Config::default();
+        let mut harness =
+            HarnessSurface::new(Rect::new(0, 0, Area::new(100, 30)), &config).expect("builds");
+        let mut requests = Vec::new();
+        let mut outputs = Vec::new();
+
+        for code in [KeyCode::Tab, KeyCode::Char('f'), KeyCode::Char('i')] {
+            harness.key_press(Key::new(code), &mut requests, &mut outputs);
+        }
+        assert_eq!(harness.focus, FocusPane::Output, "`fi` went to the prompt");
     }
 }

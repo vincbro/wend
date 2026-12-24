@@ -226,12 +226,14 @@ mod tests {
     /// Every action there is, so `from_name` can be held to `name`.
     fn all() -> Vec<Action> {
         let directions = [Direction::Backward, Direction::Forward];
-        let motions: [fn(Direction) -> Motion; 5] = [
+        let motions: [fn(Direction) -> Motion; 7] = [
             Motion::Horizontal,
             Motion::Vertical,
             Motion::Word,
+            Motion::Paragraph,
             Motion::Line,
             Motion::Page,
+            Motion::HalfPage,
         ];
         let mut actions = vec![
             Action::TextBox(TextBoxAction::Text(TextAction::Insert('\n'))),
@@ -245,6 +247,13 @@ mod tests {
             Action::TextBox(TextBoxAction::Text(TextAction::CollapseEnd)),
             Action::TextBox(TextBoxAction::Text(TextAction::OpenLineAbove)),
             Action::TextBox(TextBoxAction::Text(TextAction::SelectRow)),
+            Action::TextBox(TextBoxAction::Text(TextAction::SelectAll)),
+            Action::TextBox(TextBoxAction::Text(TextAction::FindTyped)),
+            Action::TextBox(TextBoxAction::Text(TextAction::TillTyped)),
+            Action::TextBox(TextBoxAction::Text(TextAction::Motion(Motion::WordEnd))),
+            Action::TextBox(TextBoxAction::Text(TextAction::Motion(
+                Motion::MatchingBracket,
+            ))),
             Action::TextBox(TextBoxAction::Text(TextAction::Revert)),
             Action::Scratch(ScratchAction::Save(None)),
             Action::Editor(EditorAction::OpenTestOverlay),

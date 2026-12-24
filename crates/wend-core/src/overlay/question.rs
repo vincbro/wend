@@ -235,14 +235,16 @@ impl QuestionForm {
         };
         let allow_free_text = question.free_text;
         let is_multi = question.multi;
-        if key == Key::new(KeyCode::Esc) {
+        // A key that a combo is waiting for is the list's, whatever it does here by itself
+        let is_own_key = !self.options_list.is_combo_pending();
+        if is_own_key && key == Key::new(KeyCode::Esc) {
             return QuestionOutcome::Cancelled;
         }
-        if key == Key::new(KeyCode::Char('i')) && allow_free_text {
+        if is_own_key && key == Key::new(KeyCode::Char('i')) && allow_free_text {
             self.focus_free_text();
             return QuestionOutcome::Pending(Handled::Consumed);
         }
-        if key == Key::new(KeyCode::Char(' ')) {
+        if is_own_key && key == Key::new(KeyCode::Char(' ')) {
             let line = self.options_list.text().head_line();
             self.toggle_option(line, is_multi);
             return QuestionOutcome::Pending(Handled::Consumed);
@@ -263,7 +265,10 @@ impl QuestionForm {
         requests: &mut Vec<Action>,
         has_options: bool,
     ) -> QuestionOutcome {
-        if key == Key::new(KeyCode::Esc) && self.editor.text().mode() == Mode::Normal {
+        if key == Key::new(KeyCode::Esc)
+            && self.editor.text().mode() == Mode::Normal
+            && !self.editor.is_combo_pending()
+        {
             if has_options {
                 self.focus_options();
                 return QuestionOutcome::Pending(Handled::Consumed);
@@ -598,5 +603,39 @@ mod tests {
                 text: Some("feat/inbox".into()),
             })
         );
+    }
+
+    #[test]
+    fn the_second_key_of_a_combo_is_not_the_forms() {
+        let config = Config::default();
+        let mut form = QuestionForm::new(&config).unwrap();
+        form.open(Question {
+            from: "orchestra".into(),
+            prompt: "Which crates?".into(),
+            options: ["core".into(), "cli".into()].into(),
+            multi: true,
+            free_text: true,
+        });
+        let mut requests = Vec::new();
+        let mut press =
+            |form: &mut QuestionForm, code: KeyCode| form.key_press(Key::new(code), &mut requests);
+
+        drop(press(&mut form, KeyCode::Char('f')));
+        drop(press(&mut form, KeyCode::Char('i')));
+        assert_eq!(form.focus, Focus::Options, "`fi` went to the note");
+        drop(press(&mut form, KeyCode::Char('t')));
+        drop(press(&mut form, KeyCode::Char(' ')));
+        assert_eq!(form.selected, [false, false], "`t<space>` picked");
+        drop(press(&mut form, KeyCode::Char('g')));
+        assert!(
+            matches!(press(&mut form, KeyCode::Esc), QuestionOutcome::Pending(_)),
+            "`g<esc>` cancelled the question"
+        );
+
+        drop(press(&mut form, KeyCode::Tab));
+        drop(press(&mut form, KeyCode::Esc));
+        drop(press(&mut form, KeyCode::Char('g')));
+        drop(press(&mut form, KeyCode::Esc));
+        assert_eq!(form.focus, Focus::FreeText, "`g<esc>` left the note");
     }
 }

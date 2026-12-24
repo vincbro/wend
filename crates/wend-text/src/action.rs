@@ -27,6 +27,13 @@ pub enum TextAction {
     CollapseEnd,
     /// Selects the screen row the head is on, a wrapped line one row at a time.
     SelectRow,
+    /// Selects the whole text, the head on its last grapheme.
+    SelectAll,
+    /// `Motion::Find` with the character of the key that ran it, and like `InsertTyped` it does
+    /// nothing without a key.
+    FindTyped,
+    /// `Motion::Till` with the character of the key that ran it.
+    TillTyped,
     Revert,
 }
 
@@ -48,12 +55,20 @@ impl TextAction {
             Self::Motion(Motion::Page(Direction::Backward)) => "page_up",
             Self::Motion(Motion::File(Direction::Backward)) => "file_start",
             Self::Motion(Motion::File(Direction::Forward)) => "file_end",
+            Self::Motion(Motion::WordEnd) => "word_end",
+            Self::Motion(Motion::Paragraph(Direction::Forward)) => "next_paragraph",
+            Self::Motion(Motion::Paragraph(Direction::Backward)) => "previous_paragraph",
+            Self::Motion(Motion::HalfPage(Direction::Forward)) => "half_page_down",
+            Self::Motion(Motion::HalfPage(Direction::Backward)) => "half_page_up",
+            Self::Motion(Motion::MatchingBracket) => "matching_bracket",
             Self::Mode(Mode::Normal) => "normal_mode",
             Self::Mode(Mode::Select) => "select_mode",
             Self::Mode(Mode::Insert) => "insert_mode",
             Self::Insert('\n') => "insert_newline",
             Self::Insert('\t') => "insert_tab",
-            Self::Insert(_) => return None,
+            // A character that is typed has no name, `insert_char`, `find_char` and `till_char`
+            // take that of the key
+            Self::Insert(_) | Self::Motion(Motion::Find(_) | Motion::Till(_)) => return None,
             Self::InsertTyped => "insert_char",
             Self::Delete => "delete",
             Self::DeleteSelection => "delete_selection",
@@ -63,6 +78,9 @@ impl TextAction {
             Self::CollapseStart => "collapse_start",
             Self::CollapseEnd => "collapse_end",
             Self::SelectRow => "select_row",
+            Self::SelectAll => "select_all",
+            Self::FindTyped => "find_char",
+            Self::TillTyped => "till_char",
             Self::Revert => "revert",
         })
     }
@@ -82,6 +100,18 @@ impl TextAction {
             Self::Motion(Motion::Page(Direction::Backward)) => "first row on screen",
             Self::Motion(Motion::File(Direction::Backward)) => "start of the file",
             Self::Motion(Motion::File(Direction::Forward)) => "end of the file",
+            Self::Motion(Motion::WordEnd) => "select to the end of the word",
+            Self::Motion(Motion::Paragraph(Direction::Forward)) => "select the paragraph",
+            Self::Motion(Motion::Paragraph(Direction::Backward)) => {
+                "select back to the paragraph start"
+            }
+            Self::Motion(Motion::HalfPage(Direction::Forward)) => "half a screen down",
+            Self::Motion(Motion::HalfPage(Direction::Backward)) => "half a screen up",
+            Self::Motion(Motion::MatchingBracket) => "the matching bracket",
+            Self::Motion(Motion::Find(_)) | Self::FindTyped => "select to the next of a character",
+            Self::Motion(Motion::Till(_)) | Self::TillTyped => {
+                "select up to the next of a character"
+            }
             Self::Mode(Mode::Normal) => "normal mode",
             Self::Mode(Mode::Select) => "select mode",
             Self::Mode(Mode::Insert) => "insert mode",
@@ -97,6 +127,7 @@ impl TextAction {
             Self::CollapseStart => "drop the selection down to its start",
             Self::CollapseEnd => "drop the selection down to just after its end",
             Self::SelectRow => "select the screen row the cursor is on",
+            Self::SelectAll => "select all of the text",
             Self::Revert => "revert to the last save",
         }
     }
@@ -116,6 +147,12 @@ impl TextAction {
             "page_up" => Self::Motion(Motion::Page(Direction::Backward)),
             "file_start" => Self::Motion(Motion::File(Direction::Backward)),
             "file_end" => Self::Motion(Motion::File(Direction::Forward)),
+            "word_end" => Self::Motion(Motion::WordEnd),
+            "next_paragraph" => Self::Motion(Motion::Paragraph(Direction::Forward)),
+            "previous_paragraph" => Self::Motion(Motion::Paragraph(Direction::Backward)),
+            "half_page_down" => Self::Motion(Motion::HalfPage(Direction::Forward)),
+            "half_page_up" => Self::Motion(Motion::HalfPage(Direction::Backward)),
+            "matching_bracket" => Self::Motion(Motion::MatchingBracket),
             "normal_mode" => Self::Mode(Mode::Normal),
             "select_mode" => Self::Mode(Mode::Select),
             "insert_mode" => Self::Mode(Mode::Insert),
@@ -130,6 +167,9 @@ impl TextAction {
             "collapse_start" => Self::CollapseStart,
             "collapse_end" => Self::CollapseEnd,
             "select_row" => Self::SelectRow,
+            "select_all" => Self::SelectAll,
+            "find_char" => Self::FindTyped,
+            "till_char" => Self::TillTyped,
             "revert" => Self::Revert,
             _ => return None,
         })

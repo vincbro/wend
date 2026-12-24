@@ -1,4 +1,4 @@
-use std::iter::Peekable;
+use std::iter::{self, Peekable};
 
 use crop::Rope;
 
@@ -27,23 +27,34 @@ fn word_class(grapheme: &str) -> WordClass {
 impl Text {
     /// Selects from the head through the word and the separators after it.
     pub(super) fn word_forward(&self) -> Option<Selection> {
-        let head = self.selection.head();
-        let mut graphemes = self
-            .buffer
-            .rope()
-            .byte_slice(head..)
-            .graphemes()
-            .scan(head, |byte, grapheme| {
-                let start = *byte;
-                *byte += grapheme.len();
-                Some((start, word_class(&grapheme)))
-            })
-            .peekable();
+        let mut graphemes = self.graphemes_from_head();
 
         let (anchor, class) = word_start(&mut graphemes)?;
         let head = take_run(&mut graphemes, class, anchor);
         let head = take_run(&mut graphemes, WordClass::Separator, head);
         Some(Selection::new(anchor, head))
+    }
+
+    /// Selects from the head through any separators and the word after them.
+    pub(super) fn word_end(&self) -> Option<Selection> {
+        let mut graphemes = self.graphemes_from_head();
+
+        let (anchor, class) = word_start(&mut graphemes)?;
+        let head = take_word(&mut graphemes, class, anchor);
+        Some(Selection::new(anchor, head))
+    }
+
+    /// The graphemes from the head to the end of the text, as their start and class.
+    fn graphemes_from_head(&self) -> Peekable<impl Iterator<Item = (usize, WordClass)>> {
+        let mut byte = self.selection.head();
+        let mut graphemes = self.buffer.rope().byte_slice(byte..).graphemes();
+        iter::from_fn(move || {
+            let grapheme = graphemes.next()?;
+            let start = byte;
+            byte += grapheme.len();
+            Some((start, word_class(&grapheme)))
+        })
+        .peekable()
     }
 
     /// Selects from the head back through any separators and the word before them.
@@ -53,14 +64,7 @@ impl Text {
         let mut graphemes = BackwardGraphemes::new(rope, end, &mut self.word_scratch).peekable();
 
         let (anchor, class) = word_start(&mut graphemes)?;
-        let mut head = take_run(&mut graphemes, class, anchor);
-        // Separators alone aren't a word, take the word before them too, unless the
-        // separators start the line
-        if class == WordClass::Separator
-            && let Some((byte, word)) = graphemes.next_if(|&(_, next)| next != WordClass::LineBreak)
-        {
-            head = take_run(&mut graphemes, word, byte);
-        }
+        let head = take_word(&mut graphemes, class, anchor);
         Some(Selection::new(anchor, head))
     }
 }
@@ -195,6 +199,22 @@ where
         (byte, class) = graphemes.next()?;
     }
     Some((byte, class))
+}
+
+/// Takes the run of `class` that starts at `from`, and the word on its far side when it is one of
+/// separators, which alone aren't a word, unless the line ends there. Returns the byte of the
+/// last grapheme taken.
+fn take_word<I>(graphemes: &mut Peekable<I>, class: WordClass, from: usize) -> usize
+where
+    I: Iterator<Item = (usize, WordClass)>,
+{
+    let last = take_run(graphemes, class, from);
+    if class == WordClass::Separator
+        && let Some((byte, word)) = graphemes.next_if(|&(_, next)| next != WordClass::LineBreak)
+    {
+        return take_run(graphemes, word, byte);
+    }
+    last
 }
 
 /// Takes graphemes while they are of `class`. Returns the byte of the last one taken,

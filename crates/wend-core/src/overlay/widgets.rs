@@ -141,6 +141,12 @@ impl ListPicker {
         self.text_box.text().mode()
     }
 
+    /// Whether a combo is waiting for its next key.
+    #[must_use]
+    pub(crate) fn is_combo_pending(&self) -> bool {
+        self.text_box.is_combo_pending()
+    }
+
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {
         let handled = self.text_box.key_press(key, requests);
         if self.text_box.text().mode() == Mode::Insert {
@@ -245,6 +251,12 @@ impl PromptChoices {
     #[must_use]
     pub(crate) fn mode(&self) -> Mode {
         self.choices.mode()
+    }
+
+    /// Whether a combo of the choices is waiting for its next key.
+    #[must_use]
+    pub(crate) fn is_combo_pending(&self) -> bool {
+        self.choices.is_combo_pending()
     }
 
     pub(crate) fn key_press(&mut self, key: Key, requests: &mut Vec<Action>) -> Handled {

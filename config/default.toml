@@ -13,7 +13,8 @@ border = "rounded"
 # `<esc>` `<enter>` `<tab>` `<backspace>` `<space>` for the named keys, `<lt>` for `<`
 # and `<leader>` for the leader key. An action is a name, or a list of names that run
 # in order. Bind a combo to `[]` to remove it. A combo can't also be the start of a
-# longer one, so unbind `gs` and `ge` before binding `g`.
+# longer one, so before binding `g` or `f` alone, unbind every combo that starts with it,
+# such as `gs` or `f<char>`.
 [keys]
 # The key `<leader>` stands for in a combo.
 leader = "<space>"
@@ -32,20 +33,32 @@ a = ["collapse_end", "insert_mode"] # append after the selection
 b = "previous_word" # select the previous word
 c = ["delete_selection", "insert_mode"] # change: delete the selection, then insert mode
 d = "delete_selection" # delete the selection
+e = "word_end" # select to the end of the word
+"f<char>" = "find_char" # select to the next of a character
 ge = "file_end" # end of the file
+gh = "line_start" # start of the line
+gl = "line_end" # end of the line
 gs = "file_start" # start of the file
 h = "left" # one grapheme left
 i = ["collapse_start", "insert_mode"] # insert at the start of the selection
 j = "down" # one row down
 k = "up" # one row up
 l = "right" # one grapheme right
+m = "matching_bracket" # the bracket that pairs with the one under the cursor
 n = "next_match" # select the next match of the search
 o = ["open_line", "insert_mode"] # open a line below, then insert mode
+"t<char>" = "till_char" # select up to the next of a character
 u = "revert" # revert to the last save
 v = "select_mode" # select mode
 w = "next_word" # select the next word
 x = "select_row" # select the screen row the cursor is on
 "/" = "find" # search the text
+"%" = "select_all" # select all of the text
+";" = "collapse_selection" # drop the selection down to the cursor
+"{" = "previous_paragraph" # select back to the start of the paragraph
+"}" = "next_paragraph" # select the paragraph and the blank lines after it
+"<C-d>" = "half_page_down" # half a screen down
+"<C-u>" = "half_page_up" # half a screen up
 "<esc>" = [
   "collapse_selection",
   "normal_mode",
@@ -65,20 +78,32 @@ a = ["collapse_end", "insert_mode"] # append after the selection
 b = "previous_word" # select the previous word
 c = ["delete_selection", "insert_mode"] # change: delete the selection, then insert mode
 d = "delete_selection" # delete the selection
+e = "word_end" # select to the end of the word
+"f<char>" = "find_char" # select to the next of a character
 ge = "file_end" # end of the file
+gh = "line_start" # start of the line
+gl = "line_end" # end of the line
 gs = "file_start" # start of the file
 h = "left" # one grapheme left
 i = ["collapse_start", "insert_mode"] # insert at the start of the selection
 j = "down" # one row down
 k = "up" # one row up
 l = "right" # one grapheme right
+m = "matching_bracket" # the bracket that pairs with the one under the cursor
 n = "next_match" # select the next match of the search
 o = ["open_line", "insert_mode"] # open a line below, then insert mode
+"t<char>" = "till_char" # select up to the next of a character
 u = "revert" # revert to the last save
 v = "normal_mode" # normal mode
 w = "next_word" # select the next word
 x = "select_row" # select the screen row the cursor is on
 "/" = "find" # search the text
+"%" = "select_all" # select all of the text
+";" = "collapse_selection" # drop the selection down to the cursor
+"{" = "previous_paragraph" # select back to the start of the paragraph
+"}" = "next_paragraph" # select the paragraph and the blank lines after it
+"<C-d>" = "half_page_down" # half a screen down
+"<C-u>" = "half_page_up" # half a screen up
 "<esc>" = [
   "collapse_selection",
   "normal_mode",
@@ -220,6 +245,7 @@ gP = "first_diagnostic"          # the first diagnostic
 "<enter>" = "pick_runner"  # choose the runner on the cursor line
 o = "edit_orchestra_model" # override the orchestra model for this project
 t = "edit_task_model"      # override the task model for this project
+"t<char>" = []             # `t` is taken, so there is no moving up to a character here
 w = "edit_worker_model"    # override the worker model for this project
 
 [keys.runners.insert]

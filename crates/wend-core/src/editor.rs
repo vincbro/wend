@@ -1093,6 +1093,8 @@ impl Editor {
 #[cfg(test)]
 mod fuzz;
 #[cfg(test)]
+mod key_cases;
+#[cfg(test)]
 pub(crate) mod testing;
 
 /// Whether what the server `key` said of the file at `path` is nobody else's: a file under the

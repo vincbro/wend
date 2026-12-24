@@ -79,6 +79,11 @@ pub fn every_action() -> Vec<TextAction> {
         TextAction::CollapseEnd,
         TextAction::OpenLineAbove,
         TextAction::SelectRow,
+        TextAction::SelectAll,
+        TextAction::Motion(Motion::WordEnd),
+        TextAction::Motion(Motion::Find('o')),
+        TextAction::Motion(Motion::Till('o')),
+        TextAction::Motion(Motion::MatchingBracket),
         TextAction::Revert,
     ];
     for mode in [Mode::Normal, Mode::Select, Mode::Insert] {
@@ -91,7 +96,9 @@ pub fn every_action() -> Vec<TextAction> {
                 Motion::Vertical,
                 Motion::Word,
                 Motion::Line,
+                Motion::Paragraph,
                 Motion::Page,
+                Motion::HalfPage,
                 Motion::File,
             ]
             .map(|motion| TextAction::Motion(motion(direction))),
@@ -326,7 +333,10 @@ impl TextModel {
             | TextAction::CollapseStart
             | TextAction::CollapseEnd
             | TextAction::InsertTyped
-            | TextAction::SelectRow => {}
+            | TextAction::FindTyped
+            | TextAction::TillTyped
+            | TextAction::SelectRow
+            | TextAction::SelectAll => {}
         }
     }
 
@@ -469,6 +479,20 @@ fn motion() -> impl Strategy<Value = Motion> {
         direction().prop_map(Motion::Line),
         direction().prop_map(Motion::Page),
         direction().prop_map(Motion::File),
+        Just(Motion::WordEnd),
+        direction().prop_map(Motion::Paragraph),
+        direction().prop_map(Motion::HalfPage),
+        sought().prop_map(Motion::Find),
+        sought().prop_map(Motion::Till),
+        Just(Motion::MatchingBracket),
+    ]
+}
+
+/// A character to move to: any, and as often one that a text is likely to have.
+fn sought() -> impl Strategy<Value = char> {
+    prop_oneof![
+        any::<char>(),
+        prop::sample::select(vec!['a', ' ', '\n', '"', '{', '漢']),
     ]
 }
 
@@ -490,6 +514,9 @@ pub fn text_action() -> impl Strategy<Value = TextAction> {
         Just(TextAction::CollapseEnd),
         Just(TextAction::OpenLineAbove),
         Just(TextAction::SelectRow),
+        Just(TextAction::SelectAll),
+        Just(TextAction::FindTyped),
+        Just(TextAction::TillTyped),
         Just(TextAction::Revert),
     ]
 }
