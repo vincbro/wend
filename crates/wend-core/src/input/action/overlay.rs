@@ -188,7 +188,7 @@ pub enum ExplorerAction {
 /// What the prompt that searches a text does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FindAction {
-    /// Closes the prompt and keeps the match it selected, and the query for `n` and `p`.
+    /// Closes the prompt and keeps the match it selected, and the query for `n` and `N`.
     Confirm,
     /// Closes the prompt and puts the selection back to where it was.
     Close,

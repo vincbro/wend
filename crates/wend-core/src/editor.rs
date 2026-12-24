@@ -1115,10 +1115,14 @@ mod tests {
 
     use wend_text::TextAction;
 
-    use super::{workspace::testing::hidden_paths, *};
+    use super::{
+        testing::{check, check_modes},
+        workspace::testing::hidden_paths,
+        *,
+    };
     use crate::{
         FilePath,
-        config::Actions,
+        config::{Actions, Target},
         diagnostics::{Position, Ranges, Severity},
         input::{
             action::{Action, EditorAction, TextBoxAction},
@@ -1885,5 +1889,29 @@ mod tests {
                 .any(|(_, cell)| cell.grapheme.as_str() == "d"),
             "the frame has the latest text"
         );
+    }
+
+    #[test]
+    fn shift_n_selects_the_previous_match_and_wraps() {
+        check("#[a|]#b ab ab", "/ab<enter>N", "ab ab #[|ab]#");
+        check("#[a|]#b ab ab", "/ab<enter>NN", "ab #[|ab]# ab");
+    }
+
+    #[test]
+    fn shift_n_extends_the_selection_in_select_mode() {
+        check_modes(
+            (Mode::Normal, "x1 x2 #[x|]#3"),
+            "/x<enter>vN",
+            (Mode::Select, "x1 #[|x2 x]#3"),
+        );
+    }
+
+    #[test]
+    fn p_is_left_unbound() {
+        let trees = Config::default().keys.trees(Target::Scratch).unwrap();
+        let paste = [Key::new(KeyCode::Char('p'))];
+
+        assert!(trees.normal.get(&paste).is_none());
+        assert!(trees.select.get(&paste).is_none());
     }
 }
