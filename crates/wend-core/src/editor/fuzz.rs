@@ -127,7 +127,7 @@ const PATHS: [&str; 4] = ["a.rs", "b.txt", "c.rs", "d.md"];
 
 fn call() -> impl Strategy<Value = Call> {
     // The characters the default keys bind, and a few they don't
-    let chars = "abcdefghijklmnopqrstuvwxyz GHJKL漢é🦀";
+    let chars = "abcdefghijklmnopqrstuvwxyz GHJKLN漢é🦀";
     let code = prop_oneof![
         8 => prop::sample::select(chars.chars().collect::<Vec<_>>()).prop_map(KeyCode::Char),
         1 => Just(KeyCode::Enter),

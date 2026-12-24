@@ -29,7 +29,7 @@ fn call() -> impl Strategy<Value = Call> {
         4 => Just(KeyCode::Char('j')),
         3 => Just(KeyCode::Char('k')),
         1 => Just(KeyCode::Esc),
-        3 => prop::sample::select("ioOdGghlvx/:np ".chars().collect::<Vec<_>>())
+        3 => prop::sample::select("ioOdGghlvx/:nNp ".chars().collect::<Vec<_>>())
             .prop_map(KeyCode::Char),
     ];
     prop_oneof![
