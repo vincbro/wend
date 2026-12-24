@@ -43,7 +43,8 @@ struct Followed {
 /// says when the highlights of the text changed in a way its version doesn't: a syntax was
 /// attached or dropped, a parse brought the trees up to date, and a language the text names was
 /// resolved. The highlights of a range are the same for as long as both the version of the buffer
-/// and the epoch are, which the fuzz test checks.
+/// and the epoch are, which the fuzz test of
+/// `wend-syntax` checks.
 ///
 /// The layer of `PaintSource::Words` belongs to it. `push` makes the layer for the bytes in view
 /// and keeps it while the buffer's version, the epoch and those bytes are what it was made from,
@@ -116,13 +117,14 @@ impl Highlighter {
     }
 
     /// The names of the languages the text uses that nothing has said what they mean yet, such
-    /// as the `rust` of a fenced block of Markdown. See `Syntax::waiting_injections`.
+    /// as the `rust` of a fenced block of Markdown. The injections of the grammar find them when
+    /// it parses.
     pub fn waiting_injections(&self) -> impl Iterator<Item = &str> {
         self.syntax.iter().flat_map(Syntax::waiting_injections)
     }
 
     /// Says which grammar the language `name` that the text uses is written with, none when no
-    /// language has that name. See `Syntax::resolve_injection`.
+    /// language has that name. The text of it is parsed from the next `reparse` on.
     pub fn resolve_injection(&mut self, name: &str, grammar: Option<&Arc<Grammar>>) {
         if let Some(syntax) = &mut self.syntax {
             syntax.resolve_injection(name, grammar);

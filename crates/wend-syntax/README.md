@@ -1,6 +1,7 @@
 # wend-syntax
 
-The syntax of the text of [wend](../../README.md)'s text boxes: tree-sitter grammars compiled to wasm, the languages one text is written in at once, and an incremental parse that follows the edits of a text. What comes out of it is colour: byte ranges and the style `Tag` of the theme each one is, painted on a [`wend-text`](../wend-text/README.md) text. It runs no tools and reads no files, so it knows no config: whoever uses it brings the bytes of the grammars.
+The syntax of the text of [wend](../../README.md)'s text boxes: tree-sitter grammars compiled to wasm, the languages one text is written in at once, and an incremental parse that follows the edits of a text. What comes out of it is colour: byte ranges and the style `Tag` of the theme each one is, painted on a [`wend-text`](../wend-text/README.md) text. It runs no tools and reads no files, so it knows no config: whoever uses it brings the bytes of the grammars. Only the grammar helper of
+the `testing` feature reads one, the pinned revisions in `config/default.toml`.
 
 - A `Loader` compiles a grammar from its wasm and its queries, with the overlays that parse parts of its text, and parses with it.
 - A `Highlighter` is the syntax of one buffer. It is held next to the buffer by whoever owns it, follows the buffer's edits and pushes the colours of the bytes in view to the text that shows it.
