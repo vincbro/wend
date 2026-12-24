@@ -107,7 +107,7 @@ impl TextBox {
         }
     }
 
-    /// Closes the prompt and keeps the match selected, and the query for `n` and `p`.
+    /// Closes the prompt and keeps the match selected, and the query for `n` and `N`.
     fn confirm_find(&mut self) {
         let Some(find) = self.find.take() else {
             return;

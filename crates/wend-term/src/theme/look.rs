@@ -16,7 +16,7 @@ pub struct Look {
     /// Set on every cell of the line the head is on, the blank cells to the end of each of its
     /// rows included.
     pub line: Option<Tag>,
-    /// A match of the search, which `n` and `p` would select, or the selection with the tag of the
+    /// A match of the search, which `n` and `N` would select, or the selection with the tag of the
     /// mode of the text box it belongs to. It is one or the other, so a match that is selected is
     /// drawn as the selection.
     pub selected: Option<Tag>,

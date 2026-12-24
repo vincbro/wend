@@ -43,7 +43,7 @@ impl Searching {
 
 impl TextBox {
     /// Lets the box be searched: `/` asks its owner for a prompt, and the box keeps the query
-    /// it is given for `n` and `p`. A box that isn't searchable ignores both.
+    /// it is given for `n` and `N`. A box that isn't searchable ignores both.
     pub fn set_searchable(&mut self, searchable: bool) {
         self.searching.searchable = searchable;
     }

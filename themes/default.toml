@@ -129,7 +129,7 @@ foreground = "#756d63"
 [current_line]
 background = "#2a2725"
 
-# What the search finds, where `n` and `p` will go. The match that is selected is drawn as the
+# What the search finds, where `n` and `N` will go. The match that is selected is drawn as the
 # selection. Example: background = "#3e3e43", or modifiers = ["underline"].
 [search_match]
 background = "#35435a"

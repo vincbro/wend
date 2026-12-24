@@ -2475,7 +2475,7 @@ mod search {
     }
 }
 
-/// Finding in the text with `/`, `n` and `p`.
+/// Finding in the text with `/`, `n` and `N`.
 #[cfg(test)]
 mod find {
     use super::*;
@@ -2530,14 +2530,14 @@ mod find {
     }
 
     #[test]
-    fn n_and_p_move_between_matches_and_wrap() {
+    fn n_and_shift_n_move_between_matches_and_wrap() {
         let mut editor = editor("x1 x2 x3", 40, 10);
         assert_eq!(column(&press(&mut editor, "/x\n")), 0, "the first match");
 
         assert_eq!(column(&press(&mut editor, "n")), 3);
         assert_eq!(column(&press(&mut editor, "n")), 6);
         assert_eq!(column(&press(&mut editor, "n")), 0, "wraps to the first");
-        assert_eq!(column(&press(&mut editor, "p")), 6, "and back to the last");
+        assert_eq!(column(&press(&mut editor, "N")), 6, "and back to the last");
     }
 
     #[test]
