@@ -5,7 +5,7 @@ What is specific to wend. The shared rules are in `code-standards/`. Where this 
 ## Commands
 
 - **Gate** (must pass before any change is done): `just check`, which runs standards, fmt, clippy, docs, tests and dependencies.
-- **Full gate**: `just check-full`, the same with every property test run for 40000 cases instead of 1000. CI runs it. It is slow, so agents never run it without an OK from the user. The editor's and the syntax's fuzz tests run a quarter of the cases.
+- **Full gate**: `just check-full`, the same with every property test run for 40000 cases instead of 1000. CI does not run it. It is slow, so agents never run it without an OK from the user. The editor's and the syntax's fuzz tests run a quarter of the cases.
 - **Proofs**: `just prove` runs every [Kani](https://github.com/model-checking/kani) harness (`#[cfg(kani)]`, `#[kani::proof]`) for every input up to its bounds. It installs the `kani_version` pinned in the `justfile` first, and it isn't part of `just check`.
 - **Pre-push**: `just pre-push`, which is `just check`, the commit messages and the `rust-version` build. This replaces the code-standards pre-push template, which runs only `just check`.
 - **Commit-message check**: `just commit-msg <file>`. The commit-msg hook (`just hooks`) and the `commits` CI job run it.

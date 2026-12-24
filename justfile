@@ -63,12 +63,16 @@ fix:
 # The loop while something is being built: unit and property tests only, 16 cases each. No lints,
 # docs, doctests, integration tests or deps, which wait for `just check`.
 quick: grammars
+    cargo build --workspace --examples --locked
     PROPTEST_CASES=16 cargo test --workspace --lib --bins --locked
 
 # The everyday gate: run it before you call a change done
 check: standards fmt-check clippy doc test deps
 
-# The gate with 40000 cases per property test, as CI runs it: after touching a stateful type
+# What CI runs, and nothing more: the managed files, formatting, lints and the quick tests. The rest is for you to run
+ci: standards fmt-check clippy quick
+
+# The gate with 40000 cases per property test: after touching a stateful type
 check-full: standards fmt-check clippy doc test-full deps
 
 # What the pre-push hook runs: all that CI does, with `check`'s fewer cases per property test
