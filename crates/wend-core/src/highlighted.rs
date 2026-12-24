@@ -7,13 +7,10 @@
 
 use std::{mem, num::NonZeroUsize, sync::Arc};
 
+use wend_syntax::{Grammar, Highlighter, LanguageTag, Loader};
 use wend_text::buffer::Buffer;
 
-use crate::{
-    syntax,
-    syntax::{Grammar, Highlighter, LanguageTag, Loader},
-    text_box::TextBox,
-};
+use crate::text_box::TextBox;
 
 /// A text box and the highlighter of its buffer, which are one thing: a call that changes what
 /// one of them shows is a call of both. After every call the highlighter is of the buffer the
@@ -73,7 +70,7 @@ impl<'a> Highlighted<'a> {
     /// Brings the syntax up to date with the text, see `Highlighter::reparse`. The box is drawn
     /// again when the parse changed what it highlights: nothing else says so to a box that is
     /// not dirty, such as one whose grammar a parse followed.
-    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> syntax::Result<()> {
+    pub(crate) fn reparse(&mut self, loader: &mut Loader) -> wend_syntax::Result<()> {
         let may_differ = self
             .highlighter
             .reparse(self.text_box.text().buffer(), loader)?;
@@ -106,7 +103,11 @@ impl<'a> Highlighted<'a> {
 }
 
 #[cfg(test)]
+mod fuzz;
+
+#[cfg(test)]
 mod tests {
+    use wend_syntax::testing::{epoch, rust as rust_grammar};
     use wend_term::{
         canvas::{Canvas, Element},
         frame::{CellPosition, Frame},
@@ -114,11 +115,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{
-        probe,
-        syntax::{highlighter::tests::epoch, tests as syntax_tests},
-        text_box::tests::text_box,
-    };
+    use crate::{probe, text_box::tests::text_box};
 
     /// Draws the box with its words pushed, as the owners of the two draw them.
     fn rendered(text_box: &mut TextBox, highlighter: &mut Highlighter) -> Frame {
@@ -138,7 +135,7 @@ mod tests {
 
     /// A highlighter of `source`, which is parsed as Rust.
     fn rust(source: &str) -> (Buffer, Highlighter, Loader) {
-        let (mut loader, grammar) = syntax_tests::rust();
+        let (mut loader, grammar) = rust_grammar();
         let buffer = Buffer::from(source);
         let mut highlighter = Highlighter::new();
         highlighter.set_language(Some(LanguageTag::new("rust")));
@@ -214,7 +211,7 @@ mod tests {
     fn a_language_and_a_parse_dirty_the_box_and_a_loaded_grammar_colors_it() {
         let mut shown = text_box("fn a() {}", 20, 2);
         let mut highlighter = Highlighter::new();
-        let (mut loader, grammar) = syntax_tests::rust();
+        let (mut loader, grammar) = rust_grammar();
         rendered(&mut shown, &mut highlighter);
         assert!(!shown.is_dirty());
 
@@ -257,7 +254,7 @@ mod tests {
     fn a_parse_that_has_something_to_do_draws_the_box_again_and_one_that_has_not_does_not() {
         let mut shown = text_box("let a = 1;", 20, 2);
         let mut highlighter = Highlighter::new();
-        let (mut loader, grammar) = syntax_tests::rust();
+        let (mut loader, grammar) = rust_grammar();
         {
             let mut pair = Highlighted::new(&mut shown, &mut highlighter);
             pair.set_language(Some(LanguageTag::new("rust")));

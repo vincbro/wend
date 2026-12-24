@@ -174,6 +174,7 @@ The code is split into crates, each with a README that shows how it is used:
 | --- | --- |
 | [`wend-core`](crates/wend-core/README.md) | the editor, with no terminal attached |
 | [`wend-text`](crates/wend-text/README.md) | the text of a text box: rope, selection, motions, edits and drawing, with no keys or language |
+| [`wend-syntax`](crates/wend-syntax/README.md) | tree-sitter grammars and an incremental parse, handed out as colours to paint on a text |
 | [`wend-cli`](crates/wend-cli/README.md) | the terminal frontend, the `wend` binary |
 | [`wend-term`](crates/wend-term/README.md) | a frame of cells, the theme and canvas that draw into it, and writing the cells that changed |
 | [`wend-ui`](crates/wend-ui/README.md) | layout, layers and animation, with no idea of a terminal |

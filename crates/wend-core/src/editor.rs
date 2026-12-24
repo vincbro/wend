@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path, time::Duration, vec::Drain};
 
 use wend_harness::Event as HarnessEvent;
+use wend_syntax::{LanguageTag, Loader};
 use wend_term::{
     canvas::Canvas,
     frame::{Area, Frame, Rect},
@@ -25,7 +26,6 @@ use crate::{
     places::Places,
     scratch::Scratch,
     server::{ServerKey, ServerState},
-    syntax::{LanguageTag, Loader},
     text_box::annotations::AnnotationList,
 };
 

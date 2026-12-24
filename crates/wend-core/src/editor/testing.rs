@@ -28,12 +28,13 @@ use wend_text::{
     Mode,
     text::{Direction, Text},
 };
+use wend_widgets::keys::KeyPattern;
 
 use super::{Editor, Surface};
 use crate::{
     FilePath,
     config::{Chord, Config},
-    input::{Input, key::KeyPattern},
+    input::Input,
     output::Output,
     scratch,
 };

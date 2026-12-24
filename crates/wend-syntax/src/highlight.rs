@@ -5,7 +5,7 @@ use wend_term::theme::Tag;
 /// the exception, as `text` and `markup` are no kind of their own, and the part after the dot
 /// says what the text is: `text.title` and `markup.heading.1` are a `Heading`. None for names
 /// that aren't about color, such as `injection.language`. A tag it gives is one of the syntax
-/// tags, which the theme turns into a color, the core never knows which.
+/// tags, which the theme turns into a color, this crate never knows which.
 pub(super) fn tag_of_capture(name: &str) -> Option<Tag> {
     let (kind, rest) = name.split_once('.').unwrap_or((name, ""));
     let part = rest.split_once('.').map_or(rest, |(part, _)| part);

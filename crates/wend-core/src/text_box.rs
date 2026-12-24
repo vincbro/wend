@@ -8,8 +8,10 @@ use wend_text::{
     text::{Text, TextSettings},
 };
 use wend_ui::Handled;
+use wend_widgets::keys::{Command, Keymap};
 
 use crate::{
+    commands,
     config::{Config, Target},
     input::{
         action::{Action, OverlayKind, TextBoxAction},
@@ -27,8 +29,6 @@ use find::FindPrompt;
 pub(crate) mod fuzz;
 pub(crate) mod hover_box;
 pub(crate) mod input_box;
-mod keymap;
-use keymap::Keymap;
 mod search;
 use search::Searching;
 pub(crate) mod search_box;
@@ -70,6 +70,8 @@ impl From<&Config> for TextSettings {
 pub struct TextBox {
     text: Text,
     keymap: Keymap,
+    /// Who the keys are for, kept to build them again when the config changes.
+    target: Target,
     /// The settings the prompt and the box next to the cursor are made from, and what is shown
     /// of the annotations.
     config: Config,
@@ -84,7 +86,8 @@ impl TextBox {
     pub fn new(rect: Rect, config: &Config, target: Target) -> Result<Self> {
         Ok(Self {
             text: Text::new(rect, TextSettings::from(config)),
-            keymap: Keymap::new(&config.keys, target)?,
+            keymap: Keymap::new(config.keys.trees(target)?),
+            target,
             config: config.clone(),
             find: None,
             searching: Searching::default(),
@@ -184,19 +187,17 @@ impl TextBox {
         }
         let before = (self.text.mode(), self.text.selection());
         let was_pending = self.keymap.is_pending(before.0);
-        // The keymap stays borrowed while it is read, so the actions are copied out first, so
+        // The keymap stays borrowed while it is read, so the commands are copied out first, so
         // the text box can run them
         let pressed = self.keymap.press_copied(before.0, key);
-        for action in &pressed {
-            match action {
-                Action::TextBox(_) if self.text.is_frozen() => {}
-                Action::TextBox(TextBoxAction::Text(TextAction::InsertTyped)) => {
+        for &command in &pressed {
+            match command {
+                Command::TextBox(_) if self.text.is_frozen() => {}
+                Command::TextBox(TextBoxAction::Text(TextAction::InsertTyped)) => {
                     self.insert_typed(key);
                 }
-                Action::TextBox(action) => self.perform(*action),
-                Action::Editor(_) | Action::Scratch(_) | Action::Overlay(_) => {
-                    requests.push(action.clone());
-                }
+                Command::TextBox(action) => self.perform(action),
+                Command::Owner(id) => requests.push(commands::action_of(id)),
             }
         }
         self.keymap.give_back(pressed);
@@ -229,7 +230,7 @@ impl TextBox {
     /// `config` from the next frame on, the prompt's too while it is open. A config that fails
     /// leaves the text box as it was.
     pub fn set_config(&mut self, config: &Config) -> Result<()> {
-        let trees = config.keys.trees(self.keymap.target())?;
+        let trees = config.keys.trees(self.target)?;
         if self.find.is_some() {
             config.keys.trees(Target::Overlay(OverlayKind::Find))?;
         }

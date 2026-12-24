@@ -1,3 +1,5 @@
+//! What a text box is asked to do.
+
 use wend_text::{TextAction, text::Direction};
 
 /// What a text box does: what its text does, and searching, which needs the prompt and the

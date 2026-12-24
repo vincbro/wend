@@ -11,6 +11,10 @@
 //! text that the box has cleared since.
 
 use proptest::{collection, prelude::*};
+use wend_syntax::{
+    Highlighter, LanguageTag,
+    testing::{highlights, is_current, with_rust_in_strings},
+};
 use wend_term::{
     canvas::Canvas,
     frame::{Frame, Rect},
@@ -23,12 +27,10 @@ use wend_text::{
     text::{Paint, PaintSource, flatten_latest, testing as text_testing},
 };
 
-use super::{Highlighter, tests::highlights};
+use super::Highlighted;
 use crate::{
     config::{Config, Target},
-    highlighted::Highlighted,
     probe,
-    syntax::{LanguageTag, tests as syntax_tests},
     text_box::TextBox,
 };
 
@@ -106,7 +108,7 @@ impl Pair {
         let highlighter = &mut self.highlighter;
         let mut remade = false;
         self.text_box.render_painted(rect, &mut canvas, |text| {
-            remade = highlighter.made.as_ref() != Some(&highlighter.made_for(text));
+            remade = !is_current(highlighter, text);
             highlighter.push(text);
         });
         self.remade = remade;
@@ -141,7 +143,7 @@ impl Pair {
                 let mut highlighter = Highlighter::new();
                 if with_syntax {
                     highlighter.set_language(Some(LanguageTag::new("rust")));
-                    syntax_tests::with_rust_in_strings(|_, grammar| highlighter.attach(grammar));
+                    with_rust_in_strings(|_, grammar| highlighter.attach(grammar));
                 }
                 self.show(Buffer::from(text.as_str()), highlighter);
             }
@@ -174,7 +176,7 @@ impl Pair {
                 }
                 let at_index = which % self.away.len();
                 let (buffer, highlighter) = &mut self.away[at_index];
-                syntax_tests::with_rust_in_strings(|loader, _| {
+                with_rust_in_strings(|loader, _| {
                     highlighter.reparse(buffer, loader).unwrap();
                 });
             }
@@ -183,11 +185,11 @@ impl Pair {
                     .set_language(tag.map(LanguageTag::new));
             }
             Call::Attach => {
-                syntax_tests::with_rust_in_strings(|_, grammar| {
+                with_rust_in_strings(|_, grammar| {
                     Highlighted::new(&mut self.text_box, &mut self.highlighter).attach(grammar);
                 });
             }
-            Call::Reparse => syntax_tests::with_rust_in_strings(|loader, _| {
+            Call::Reparse => with_rust_in_strings(|loader, _| {
                 Highlighted::new(&mut self.text_box, &mut self.highlighter)
                     .reparse(loader)
                     .unwrap();

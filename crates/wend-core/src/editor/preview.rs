@@ -2,10 +2,11 @@
 
 use std::path::Path;
 
+use wend_syntax::Highlighter;
 use wend_text::buffer::Buffer;
 
 use super::{Editor, PreviewFile, Result, workspace::Dressed};
-use crate::{output::Output, syntax::Highlighter};
+use crate::output::Output;
 
 impl Editor {
     /// Asks the frontend for the file the search wants to preview, when that changed.

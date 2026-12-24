@@ -78,7 +78,7 @@ impl<'a> Reader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_grammar;
+    use crate::testing::grammar;
 
     /// A module with an export section that lists `names`, each a function.
     fn module(names: &[&str]) -> Vec<u8> {
@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn the_rust_grammar_that_is_built_says_rust() {
-        let (wasm, _) = test_grammar::rust_grammar().expect("the grammar of the tests is built");
+        let (wasm, _) = grammar::rust_grammar().expect("the grammar of the tests is built");
 
         assert_eq!(grammar_name(&wasm), Some("rust"));
     }

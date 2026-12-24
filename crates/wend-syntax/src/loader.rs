@@ -177,12 +177,12 @@ impl fmt::Debug for Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{syntax::tests, test_grammar};
+    use crate::{testing, testing::grammar, tests};
 
     #[test]
     fn a_language_can_have_another_name_than_its_grammar() {
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust_v2");
 
@@ -199,7 +199,7 @@ mod tests {
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust");
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let (wasm, highlights) = (&wasm[..], &highlights[..]);
 
         assert!(
@@ -232,7 +232,7 @@ mod tests {
     #[test]
     fn an_overlay_of_a_kind_the_grammar_doesnt_have_is_an_error_and_loads_nothing() {
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust");
         let on = [Box::from("no_such_node")];
@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn an_injections_query_is_compiled_with_the_grammar_and_must_say_the_content() {
         let (wasm, highlights) =
-            test_grammar::rust_grammar().expect("the grammar of the tests is built");
+            grammar::rust_grammar().expect("the grammar of the tests is built");
         let mut loader = Loader::new().unwrap();
         let tag = LanguageTag::new("rust");
         let load = |loader: &mut Loader, injections: &[u8]| {
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn plain_text_parses_to_nothing() {
-        let (mut loader, _) = tests::rust();
+        let (mut loader, _) = testing::rust();
         let mut buffer = tests::Pair::new("fn a() {}", None);
         buffer.reparse(&mut loader).unwrap();
         assert_eq!(buffer.highlights(0..9).count(), 0, "no syntax, no colors");
